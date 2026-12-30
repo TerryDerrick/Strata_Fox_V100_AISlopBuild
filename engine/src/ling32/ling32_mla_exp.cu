@@ -263,6 +263,14 @@ constexpr size_t kStageBytes = (2 * kBK * kKS + 2 * kBK * kVS) * sizeof(__half);
 // can take it as an operand (WMMA reads operands from memory, unlike the m16n8k16 kernels that keep Q in registers).
 constexpr size_t kQBytes = 4 * 16 * kQK * 2 * sizeof(__half);
 
+#if defined(L32_MLA_PHASE_TIMERS)   // P0 measurement only: block (0,0) warp-scheduler clock64 deltas per phase; no effect unless -D'd
+__device__ unsigned long long g_mla_phase[4];   // [0] K-load+sync  [1] score mma+readback  [2] softmax  [3] PV+V-staging
+#define MLA_PT_INIT() unsigned long long pt_prev_ = (threadIdx.x == 0 && blockIdx.x == 0 && blockIdx.y == 0) ? clock64() : 0ull
+#define MLA_PT(i)   do { if (threadIdx.x == 0 && blockIdx.x == 0 && blockIdx.y == 0) { const unsigned long long now_ = clock64(); atomicAdd(&g_mla_phase[i], now_ - pt_prev_); pt_prev_ = now_; } } while (0)
+#else
+#define MLA_PT_INIT()
+#define MLA_PT(i)
+#endif
 template <int WARPS>
 __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float* __restrict__ q, const __half* __restrict__ Khi, const __half* __restrict__ Klo, const __half* __restrict__ Vhi,
                                                                      const __half* __restrict__ Vlo, float* __restrict__ Oacc, float* __restrict__ ML, int N, int H, int pos0, int k0, int S,
@@ -402,6 +410,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
         cp_async_commit();
     }
     for (int j = 0; j < ntiles; ++j) {
+        MLA_PT_INIT();
 #if defined(L32_MLA_VOLTA)
         load_tile(j, 0);   // K direct (one warp-group-wide copy); V already arrived through rv_ / rw_
 #else
@@ -414,6 +423,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
         }
 #endif
         __syncthreads();
+        MLA_PT(0);   // K (and pre-registered V) landed
         const __half* Ks = Ksh[kNS == 2 ? (j & 1) : 0];
         const __half* Kl = Ks + kBK * kKS;
         const __half* Vs = Kl + kBK * kKS;
@@ -480,6 +490,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
         }
 #endif
 
+        MLA_PT(1);   // scores read back
         // ---- online softmax (rows a: elements 0, 1 of every n-tile; rows b: 2, 3)
         float s[4][4];
         float mx_a = neg_inf, mx_b = neg_inf;
@@ -516,6 +527,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
         l_b = l_b * corr_b + ps_b;
         m_a = mn_a;
         m_b = mn_b;
+        MLA_PT(2);   // softmax done
 
         // ---- O = O corr + P V
 #pragma unroll
@@ -603,6 +615,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
         }
 #endif
         __syncthreads();   // the stage is free for the load of tile j + 2
+        MLA_PT(3);         // PV + V-staging done for this tile
     }
 
     // ---- state out
