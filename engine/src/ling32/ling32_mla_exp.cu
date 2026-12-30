@@ -494,17 +494,32 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
         // ---- online softmax (rows a: elements 0, 1 of every n-tile; rows b: 2, 3)
         float s[4][4];
         float mx_a = neg_inf, mx_b = neg_inf;
+        // a tile whose every (row, key) pair is visible to all 16 rows of the warp skips the per-element mask: its last key is valid and
+        // causally visible to the warp's first row (the tightest bound), and all 16 rows exist.  Warp-uniform; same score expression.
+        const int t_first = row0 + w * 16, key_last = kBK * j + kBK - 1;
+        const bool all_vis = key_last < nk_valid && k0 + key_last <= pos0 + t_first && t_first + 15 < N;
+        if (all_vis) {
 #pragma unroll
-        for (int n = 0; n < 4; ++n)
+            for (int n = 0; n < 4; ++n)
 #pragma unroll
-            for (int i = 0; i < 4; ++i) {
-                const int key_local = kBK * j + 8 * n + 2 * tq + (i & 1);
-                const int qpos = (i & 2) ? qb_pos : qa_pos;
-                const bool vis = key_local < nk_valid && k0 + key_local <= qpos && ((i & 2) ? tb : ta) < N;
-                const float v = vis ? (c1[n][i] + cx[n][i] * kInv2048) * scale : neg_inf;
-                s[n][i] = v;
-                if (i & 2) mx_b = fmaxf(mx_b, v); else mx_a = fmaxf(mx_a, v);
-            }
+                for (int i = 0; i < 4; ++i) {
+                    const float v = (c1[n][i] + cx[n][i] * kInv2048) * scale;
+                    s[n][i] = v;
+                    if (i & 2) mx_b = fmaxf(mx_b, v); else mx_a = fmaxf(mx_a, v);
+                }
+        } else {
+#pragma unroll
+            for (int n = 0; n < 4; ++n)
+#pragma unroll
+                for (int i = 0; i < 4; ++i) {
+                    const int key_local = kBK * j + 8 * n + 2 * tq + (i & 1);
+                    const int qpos = (i & 2) ? qb_pos : qa_pos;
+                    const bool vis = key_local < nk_valid && k0 + key_local <= qpos && ((i & 2) ? tb : ta) < N;
+                    const float v = vis ? (c1[n][i] + cx[n][i] * kInv2048) * scale : neg_inf;
+                    s[n][i] = v;
+                    if (i & 2) mx_b = fmaxf(mx_b, v); else mx_a = fmaxf(mx_a, v);
+                }
+        }
         mx_a = fmaxf(mx_a, __shfl_xor_sync(0xffffffffu, mx_a, 1));
         mx_a = fmaxf(mx_a, __shfl_xor_sync(0xffffffffu, mx_a, 2));
         mx_b = fmaxf(mx_b, __shfl_xor_sync(0xffffffffu, mx_b, 1));
