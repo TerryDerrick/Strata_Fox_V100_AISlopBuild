@@ -176,6 +176,13 @@ __global__ void __launch_bounds__(256, 1) mla_exp_proj_kernel(const float* __res
         __syncthreads();
 #pragma unroll
         for (int ks = 0; ks < 4; ++ks) {
+#if defined(L32_MLA_VOLTA)
+            // C6: the warp's two weight fragments depend only on (ks, q): load them once per k-step for all four m, not once per m
+            // (2 fragment loads per k-step instead of 8).  The m16n8k16 path's b[][] register loads are not needed here.
+            nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> fb[2];
+#pragma unroll
+            for (int q = 0; q < 2; ++q) nvcuda::wmma::load_matrix_sync(fb[q], Ws + (32 * w + 16 * q) * kPS + 16 * ks, kPS);
+#else
             uint32_t b[4][2];
 #pragma unroll
             for (int nt = 0; nt < 4; ++nt) {
@@ -183,6 +190,7 @@ __global__ void __launch_bounds__(256, 1) mla_exp_proj_kernel(const float* __res
                 b[nt][0] = *reinterpret_cast<const uint32_t*>(p);
                 b[nt][1] = *reinterpret_cast<const uint32_t*>(p + 8);
             }
+#endif
 #pragma unroll
             for (int m = 0; m < 4; ++m) {
 #if defined(L32_MLA_VOLTA)
@@ -191,10 +199,8 @@ __global__ void __launch_bounds__(256, 1) mla_exp_proj_kernel(const float* __res
                 nvcuda::wmma::load_matrix_sync(fl, Al + (16 * m) * kPS + 16 * ks, kPS);
 #pragma unroll
                 for (int q = 0; q < 2; ++q) {
-                    nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> fb;
-                    nvcuda::wmma::load_matrix_sync(fb, Ws + (32 * w + 16 * q) * kPS + 16 * ks, kPS);
-                    nvcuda::wmma::mma_sync(accA[m][q], fa, fb, accA[m][q]);
-                    nvcuda::wmma::mma_sync(accX[m][q], fl, fb, accX[m][q]);
+                    nvcuda::wmma::mma_sync(accA[m][q], fa, fb[q], accA[m][q]);
+                    nvcuda::wmma::mma_sync(accX[m][q], fl, fb[q], accX[m][q]);
                 }
 #else
                 uint32_t ah[4], al[4];
