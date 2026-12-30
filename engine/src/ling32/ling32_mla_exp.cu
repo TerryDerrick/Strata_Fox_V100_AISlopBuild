@@ -322,7 +322,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
         for (int part = 0; part < 4; ++part) {
             const int t = (part & 1) ? tb : ta, d = 16 * ks + 2 * tq + ((part & 2) ? 8 : 0);
             float2 v = make_float2(0.f, 0.f);
-            if (t < N) v = *reinterpret_cast<const float2*>(q + (static_cast<size_t>(t) * H + h) * kQK + d);   // planes carry true values: Q stages raw, exactly as the m16n8k16 path does
+            if (t < N) v = *reinterpret_cast<const float2*>(q + (static_cast<size_t>(t) * H + h) * kQK + d);   // Q stages raw (the x256 is only the fp16 weight-storage convention in cvt/proj, cancelled by kUnscale); K/V planes emerge true-valued, so this mirrors the m16n8k16 path exactly
             uint32_t hi, lo;
             split2(v.x, v.y, hi, lo);
             const int rl = 8 * (part & 1) + g;   // the warp's row the pair belongs to
@@ -453,7 +453,6 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
                     const int t = (part & 1) ? tb : ta, d = 96 * hb + 16 * ks + 2 * tq + ((part & 2) ? 8 : 0);
                     float2 v = make_float2(0.f, 0.f);
                     if (t < N) v = *reinterpret_cast<const float2*>(q + (static_cast<size_t>(t) * H + h) * kQK + d);
-                    v.x *= 1.f; v.y *= 1.f;   // planes carry true values (see above): Q stages raw
                     uint32_t hi, lo;
                     split2(v.x, v.y, hi, lo);
                     const int rl = 8 * (part & 1) + g;
