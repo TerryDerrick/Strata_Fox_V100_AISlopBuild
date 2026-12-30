@@ -297,7 +297,10 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
     __half* Ksh[2] = {reinterpret_cast<__half*>(smem_raw), reinterpret_cast<__half*>(smem_raw + kStageBytes)};
 #endif
     const int tid = threadIdx.x, lane = tid & 31, w = tid >> 5, g = lane >> 2, tq = lane & 3;
-    const int h = blockIdx.y, row0 = blockIdx.x * 16 * WARPS;
+    // longest blocks first: under the causal mask a higher row block sees more slab keys, so the reversed x order dispatches those
+    // first and leaves the shortest for the last wave; the head stays on y, so the blocks of one head run together and share its K/V
+    // slab in L2.  Every block computes the same rows as before, independently of the others.
+    const int h = blockIdx.y, row0 = static_cast<int>(gridDim.x - 1 - blockIdx.x) * 16 * WARPS;
     if (row0 >= N) return;
     const int t_last = min(N - 1, row0 + 16 * WARPS - 1);
     const int nvis = min(nk_valid, pos0 + t_last + 1 - k0);   // slab keys that any row of the block can see
