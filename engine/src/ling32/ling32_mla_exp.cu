@@ -291,7 +291,10 @@ constexpr size_t kCwBytes70 = 2 * 4 * 2 * kCwTile * sizeof(float);
 constexpr size_t kKRegion = 2 * kBK * kKS * sizeof(__half);
 constexpr size_t kSmem70 = kQBytes + (kKRegion + kCwBytes70 > kStageBytes ? kKRegion + kCwBytes70 : kStageBytes);
 
-template <int WARPS>
+// SPLITX (sm_70 only, E9b): the hi*lo and lo*hi cross terms get their own accumulator chains, summed in fp32 before the staging.  More
+// independent chains (6 per QK pass, 12 per P.V pass) and one round-to-nearest add in place of the tensor core's truncating
+// accumulation of the second cross term -- results change (expected: closer to fp32), so it is opt-in (STRATA_L32_MLA_SPLITX=1).
+template <int WARPS, bool SPLITX = false>
 __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float* __restrict__ q, const __half* __restrict__ Khi, const __half* __restrict__ Klo, const __half* __restrict__ Vhi,
                                                                      const __half* __restrict__ Vlo, float* __restrict__ Oacc, float* __restrict__ ML, int N, int H, int pos0, int k0, int S,
                                                                      int nk_valid, int first, float scale) {
@@ -478,9 +481,10 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
         // ---- scores of the warp's 16 rows against 32 keys
         float c1[4][4], cx[4][4];
 #if defined(L32_MLA_VOLTA)
-        nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wc1[2], wcx[2];
+        nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wc1[2], wcx[2], wcy[2];   // wcy: lo*hi (SPLITX only)
         nvcuda::wmma::fill_fragment(wc1[0], 0.f); nvcuda::wmma::fill_fragment(wc1[1], 0.f);
         nvcuda::wmma::fill_fragment(wcx[0], 0.f); nvcuda::wmma::fill_fragment(wcx[1], 0.f);
+        if (SPLITX) { nvcuda::wmma::fill_fragment(wcy[0], 0.f); nvcuda::wmma::fill_fragment(wcy[1], 0.f); }
 #pragma unroll
         for (int ks = 0; ks < 12; ++ks) {
             nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::row_major> fa, fl;
@@ -493,8 +497,15 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
                 nvcuda::wmma::load_matrix_sync(bl, Kl + 16 * q * kKS + 16 * ks, kKS);
                 nvcuda::wmma::mma_sync(wc1[q], fa, bh, wc1[q]);
                 nvcuda::wmma::mma_sync(wcx[q], fa, bl, wcx[q]);
-                nvcuda::wmma::mma_sync(wcx[q], fl, bh, wcx[q]);
+                if (SPLITX) nvcuda::wmma::mma_sync(wcy[q], fl, bh, wcy[q]);
+                else        nvcuda::wmma::mma_sync(wcx[q], fl, bh, wcx[q]);
             }
+        }
+        if (SPLITX) {   // element-wise on two fragments of one type: no layout is assumed
+#pragma unroll
+            for (int q = 0; q < 2; ++q)
+#pragma unroll
+                for (int t = 0; t < wcx[q].num_elements; ++t) wcx[q].x[t] += wcy[q].x[t];
         }
         __syncwarp();
         nvcuda::wmma::store_matrix_sync(c1_cw + w * 2 * kCwTile, wc1[0], kCwLd, nvcuda::wmma::mem_col_major);
@@ -626,9 +637,12 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
         constexpr int kPVT = L32_MLA_PV_TILES;
 #pragma unroll
         for (int f = 0; f < 8 / kPVT; ++f) {   // pass f: dims 16 kPVT f .. +16 kPVT, acc rows 2 kPVT f .. +2 kPVT
-            nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wacc[kPVT], wtmp[kPVT];
+            nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wacc[kPVT], wtmp[kPVT], wtmq[kPVT];   // wtmq: lo*hi (SPLITX only)
 #pragma unroll
-            for (int e = 0; e < kPVT; ++e) { nvcuda::wmma::fill_fragment(wacc[e], 0.f); nvcuda::wmma::fill_fragment(wtmp[e], 0.f); }
+            for (int e = 0; e < kPVT; ++e) {
+                nvcuda::wmma::fill_fragment(wacc[e], 0.f); nvcuda::wmma::fill_fragment(wtmp[e], 0.f);
+                if (SPLITX) nvcuda::wmma::fill_fragment(wtmq[e], 0.f);
+            }
 #pragma unroll
             for (int kk = 0; kk < 2; ++kk) {
 #pragma unroll
@@ -638,8 +652,15 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
                     nvcuda::wmma::load_matrix_sync(fl, Vl + (16 * kk) * kVS + 16 * (kPVT * f + e), kVS);
                     nvcuda::wmma::mma_sync(wacc[e], fa, bp[kk], wacc[e]);
                     nvcuda::wmma::mma_sync(wtmp[e], fa, bq[kk], wtmp[e]);
-                    nvcuda::wmma::mma_sync(wtmp[e], fl, bp[kk], wtmp[e]);
+                    if (SPLITX) nvcuda::wmma::mma_sync(wtmq[e], fl, bp[kk], wtmq[e]);
+                    else        nvcuda::wmma::mma_sync(wtmp[e], fl, bp[kk], wtmp[e]);
                 }
+            }
+            if (SPLITX) {
+#pragma unroll
+                for (int e = 0; e < kPVT; ++e)
+#pragma unroll
+                    for (int t = 0; t < wtmp[e].num_elements; ++t) wtmp[e].x[t] += wtmq[e].x[t];
             }
 #pragma unroll
             for (int hf = 0; hf < kPVT / 2; ++hf) {   // tiles 2 hf and 2 hf + 1 of the pass through the two Tcw slots
@@ -763,15 +784,21 @@ void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const u
     cudaDeviceGetAttribute(&ccmin, cudaDevAttrComputeCapabilityMinor, dev);
     const bool v70 = (ccmaj == 7 && ccmin < 5);   // Volta: 4 warps (the Q tiles + one stage must fit its 96 KB)
     const size_t attn_smem = v70 ? kSmem70 : (ccmaj >= 8 ? 2 : 1) * kStageBytes;   // Turing: one stage (43 KB; two would not fit its 64 KB)
+    // E9b, sm_70 only: STRATA_L32_MLA_SPLITX=1 runs the attention with separate cross-term chains (results change; see the kernel)
+    static const bool splitx = [] { const char* e = std::getenv("STRATA_L32_MLA_SPLITX"); return e != nullptr && e[0] == '1'; }();
+    const bool v70x = v70 && splitx;
     set_smem_attr(mla_exp_proj_kernel, proj_smem, "mla_exp_proj_kernel");
-    if (v70) set_smem_attr(mla_exp_attn_kernel<4>, attn_smem, "mla_exp_attn_kernel");
+    if (v70x) set_smem_attr(mla_exp_attn_kernel<4, true>, attn_smem, "mla_exp_attn_kernel");
+    else if (v70) set_smem_attr(mla_exp_attn_kernel<4>, attn_smem, "mla_exp_attn_kernel");
     else set_smem_attr(mla_exp_attn_kernel<8>, attn_smem, "mla_exp_attn_kernel");
     const int total = pos0 + N;
     for (int k0 = 0; k0 < total; k0 += slab) {
         const int nvalid = std::min(slab, total - k0);
         mla_exp_proj_kernel<<<dim3(slab / kPBM, H), 256, proj_smem, s>>>(cache, lat_stride, wk16, wv16, Khi, Klo, Vhi, Vlo, slab, k0, nvalid);
         mla_exp_rope_kernel<<<dim3(slab / 32, H), 256, 0, s>>>(cache, lat_stride, Khi, Klo, slab, k0, nvalid);
-        if (v70)
+        if (v70x)
+            mla_exp_attn_kernel<4, true><<<dim3((N + 63) / 64, H), 128, attn_smem, s>>>(q, Khi, Klo, Vhi, Vlo, Oacc, ML, N, H, pos0, k0, slab, nvalid, k0 == 0 ? 1 : 0, scale);
+        else if (v70)
             mla_exp_attn_kernel<4><<<dim3((N + 63) / 64, H), 128, attn_smem, s>>>(q, Khi, Klo, Vhi, Vlo, Oacc, ML, N, H, pos0, k0, slab, nvalid, k0 == 0 ? 1 : 0, scale);
         else
             mla_exp_attn_kernel<8><<<dim3((N + 127) / 128, H), 256, attn_smem, s>>>(q, Khi, Klo, Vhi, Vlo, Oacc, ML, N, H, pos0, k0, slab, nvalid, k0 == 0 ? 1 : 0, scale);
