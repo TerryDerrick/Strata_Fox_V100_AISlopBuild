@@ -135,7 +135,8 @@ __global__ void __launch_bounds__(256, 1) mla_exp_proj_kernel(const float* __res
 #if defined(L32_MLA_VOLTA)
     nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> accA[4][2], accX[4][2];
     // the m-loop stores each m's two 16x16 accumulators here and the write-out below reads them back with its
-    // existing (g, 2tq) indices; the tiles alias Ah/Al/Ws, which are dead once every mma_sync has run
+    // existing (g, 2tq) indices; the tiles alias Ah/Al/Ws, which are dead once every warp's mma_sync has run (the
+    // __syncthreads before the write-out waits for that)
     float* accA_cw = reinterpret_cast<float*>(smem_raw) + w * 1024;
     float* accX_cw = accA_cw + 512;
 #pragma unroll
@@ -205,6 +206,13 @@ __global__ void __launch_bounds__(256, 1) mla_exp_proj_kernel(const float* __res
         }
     }
     constexpr float kUnscale = 1.0f / 256.0f;
+#if defined(L32_MLA_VOLTA)
+    // the accumulator tiles below alias Ah / Al / Ws, and warp w's tile overlaps operands every other warp reads: no warp may store
+    // into them until all 8 warps have issued their last load_matrix_sync of the final k chunk.  Without this barrier a fast warp
+    // overwrote a slow warp's A / B operands with fp32 accumulator bits (racecheck WAR at load_matrix_sync vs store_matrix_sync),
+    // giving wrong and run-to-run different K / V on the V100.  Block-uniform: every thread of the block reaches it.
+    __syncthreads();
+#endif
 #pragma unroll
     for (int m = 0; m < 4; ++m) {
 #if defined(L32_MLA_VOLTA)
