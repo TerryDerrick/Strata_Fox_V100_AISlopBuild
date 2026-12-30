@@ -130,7 +130,8 @@ __global__ void __launch_bounds__(256, 1) mla_exp_proj_kernel(const float* __res
 #if defined(L32_MLA_VOLTA)
     nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> accA[4][2], accX[4][2];
     // the m-loop stores each m's two 16x16 accumulators here and the write-out below reads them back with its
-    // existing (g, 2tq) indices; the tiles alias Ah/Al/Ws, which are dead once every mma_sync has run
+    // existing (g, 2tq) indices; the tiles alias Ah/Al/Ws, which are dead once every warp's mma_sync has run (the
+    // __syncthreads before the write-out waits for that)
     float* accA_cw = reinterpret_cast<float*>(smem_raw) + w * 1024;
     float* accX_cw = accA_cw + 512;
 #pragma unroll
@@ -200,6 +201,13 @@ __global__ void __launch_bounds__(256, 1) mla_exp_proj_kernel(const float* __res
         }
     }
     constexpr float kUnscale = 1.0f / 256.0f;
+#if defined(L32_MLA_VOLTA)
+    // the accumulator tiles below alias Ah / Al / Ws, and warp w's tile overlaps operands every other warp reads: no warp may store
+    // into them until all 8 warps have issued their last load_matrix_sync of the final k chunk.  Without this barrier a fast warp
+    // overwrote a slow warp's A / B operands with fp32 accumulator bits (racecheck WAR at load_matrix_sync vs store_matrix_sync),
+    // giving wrong and run-to-run different K / V on the V100.  Block-uniform: every thread of the block reaches it.
+    __syncthreads();
+#endif
 #pragma unroll
     for (int m = 0; m < 4; ++m) {
 #if defined(L32_MLA_VOLTA)
@@ -369,11 +377,33 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
         __half* Vs = Kl + kBK * kKS;
         __half* Vl = Vs + kBK * kVS;
         const size_t kbase = (static_cast<size_t>(h) * S + kBK * j) * kQK, vbase = (static_cast<size_t>(h) * S + kBK * j) * kVD;
+#if defined(L32_MLA_VOLTA)
+        // sm_70 (no cp.async): every global load of the tile is issued before the first shared store, so the thread waits for one
+        // global latency per tile instead of one per loop trip (the copy loop's store needed its own load back before the next trip
+        // issued).  48 registers for the 12 chunks, live only here.  Same bytes to the same places.
+        constexpr int kKPer = kBK * 24 / (32 * WARPS);
+        static_assert(kBK * 24 % (32 * WARPS) == 0, "K tile chunks must split evenly over the block");
+        uint4 kh[kKPer], kl[kKPer];
+#pragma unroll
+        for (int k = 0; k < kKPer; ++k) {
+            const int u = tid + 32 * WARPS * k, r = u / 24, c = u - r * 24;
+            kh[k] = *reinterpret_cast<const uint4*>(Khi + kbase + static_cast<size_t>(r) * kQK + c * 8);
+            kl[k] = *reinterpret_cast<const uint4*>(Klo + kbase + static_cast<size_t>(r) * kQK + c * 8);
+        }
+#pragma unroll
+        for (int k = 0; k < kKPer; ++k) {
+            const int u = tid + 32 * WARPS * k, r = u / 24, c = u - r * 24;
+            *reinterpret_cast<uint4*>(Ks + r * kKS + c * 8) = kh[k];
+            *reinterpret_cast<uint4*>(Kl + r * kKS + c * 8) = kl[k];
+        }
+        (void)vbase;
+#else
         for (int u = tid; u < kBK * 24; u += 32 * WARPS) {   // 32 rows x 24 chunks of 8 halves
             const int r = u / 24, c = u - r * 24;
             cp_async16(Ks + r * kKS + c * 8, Khi + kbase + static_cast<size_t>(r) * kQK + c * 8);
             cp_async16(Kl + r * kKS + c * 8, Klo + kbase + static_cast<size_t>(r) * kQK + c * 8);
         }
+#endif
 #if !defined(L32_MLA_VOLTA)
         for (int u = tid; u < kBK * 16; u += 32 * WARPS) {   // 32 rows x 16 chunks (sm_70 loads V only after the scores, the region holds the score tiles until then)
             const int r = u >> 4, c = u & 15;
@@ -391,12 +421,14 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
 #if defined(L32_MLA_VOLTA)
     // sm_70 has no cp.async: V's bytes ride into shared memory through registers one phase ahead of when they are read,
     // so the global latency of tile j + 1 hides behind the mma work of tile j instead of stalling the (1 block / SM) warp
-    // right before use.  (K stays a plain load_tile: pipelining K through registers measurably changed results here.)
-    uint4 rv_[4], rw_[4];
+    // right before use.  (K stays a plain load_tile: pipelining K through registers measurably changed results here -- most
+    // likely the projection race C7 fixed, which made every run differ.)
+    constexpr int kVPer = kBK * 16 / (32 * WARPS);   // 4 chunks per thread at 4 warps (the only sm_70 launch); 2 at 8
+    uint4 rv_[kVPer], rw_[kVPer];
     auto ldg_v = [&](int j) {
         const size_t b = (static_cast<size_t>(h) * S + kBK * j) * kVD;
 #pragma unroll
-        for (int k = 0; k < 4; ++k) {
+        for (int k = 0; k < kVPer; ++k) {
             const int u = tid + 32 * WARPS * k, r = u >> 4, c = u & 15;
             rv_[k] = *reinterpret_cast<const uint4*>(Vhi + b + static_cast<size_t>(r) * kVD + c * 8);
             rw_[k] = *reinterpret_cast<const uint4*>(Vlo + b + static_cast<size_t>(r) * kVD + c * 8);
@@ -405,7 +437,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
     auto sts_v = [&](void) {
         __half* Ks = Ksh[0]; __half* Kl = Ks + kBK * kKS; __half* Vs = Kl + kBK * kKS; __half* Vl = Vs + kBK * kVS;
 #pragma unroll
-        for (int k = 0; k < 4; ++k) {
+        for (int k = 0; k < kVPer; ++k) {
             const int u = tid + 32 * WARPS * k, r = u >> 4, c = u & 15;
             *reinterpret_cast<uint4*>(Vs + r * kVS + c * 8) = rv_[k];
             *reinterpret_cast<uint4*>(Vl + r * kVS + c * 8) = rw_[k];
