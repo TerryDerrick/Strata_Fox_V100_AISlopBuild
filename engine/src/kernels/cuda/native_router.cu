@@ -84,7 +84,10 @@ __global__ void route(const float* __restrict__ logits, int32_t* __restrict__ id
             if (other > best || (other == best && other_id < expert)) { best = other; expert = other_id; }
         }
         if ((expert & 31) == lane) {
-            values[expert / 32] = -INFINITY;
+#pragma unroll
+            for (int i = 0; i < static_cast<int>(sizeof(values) / sizeof(values[0])); ++i) {
+                if (lane + i * 32 == expert) values[i] = -INFINITY;   // unrolled register mask: no dynamic values[expert / 32] local-memory spill
+            }
             ids[rank] = expert;
             // Deliberately accumulate by WINNING EXPERT lane, not output rank.
             // Multiple selected experts in one lane add in selection order.
@@ -138,7 +141,10 @@ __global__ void route_multi(const float* __restrict__ logits, int32_t* __restric
             if (other > best || (other == best && other_id < expert)) { best = other; expert = other_id; }
         }
         if ((expert & 31) == lane) {
-            values[expert / 32] = -INFINITY;
+#pragma unroll
+            for (int i = 0; i < static_cast<int>(sizeof(values) / sizeof(values[0])); ++i) {
+                if (lane + i * 32 == expert) values[i] = -INFINITY;   // unrolled register mask: no dynamic values[expert / 32] local-memory spill
+            }
             ids[rank] = expert;
             selected_sum += best;
         }
@@ -195,7 +201,10 @@ __global__ void route_topk(const float* __restrict__ logits, int32_t* __restrict
             if (other > best || (other == best && other_id < expert)) { best = other; expert = other_id; }
         }
         if ((expert & 31) == lane) {
-            values[expert / 32] = -INFINITY;
+#pragma unroll
+            for (int i = 0; i < static_cast<int>(sizeof(values) / sizeof(values[0])); ++i) {
+                if (lane + i * 32 == expert) values[i] = -INFINITY;   // unrolled register mask: no dynamic values[expert / 32] local-memory spill
+            }
             ids[rank] = expert;
             selected_sum += best;
         }

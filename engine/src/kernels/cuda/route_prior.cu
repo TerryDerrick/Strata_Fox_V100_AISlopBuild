@@ -65,7 +65,12 @@ __global__ void route_prior_k(const float* __restrict__ logits, const int32_t* _
         // a fully degenerate token row (every s NaN or -inf: garbage logits) leaves be at the sentinel on every
         // lane: be >> 5 would index far past s[16], and writing the sentinel into ids kills the request on the
         // host's range check.
-        if (be < 512 && (be & 31) == lane) s[be >> 5] = -FLT_MAX;
+        if (be < 512 && (be & 31) == lane) {
+#pragma unroll
+            for (int i = 0; i < 16; ++i) {
+                if (lane + i * 32 == be) s[i] = -FLT_MAX;   // unrolled register mask: no dynamic s[be >> 5] local-memory spill
+            }
+        }
         if (lane == rank) { sel_id = be; sel_p = bp; }
         sel_sum += bp;                                      // the same on every lane
         sel_n += (be < 512);
