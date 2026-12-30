@@ -1,0 +1,120 @@
+MSBuild version 17.14.60+43b635718 for .NET Framework
+
+  1>Checking Build System
+  Building Custom Rule C:/Users/Fox/Documents/Strata/Workspace/strata/engine/src/ling32/CMakeLists.txt
+  strata_zstd_dec.vcxproj -> C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\Release\strata_zstd_dec.lib
+  Building Custom Rule C:/Users/Fox/Documents/Strata/Workspace/strata/engine/src/ling32/CMakeLists.txt
+  ling32_core.vcxproj -> C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\Release\ling32_core.lib
+  Building Custom Rule C:/Users/Fox/Documents/Strata/Workspace/strata/engine/src/ling32/CMakeLists.txt
+  Compiling CUDA source file ..\engine\src\ling32\ling32_mla_exp.cu...
+  
+  C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\nvcc.exe"  --use-local-env -ccbin "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64" -x cu   -IC:\Users\Fox\Documents\Strata\Workspace\strata\engine\include -IC:\Users\Fox\Documents\Strata\Workspace\strata\engine\src\ling32 -I"C:\Users\Fox\Documents\Strata\Workspace\strata\engine\third_party\zstd-dec" -I"C:\Users\Fox\Documents\Strata\Workspace\strata\engine\third_party\zstd-dec\common" -I"C:\Users\Fox\Documents\Strata\Workspace\strata\engine\third_party\zstd-dec\decompress" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include"     --keep-dir ling32_gpu\x64\Release  -maxrregcount=0    --machine 64 --compile -cudart shared -forward-unknown-to-host-compiler -Xptxas -v -std=c++17 --generate-code=arch=compute_70,code=[compute_70,sm_70] --expt-relaxed-constexpr -lineinfo -Xcompiler=-Ob2   -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -D_MBCS -DWIN32 -D_WINDOWS -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -Xcompiler "/EHsc /W1 /nologo /O2 /FS   /MD " -Xcompiler "/FdC:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\Release\ling32_gpu.pdb" -o ling32_gpu.dir\Release\ling32_mla_exp.obj "C:\Users\Fox\Documents\Strata\Workspace\strata\engine\src\ling32\ling32_mla_exp.cu" 
+C:\Users\Fox\Documents\Strata\Workspace\strata\engine\src\ling32\ling32_mla_exp.cu(403): warning #177-D: variable "Vl" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\ling32_gpu.vcxproj]
+            __half* Vl = Vs + kBK * kVS;
+                    ^
+            detected during instantiation of "void strata::ling32::gpu::<unnamed>::mla_exp_attn_kernel<WARPS,SPLITX>(const float *, const __half *, const __half *, const __half *, const __half *, float *, float *, int, int, int, int, int, int, int, float) [with WARPS=4, SPLITX=true]" at line 1388
+  
+  Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata\engine\src\ling32\ling32_mla_exp.cu(403): warning #177-D: variable "Vl" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\ling32_gpu.vcxproj]
+            __half* Vl = Vs + kBK * kVS;
+                    ^
+            detected during instantiation of "void strata::ling32::gpu::<unnamed>::mla_exp_attn_kernel<WARPS,SPLITX>(const float *, const __half *, const __half *, const __half *, const __half *, float *, float *, int, int, int, int, int, int, int, float) [with WARPS=4, SPLITX=false]" at line 1389
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata\engine\src\ling32\ling32_mla_exp.cu(403): warning #177-D: variable "Vl" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\ling32_gpu.vcxproj]
+            __half* Vl = Vs + kBK * kVS;
+                    ^
+            detected during instantiation of "void strata::ling32::gpu::<unnamed>::mla_exp_attn_kernel<WARPS,SPLITX>(const float *, const __half *, const __half *, const __half *, const __half *, float *, float *, int, int, int, int, int, int, int, float) [with WARPS=8, SPLITX=false]" at line 1390
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata\engine\src\ling32\ling32_mla_exp.cu(76): warning #177-D: function "strata::ling32::gpu::<unnamed>::mma16816" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\ling32_gpu.vcxproj]
+    __declspec(__device__) __forceinline void mma16816(float (&c)[4], const uint32_t (&a)[4], uint32_t b0, uint32_t b1) {
+                                              ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata\engine\src\ling32\ling32_mla_exp.cu(91): warning #177-D: function "strata::ling32::gpu::<unnamed>::smem_u32" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\ling32_gpu.vcxproj]
+    __declspec(__device__) __forceinline uint32_t smem_u32(const void* p) { return static_cast<uint32_t>(__cvta_generic_to_shared(p)); }
+                                                  ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata\engine\src\ling32\ling32_mla_exp.cu(93): warning #177-D: function "strata::ling32::gpu::<unnamed>::ldsm4" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\ling32_gpu.vcxproj]
+    __declspec(__device__) __forceinline void ldsm4(uint32_t (&r)[4], const void* p) {
+                                              ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata\engine\src\ling32\ling32_mla_exp.cu(99): warning #177-D: function "strata::ling32::gpu::<unnamed>::ldsm4t" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\ling32_gpu.vcxproj]
+    __declspec(__device__) __forceinline void ldsm4t(uint32_t (&r)[4], const void* p) {
+                                              ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata\engine\src\ling32\ling32_mla_exp.cu(105): warning #177-D: function "strata::ling32::gpu::<unnamed>::cp_async16" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\ling32_gpu.vcxproj]
+    __declspec(__device__) __forceinline void cp_async16(void* smem, const void* gmem) {
+                                              ^
+  
+  ptxas info    : 0 bytes gmem
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi4ELb0EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi4ELb0EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 456 bytes cmem[0], 376 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi4ELb1EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi4ELb1EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif
+      16 bytes stack frame, 32 bytes spill stores, 24 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 16 bytes cumulative stack size, 456 bytes cmem[0], 376 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi8ELb0EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi8ELb0EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 456 bytes cmem[0], 376 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi8ELb1EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi8ELb1EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 456 bytes cmem[0], 376 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_attn_kernelILi8ELb0EEEvPKfPK6__halfS8_S8_S8_PfS9_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_attn_kernelILi8ELb0EEEvPKfPK6__halfS8_S8_S8_PfS9_iiiiiiif
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 243 registers, used 1 barriers, 440 bytes cmem[0], 384 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_attn_kernelILi4ELb0EEEvPKfPK6__halfS8_S8_S8_PfS9_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_attn_kernelILi4ELb0EEEvPKfPK6__halfS8_S8_S8_PfS9_iiiiiiif
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 440 bytes cmem[0], 384 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_attn_kernelILi4ELb1EEEvPKfPK6__halfS8_S8_S8_PfS9_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_attn_kernelILi4ELb1EEEvPKfPK6__halfS8_S8_S8_PfS9_iiiiiiif
+      32 bytes stack frame, 56 bytes spill stores, 36 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 32 bytes cumulative stack size, 440 bytes cmem[0], 384 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9220mla_exp_final_kernelEPKfS4_S4_Pfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9220mla_exp_final_kernelEPKfS4_S4_Pfi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 17 registers, used 0 barriers, 388 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_qsplit_kernelEPKfP6__halfS6_iii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_qsplit_kernelEPKfP6__halfS6_iii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 16 registers, used 0 barriers, 388 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9222mla_exp_probe70_kernelEPi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9222mla_exp_probe70_kernelEPi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 36 registers, used 0 barriers, 3072 bytes smem, 360 bytes cmem[0], 16 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_rope_kernelEPKfiP6__halfS6_iii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_rope_kernelEPKfiP6__halfS6_iii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 28 registers, used 0 barriers, 396 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_proj_kernelEPKfiPKtS6_P6__halfS8_S8_S8_iii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_proj_kernelEPKfiPKtS6_P6__halfS8_S8_S8_iii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 188 registers, used 1 barriers, 428 bytes cmem[0], 248 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9218mla_exp_cvt_kernelEPKtPty' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__58eb1a61_17_ling32_mla_exp_cu_9cc1ae9218mla_exp_cvt_kernelEPKtPty
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning). [C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\ling32_gpu.vcxproj]
+  ling32_mla_exp.cu
+  tmpxft_00000a68_00000000-7_ling32_mla_exp.cudafe1.cpp
+  ling32_gpu.vcxproj -> C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\Release\ling32_gpu.lib
+  Building Custom Rule C:/Users/Fox/Documents/Strata/Workspace/strata/engine/src/ling32/CMakeLists.txt
+  ling32_mla_exp_test.vcxproj -> C:\Users\Fox\Documents\Strata\Workspace\strata\build-ling32\Release\ling32_mla_exp_test.exe
