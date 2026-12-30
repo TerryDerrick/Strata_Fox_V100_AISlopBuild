@@ -535,6 +535,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
             *reinterpret_cast<uint32_t*>(Psh + (w * 16 + g + 8) * kBK + 8 * n + 2 * tq) = h2;
             *reinterpret_cast<uint32_t*>(Psl + (w * 16 + g + 8) * kBK + 8 * n + 2 * tq) = l2;
         }
+        __syncwarp();   // the warp's P tiles are complete before any lane's load_matrix_sync reads another lane's writes
 #pragma unroll
         for (int f = 0; f < 4; ++f) {   // dim-block pairs (16 dim x 16): acc rows 2f and 2f + 1
             nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wacc[2], wtmp[2];
