@@ -1,7 +1,8 @@
 // tests/ling32/ling32_mla_exp_test.cu - the expanded-form MLA prefill (ling32_mla_exp.cu) against the engine's absorbed pipeline (mla_qabs + mla_attn, the fp32 scalar kernel + mla_out) and against the
 // exact tensor-core absorbed kernel, on random data of the real geometry (H heads, nope 128, rope 64, vhead 128, kv_lora 512, fp32 latent cache), for several (tokens, position) shapes and slab sizes.
-//   ling32_mla_exp_test [bench] [golden <file> | check <file>]
+//   ling32_mla_exp_test [bench | bench-only] [golden <file> | check <file>]
 //     "bench": also times a 2048-token chunk at 16384 context (against the current tensor-core path on sm_80+)
+//     "bench-only": the bench without the parity cases, so a profiler's launch counts start at the bench (docs/V100_CLAUDE_FIXES_TESTING.md)
 //     "golden <file>" / "check <file>": write / compare every parity case's output byte for byte (the exactness gate)
 //   Runs on sm_70+ (the Volta WMMA path); the exact tensor-core reference comparison needs sm_80+.
 #include "ling32_kernels.hpp"
@@ -177,24 +178,27 @@ int main(int argc, char** argv) {
     // only compared on sm_80+, the fp32 scalar reference runs everywhere
     if (prop.major < 7) { std::printf("needs sm_70+: skipped\n"); return 0; }
     const bool exact_tc = prop.major >= 8;
-    bool bench = false;
-    for (int i = 1; i < argc; ++i) {   // [bench] [golden <file> | check <file>]
+    bool bench = false, parity = true;
+    for (int i = 1; i < argc; ++i) {   // [bench | bench-only] [golden <file> | check <file>]
         const std::string a = argv[i];
         if (a == "bench") bench = true;
+        else if (a == "bench-only") { bench = true; parity = false; }   // profiling: the bench's launches come first (no parity cases before them)
         else if ((a == "golden" || a == "check") && i + 1 < argc) { g_golden_mode = a; g_golden_path = argv[++i]; }
     }
-    {
-        Data d = make_data(4, 96, 1500, 11);
-        run_case(d, 40, 0, 64, exact_tc);        // first chunk, slab = 1 tile pair
-        run_case(d, 70, 0, 256, exact_tc);
-        run_case(d, 96, 1000, 128, exact_tc);    // later chunk: keys of earlier chunks in several slabs
-        run_case(d, 33, 1400, 512, exact_tc);
-        run_case(d, 17, 63, 64, exact_tc);       // ragged edges
-    }
-    {
-        Data d = make_data(32, 300, 3600, 5);   // the real head count
-        run_case(d, 300, 3000, 1024, exact_tc);
-        run_case(d, 129, 0, 2048, exact_tc);
+    if (parity) {
+        {
+            Data d = make_data(4, 96, 1500, 11);
+            run_case(d, 40, 0, 64, exact_tc);        // first chunk, slab = 1 tile pair
+            run_case(d, 70, 0, 256, exact_tc);
+            run_case(d, 96, 1000, 128, exact_tc);    // later chunk: keys of earlier chunks in several slabs
+            run_case(d, 33, 1400, 512, exact_tc);
+            run_case(d, 17, 63, 64, exact_tc);       // ragged edges
+        }
+        {
+            Data d = make_data(32, 300, 3600, 5);   // the real head count
+            run_case(d, 300, 3000, 1024, exact_tc);
+            run_case(d, 129, 0, 2048, exact_tc);
+        }
     }
     if (bench) {
         const int H = 32, N = 2048, pos0 = 14336, W = 576, R = 512, NOPE = 128, ROPE = 64, V = 128;
