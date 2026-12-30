@@ -96,8 +96,7 @@ vis test L565) confirmed as described.
 
 Order v2 (each step its own commit, each gated per the doc's MLA gates: -Xptxas -v no-spill + golden/fp64 parity + racecheck/synccheck + bench):
 1. T0: lower the sm_80 gate in engine/tests ling32_mla_exp_test to sm_70, add golden/check mode, commit mla_parity/score_probe/pv_probe.
-2. T1: locked-clock (1530) bench + one ncu profile (WarpStateStats/SchedulerStats/MemoryWorkloadAnalysis) -> which limit dominates.
-   v1-P0 phase timers already lean "tensor-phase mass dominates" (score 40 + PV 39 pct), i.e. the doc's latency/chain table, not pure smem.
+placeholder-not-used
 3. Phase 1 exact fixes, in the doc's order: C0 (1 line), C1(pad Q kQK+8; score staging col-major stride 20; attn_smem +3072),
    C2 (P fragments once/tile, +32 regs), E2 (skip rescale when max unmoved), E3 (mask-free interior tiles), C5 (reversed x blocks), B1 (sat 65504).
 4. Register rule (our hard gate, the doc assumes free registers we do NOT have: base 254/255): any +reg item must land at <= 255 with
