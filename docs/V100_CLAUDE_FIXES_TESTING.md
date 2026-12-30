@@ -23,8 +23,12 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 > (Q ×256, rope ×1/256, output ×256) made every expanded-MLA output wrong, on sm_80+ as well. C8 removes it. The same run also
 > tests a new sm_70 attention kernel that fits two blocks per SM (`9882b1a`). See **section 14**.
 >
-> **Fourth run (current):** run 3 passed everything. E5b (`eafe3d2`) keeps part of Q in shared memory to cut the fragment
-> kernel's DRAM traffic. It must be byte-identical to run 3's fragment kernel. Follow **section 15**.
+> **Fourth run:** run 3 passed everything. E5b (`eafe3d2`) keeps part of Q in shared memory to cut the fragment
+> kernel's DRAM traffic. It must be byte-identical to run 3's fragment kernel. See **section 15**.
+>
+> **Fifth run (current):** run 4 passed everything and was 16% faster. E17 (`42d5bb7`) adds an 8-warp shape of the fragment
+> kernel with K prefetched through registers. It must be byte-identical to the 4-warp kernel, and needs no second tree. Follow
+> **section 16**.
 
 ## 1. What is on the branch
 
@@ -54,6 +58,7 @@ Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to th
 | `413f7b4` | C8 | remove the fork's Q ×256 / rope ×1/256 / output ×256 (all architectures) | **fixes wrong output** (changes results by design) |
 | `9882b1a` | E10 + C3 + E5 | new sm_70 kernel: scores and O in fragments, Q from global, 43 KB shared memory, two blocks per SM; probe-gated, `STRATA_L32_MLA_FRAG=0` / `-DL32_MLA_FRAG=0` fall back | ULP-level vs the staged kernel |
 | `eafe3d2` | E5b | fragment kernel: V into the K region after QK; last 5 Q k-steps in shared memory (48,384 B, 2 blocks per SM); `-DL32_MLA_QSM=0..5` | identical to `9882b1a`'s fragment kernel |
+| `42d5bb7` | E17 + C4 / E12 | fragment kernel, 8-warp shape (default): K / V tiles shared by 128 rows, 7 Q k-steps in shared memory (95,744 B, 1 block per SM), K through registers one tile ahead, QK MMAs interleaved; `STRATA_L32_MLA_WARPS70=4` runs the 4-warp kernel; `-DL32_MLA_QSM8=0..7`, `-DL32_MLA_KPREF8=0` | identical to the 4-warp fragment kernel |
 
 ## 2. Requirements
 
@@ -742,3 +747,142 @@ Nsight Compute profile of head with `--kernel-name regex:mla_exp_attn70_kernel` 
 Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run4/`: the build logs and resources, the three text
 results above, `bench-run4.txt`, the sanitizer files, and the head `.ncu-rep` with its metrics CSV. Add a short README in the
 section 11 format.
+
+## 16. Fifth run: the 8-warp fragment kernel (E17) with K prefetch
+
+### What run 4 found
+
+Results are in `docs/bench-results/2026-12-30-v100-claude-fixes-run4/`. Everything passed:
+
+- E5b matched run 3's fragment kernel byte for byte.
+- The staged kernel still passed, and the sanitizers were clean.
+- `<false>` built with STACK 0 and 48,384 B of shared memory.
+
+Bench at slab 4,096: run 3's fragment kernel 66.2 ms, E5b 55.8 ms (-16%), E5b with `QSM=0` 64.6 ms. So nearly all of the gain
+came from the Q k-steps in shared memory, not from moving V. In the profile, DRAM dropped from 47% to 13% of peak and the L2 hit
+rate rose from 72% to 89%. Long-scoreboard stalls fell from 23.7% to 16.5%, and the tensor pipe rose from 28.5% to 34.2% active.
+The stalls are now spread evenly: long scoreboard 16.5%, wait 15.3%, short scoreboard 14.4%, MIO throttle 13.8%.
+
+**One gap needs explaining.** In Nsight Compute, the profiled launch got only 2.3% faster (3,930 to 3,841 µs), against 16% in the
+bench. Also, 16 launches of 3.84 ms add up to more than the whole 57.9 ms slab-1,024 bench. One explanation fits: in long runs
+the GPU drops below its locked clock when it reaches the power limit. A clock lock does not override that limit. E5b's lower
+DRAM traffic would draw less power. Run 5 measures this directly: per-kernel times from Nsight Systems during the real bench, and
+an `nvidia-smi` log of clocks, power and throttle reasons.
+
+### What is new
+
+| Commit | ID | Change | Expected result |
+| --- | --- | --- | --- |
+| `42d5bb7` | E17 + C4 / E12 | fragment kernel, new 8-warp shape (default): one 128-row block per SM, 95,744 B of shared memory; K through registers one tile ahead; QK MMAs interleaved | **byte-identical to the 4-warp fragment kernel** (run 3 / run 4 golden) |
+
+Why 8 warps:
+
+- **K and V traffic halves.** Today each 4-warp block loads every K and V tile for its 64 rows, and the two blocks on an SM load
+  the same tiles separately. One 8-warp block loads each tile once for 128 rows.
+- **More of Q stays in shared memory.** The K tile it no longer duplicates frees room for 7 of Q's 12 k-steps instead of 5. Q
+  reads from global memory per row fall from 7/12 to 5/12.
+- **K can be prefetched.** Each thread's share of a tile load halves (V: 2 chunks per plane instead of 4; K: 3 instead of 6).
+  That frees the registers to load K(j + 1) during P·V(j), as V already is (C4 + E12). The 4-warp kernel cannot do that without
+  spilling.
+- **QK MMAs interleave.** QK loads both key tiles' B fragments first and alternates the MMAs between accumulators, so no MMA
+  waits on the one just before it. Each accumulator still receives the same MMAs in the same order.
+
+The cost is one block per SM: all 8 warps meet at every `__syncthreads()`, where two 4-warp blocks could cover each other's
+waits (barrier stalls were 2.1%). The bench decides whether the 8-warp shape stays the default.
+
+Switches:
+
+- `STRATA_L32_MLA_WARPS70=4` (run time) runs the 4-warp kernel. Its code is unchanged from run 4, so it is the reference.
+- `-DL32_MLA_KPREF8=0` (build) turns off the K prefetch.
+- `-DL32_MLA_QSM8=0..7` (build) sets how many Q k-steps the 8-warp shape keeps in shared memory.
+
+On sm_70 the Q planes are now padded to a multiple of 128 rows; the workspace grows by at most 64 rows.
+
+The stderr line names the shape:
+
+- default: `fragment kernel (accumulator layout probe ok, 8 warps x 1 block / SM)`;
+- with `STRATA_L32_MLA_WARPS70=4`: `fragment kernel (accumulator layout probe ok, 4 warps x 2 blocks / SM)`.
+
+### Trees
+
+Only the head tree is needed. Both references are in it: the 4-warp kernel (via the switch) and the run 3 / run 4 golden file,
+committed as `docs/bench-results/2026-12-30-v100-claude-fixes-run4/results/frag3.bin`. A second build directory is optional:
+
+| Build | Flags | Used for |
+| --- | --- | --- |
+| `build-ling32` | as in section 5 | everything |
+| `build-ling32-nokpref` (optional) | add `-DL32_MLA_KPREF8=0` to `CMAKE_CUDA_FLAGS` | separates the K prefetch gain from the 8-warp shape |
+
+### Steps
+
+Build and record resources as in section 5. New lines to record: `mla_exp_attn70_kernel<8, false>` and `<8, true>` REG / STACK /
+LOCAL (the 4-warp lines are now `<4, false>` / `<4, true>`).
+
+```sh
+git -C . pull
+G=docs/bench-results/2026-12-30-v100-claude-fixes-run4/results/frag3.bin
+STRATA_L32_MLA_WARPS70=4 ./build-ling32/ling32_mla_exp_test check $G 2>&1 | tee results/head-w4-check.txt
+./build-ling32/ling32_mla_exp_test                          check $G 2>&1 | tee results/head-w8-check.txt
+STRATA_L32_MLA_FRAG=0    ./build-ling32/ling32_mla_exp_test           2>&1 | tee results/head-staged-parity.txt
+```
+
+Sanitizers (section 7) on the default 8-warp kernel. Racecheck is required: the barrier pattern and the K stores changed.
+
+Bench with a clock log. Start the log in a second terminal, run the bench, then stop the log (Ctrl+C):
+
+```sh
+nvidia-smi -i 0 --query-gpu=timestamp,clocks.sm,clocks.mem,power.draw,temperature.gpu,clocks_throttle_reasons.active --format=csv -lms 200 > results/smi-bench-run5.csv
+```
+
+```sh
+for round in 1 2 3; do
+  echo "=== w4 round $round"; STRATA_L32_MLA_WARPS70=4 ./build-ling32/ling32_mla_exp_test bench-only
+  echo "=== w8 round $round"; ./build-ling32/ling32_mla_exp_test bench-only
+  # optional: echo "=== w8 nokpref round $round"; ./build-ling32-nokpref/ling32_mla_exp_test bench-only
+done 2>&1 | tee results/bench-run5.txt
+```
+
+Nsight Systems (section 9.1), one run per shape. This gives the kernel times in a normal run, with no replay:
+
+```sh
+STRATA_L32_MLA_WARPS70=4 nsys profile -o results/w4-nsys --stats=true ./build-ling32/ling32_mla_exp_test bench-only > results/w4-nsys-stats.txt
+nsys profile -o results/w8-nsys --stats=true ./build-ling32/ling32_mla_exp_test bench-only > results/w8-nsys-stats.txt
+```
+
+Nsight Compute: the run 4 metric script (`ncu-metrics-run4.ps1`) once per shape, saved as `w4-metrics.csv` and `w8-metrics.csv`
+(set `STRATA_L32_MLA_WARPS70=4` for the first). Then one saved report of the 8-warp kernel with source-level stall sampling,
+exported as text:
+
+```sh
+ncu --kernel-name regex:mla_exp_attn70_kernel --launch-skip 4 --launch-count 1 --clock-control none --section WarpStateStats --section SourceCounters --import-source yes -o results/w8 ./build-ling32/ling32_mla_exp_test bench-only
+ncu --import results/w8.ncu-rep --page source --print-source sass --csv > results/w8-source.csv
+```
+
+If your `ncu` does not accept `--print-source`, send the `.ncu-rep` on its own.
+
+### Pass criteria for run 5
+
+1. The stderr lines name the right shape (above).
+2. `head-w4-check.txt`: every line `ok`. The 4-warp kernel is unchanged.
+3. `head-w8-check.txt`: every line `ok`, **including every byte-identical line**. A difference means a race or an indexing
+   mistake in the 8-warp shape: send the racecheck output with it.
+4. `head-staged-parity.txt`: passes (untouched).
+5. 8-warp racecheck 0 hazards; synccheck and memcheck 0 errors.
+6. Build: `<8, false>` and `<4, false>` STACK 0 / LOCAL 0. If `<8, false>` spills, rebuild with `-DL32_MLA_KPREF8=0`, report both
+   resource lines, and run the rest on that build.
+7. Bench: either result is useful. If the 8-warp shape is slower than the 4-warp one, the default flips back. In the 8-warp
+   profile, compare barrier stalls, long scoreboard, DRAM throughput and L2 hit rate with the 4-warp profile.
+8. Clock log: does `clocks.sm` stay at 1530 MHz through the bench, or drop with a power or thermal throttle reason? If it drops,
+   say which shape was running.
+
+### What to send back
+
+Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run5/`:
+
+- build logs and resources;
+- the three check / parity files and the sanitizer files;
+- `bench-run5.txt` and `smi-bench-run5.csv`;
+- both `*-nsys-stats.txt` files;
+- `w4-metrics.csv`, `w8-metrics.csv`, `w8.ncu-rep` and `w8-source.csv`.
+
+Add a short README in the section 11 format, including both stderr kernel lines.
