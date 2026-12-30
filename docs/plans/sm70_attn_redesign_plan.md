@@ -96,7 +96,15 @@ vis test L565) confirmed as described.
 
 Order v2 (each step its own commit, each gated per the doc's MLA gates: -Xptxas -v no-spill + golden/fp64 parity + racecheck/synccheck + bench):
 1. T0: lower the sm_80 gate in engine/tests ling32_mla_exp_test to sm_70, add golden/check mode, commit mla_parity/score_probe/pv_probe.
-placeholder-not-used
+2. T1: locked-clock (1530) bench + one ncu profile (WarpStateStats/SchedulerStats/MemoryWorkloadAnalysis) -> which limit dominates.
+   T1 DONE 2026-12-30 (ncu 2025.1.0.14 standalone at C:\cuda-check\ncu; clocks locked 1530 via UAC; report C:\cuda-check\attn_profile.ncu-rep):
+   bench at locked 1530, N=2048 H=32 pos0=14336 (context 16384), stable across 2 runs: absorbed exact 291.2 ms vs expanded 89.2/87.3/86.7 ms
+   for slab 1024/2048/4096 (x3.27/3.34/3.36).  mla_exp_attn_kernel<4> profile: 0.99 active warps/scheduler (4-warp block, 1 block/SM);
+   stall cycles per issued instruction: barrier 1.05, branch-resolving 1.01, math-pipe-throttle 0.70, short-scoreboard 0.31, long-scoreboard 0.06,
+   mio 0.01; Mem Busy 2.0%, Max Bandwidth 0.9% (L2 hit 46%).  Verdict: not bandwidth-bound; with <1 warp/scheduler EVERY wait serialises -
+   barrier + branch-resolving (the unrolled body's icache/branch chain) outweigh the tensor mass itself (math-pipe-throttle 0.70 confirms the
+   mma chain saturates only second).  Confirms the gating logic: gains past x3.3 need the register-shape shrink that unlocks 2 blocks/SM
+   (C2 family); the branch-resolving mass says the unrolled body must shrink too, not just the fragment count.
 3. Phase 1 exact fixes, in the doc's order: C0 (1 line), C1(pad Q kQK+8; score staging col-major stride 20; attn_smem +3072),
    C2 (P fragments once/tile, +32 regs), E2 (skip rescale when max unmoved), E3 (mask-free interior tiles), C5 (reversed x blocks), B1 (sat 65504).
 4. Register rule (our hard gate, the doc assumes free registers we do NOT have: base 254/255): any +reg item must land at <= 255 with
