@@ -185,6 +185,20 @@ void run_case(const Data& d, int N, int pos0, int slab, bool also_exact_tc) {
         for (size_t k = 0; k < nk; ++k) { const double p = std::exp(sk[k] - mx) / den; double a = 0; for (int r_ = 0; r_ < 512; ++r_) a += bf(d.wv[(hh * 128 + dcol) * 512 + r_]) * d.cache[k * 576 + r_]; vv += p * a; }
         const double gv = 1.0 / (1.0 + std::exp(-static_cast<double>(d.gate[tt * d.H + hh])));
         std::printf("     truth(fp64 absorbed) = %.6f (gate %.6f)\n", vv * gv, gv);
+        {   // what the kernel's own online-softmax state holds for this row: Oacc row (dims 0..3) and ML (m, l), vs fp64 expectation
+            const size_t kpl = (size_t)d.H * slab * 192, vpl = (size_t)d.H * slab * 128;
+            float* OA = reinterpret_cast<float*>(static_cast<char*>(ews) + 4 * (kpl + vpl));
+            float* MLp = OA + static_cast<size_t>(N) * d.H * 128;
+            const size_t rr = tt * d.H + hh;
+            float mld[2], oad[4];
+            CK(cudaMemcpy(mld, MLp + rr * 2, 8, cudaMemcpyDeviceToHost));
+            CK(cudaMemcpy(oad, OA + rr * 128, 16, cudaMemcpyDeviceToHost));
+            std::printf("     STATE m,l=%.7g %.7g (exp %.7g %.7g) Oacc0..3:", mld[0], mld[1], mx, den);
+            for (int i = 0; i < 4; ++i) std::printf(" %.7g", oad[i]);
+            std::printf(" | exp:");
+            for (int i = 0; i < 4; ++i) { double e = 0; for (size_t k = 0; k < nk; ++k) { double a = 0; for (int r_ = 0; r_ < 512; ++r_) a += bf(d.wv[(hh * 128 + i) * 512 + r_]) * d.cache[k * 576 + r_]; e += std::exp(sk[k] - mx) * a; } std::printf(" %.7g", e); }
+            std::printf("\n");
+        }
         { auto pr8=[&](int hh2,int t0){ std::printf("SAMP h%d t%d o:",hh2,t0); for(int i=0;i<8;++i) std::printf(" %.6g", o[((size_t)t0*d.H+hh2)*128+i]); std::printf(" | r:"); for(int i=0;i<8;++i) std::printf(" %.6g", r[((size_t)t0*d.H+hh2)*128+i]); std::printf(" || o+64:"); for(int i=0;i<4;++i) std::printf(" %.6g", o[((size_t)t0*d.H+hh2)*128+64+i]); std::printf(" | r+64:"); for(int i=0;i<4;++i) std::printf(" %.6g", r[((size_t)t0*d.H+hh2)*128+64+i]); std::printf("\n"); }; pr8(0,0); pr8(2,0); }
         for (int hh2 = 0; hh2 < d.H; ++hh2) {
             int nb = 0, nn = 0; size_t dlo = 999, dhi = 0, tlo = 9999, thi = 0;
