@@ -26,9 +26,12 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 > **Fourth run:** run 3 passed everything. E5b (`eafe3d2`) keeps part of Q in shared memory to cut the fragment
 > kernel's DRAM traffic. It must be byte-identical to run 3's fragment kernel. See **section 15**.
 >
-> **Fifth run (current):** run 4 passed everything and was 16% faster. E17 (`42d5bb7`) adds an 8-warp shape of the fragment
-> kernel with K prefetched through registers. It must be byte-identical to the 4-warp kernel, and needs no second tree. Follow
-> **section 16**.
+> **Fifth run:** run 4 passed everything and was 16% faster. E17 (`42d5bb7`) adds an 8-warp shape of the fragment
+> kernel with K prefetched through registers. It must be byte-identical to the 4-warp kernel. See **section 16**.
+>
+> **Sixth run (current):** run 5 was exact, but the 8-warp shape was 1-3% slower, so 4 warps is the default again. E18 and E19
+> (`75c8f95`) change how Q and the O state are laid out in memory, guided by run 5's per-instruction stall profile. Both must be
+> byte-identical. Follow **section 17**.
 
 ## 1. What is on the branch
 
@@ -59,6 +62,7 @@ Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to th
 | `9882b1a` | E10 + C3 + E5 | new sm_70 kernel: scores and O in fragments, Q from global, 43 KB shared memory, two blocks per SM; probe-gated, `STRATA_L32_MLA_FRAG=0` / `-DL32_MLA_FRAG=0` fall back | ULP-level vs the staged kernel |
 | `eafe3d2` | E5b | fragment kernel: V into the K region after QK; last 5 Q k-steps in shared memory (48,384 B, 2 blocks per SM); `-DL32_MLA_QSM=0..5` | identical to `9882b1a`'s fragment kernel |
 | `42d5bb7` | E17 + C4 / E12 | fragment kernel, 8-warp shape (default): K / V tiles shared by 128 rows, 7 Q k-steps in shared memory (95,744 B, 1 block per SM), K through registers one tile ahead, QK MMAs interleaved; `STRATA_L32_MLA_WARPS70=4` runs the 4-warp kernel; `-DL32_MLA_QSM8=0..7`, `-DL32_MLA_KPREF8=0` | identical to the 4-warp fragment kernel |
+| `75c8f95` | E18 + E19 | Q planes stored as contiguous 16 x 16 tiles; O state staged through shared memory at slab start and end; 4 warps default again (`STRATA_L32_MLA_WARPS70=8` opts in), K prefetch off by default | identical |
 
 ## 2. Requirements
 
@@ -886,3 +890,102 @@ Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run5/`:
 - `w4-metrics.csv`, `w8-metrics.csv`, `w8.ncu-rep` and `w8-source.csv`.
 
 Add a short README in the section 11 format, including both stderr kernel lines.
+
+## 17. Sixth run: Q planes in tile order (E18) and O state through shared memory (E19)
+
+### What run 5 found
+
+Results are in `docs/bench-results/2026-12-31-v100-claude-fixes-run5/`.
+
+- **Exactness:** the 8-warp shape matched the run 3 / 4 golden byte for byte, and the sanitizers were clean.
+- **Speed:** the 8-warp shape was 1-3% slower than the 4-warp kernel. DRAM traffic halved and short-scoreboard stalls fell, but
+  barrier stalls doubled (2.1% to 4.3%). The default is back to 4 warps.
+- **K prefetch spilled:** `<8, false>` built with STACK 8, so `-DL32_MLA_KPREF8` now defaults to 0.
+- **Clocks:** the SM clock stayed at its 1455 MHz lock through every round, with no throttle reason. So the run 4 gap between
+  Nsight Compute and the bench is not power or thermal throttling.
+- **4-warp drift:** the 4-warp kernel benched at 57.8 ms (slab 4,096), against 55.8 ms in run 4. Its source logic and resource
+  use (255 registers, STACK 0) are unchanged, and earlier sessions reproduced to within 0.3%. Run 6 includes run 4's tree as a
+  control to find out whether that is session variance or a code-generation change.
+
+The source-level stall sampling (`w8-source.csv`) showed where time goes. The two cheapest problems to fix:
+
+- **Q loads from global memory:** about 13% of all stall samples were "lg throttle" on the Q fragment loads, and about 9% were
+  MMAs waiting for them. With Q stored row by row, each fragment load made 16 L1 tag lookups (one 128 B line per row) for 256
+  useful bytes.
+- **O state at slab start and end:** about 4% of samples. The O^T fragment layout made every load and store a scattered 4 B access
+  at half sector efficiency.
+
+### What is new
+
+| Commit | ID | Change | Expected result |
+| --- | --- | --- | --- |
+| `75c8f95` | E18 | Q hi / lo planes stored as 16 x 16 tiles (512 contiguous bytes each): a fragment load touches 4 lines, not 16 | **byte-identical** (same values, different order in memory) |
+| `75c8f95` | E19 | each warp stages its 16 O rows through shared memory at slab start and end, so global O traffic is whole rows of float4 | **byte-identical** |
+| `75c8f95` | - | `STRATA_L32_MLA_WARPS70` defaults to 4 (`=8` opts in); `-DL32_MLA_KPREF8` defaults to 0 | - |
+
+Both changes apply to both shapes. Shared memory is unchanged: 48,384 B for 4 warps, 95,744 B for 8.
+
+The stderr line is back to `fragment kernel (accumulator layout probe ok, 4 warps x 2 blocks / SM)` by default.
+
+### Trees
+
+| Tree | Contents | Used for |
+| --- | --- | --- |
+| `.` (head) | `Claude-Fixes` tip | everything |
+| `../strata-run4` | `4095de4` (run 4's head) | bench control: the 4-warp kernel as run 4 built it |
+| `../strata-run5` (optional) | `f128998` (run 5's head) | with `STRATA_L32_MLA_WARPS70=4`, separates session drift from code generation |
+
+```sh
+git -C . pull
+git worktree add ../strata-run4 4095de4
+git worktree add ../strata-run5 f128998     # optional
+```
+
+Build each as in section 5. If you build the optional run 5 tree, also save
+`cuobjdump -sass` of `mla_exp_attn70_kernel` from the run 4 and run 5 builds (`run4-attn70.sass`, `run5-attn70.sass`). A diff of
+those two shows whether templating changed the 4-warp code.
+
+### Steps
+
+```sh
+G=docs/bench-results/2026-12-30-v100-claude-fixes-run4/results/frag3.bin
+./build-ling32/ling32_mla_exp_test                          check $G 2>&1 | tee results/head-w4-check.txt
+STRATA_L32_MLA_WARPS70=8 ./build-ling32/ling32_mla_exp_test check $G 2>&1 | tee results/head-w8-check.txt
+STRATA_L32_MLA_FRAG=0    ./build-ling32/ling32_mla_exp_test           2>&1 | tee results/head-staged-parity.txt
+```
+
+Sanitizers (section 7) on the default 4-warp kernel. Racecheck is required: E19 reuses region A and the Q tiles for O at both ends
+of a slab.
+
+```sh
+for round in 1 2 3; do
+  echo "=== run4 round $round"; ../strata-run4/build-ling32/ling32_mla_exp_test bench-only
+  echo "=== head round $round"; ./build-ling32/ling32_mla_exp_test bench-only
+  # optional: echo "=== run5-w4 round $round"; STRATA_L32_MLA_WARPS70=4 ../strata-run5/build-ling32/ling32_mla_exp_test bench-only
+done 2>&1 | tee results/bench-run6.txt
+```
+
+Nsight Compute on head (default 4 warps): the run 5 metric script as `head-metrics.csv`, plus the source-level report and export
+from section 16 (`head.ncu-rep`, `head-source.csv`).
+
+### Pass criteria for run 6
+
+1. `head-w4-check.txt` and `head-w8-check.txt`: every line `ok`, **including every byte-identical line**. A difference means a
+   layout mistake in E18 or E19: send the racecheck output with it.
+2. `head-staged-parity.txt`: passes (untouched).
+3. Racecheck 0 hazards; synccheck and memcheck 0 errors.
+4. Build: `<4, false>` STACK 0 / LOCAL 0; shared memory 48,384 B.
+5. Bench: head faster than the run 4 tree at every slab.
+6. Profile: lower "lg throttle" (`stall_lg`) in the source export, and lower long-scoreboard stalls than run 5's 4-warp 16.9%.
+
+### What to send back
+
+Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run6/`:
+
+- build logs and resources (head, run 4 tree, and the run 5 tree if built);
+- the three check / parity files and the sanitizer files;
+- `bench-run6.txt`;
+- `head-metrics.csv`, `head.ncu-rep` and `head-source.csv`;
+- the two `.sass` files, if made.
+
+Add a short README in the section 11 format, including the stderr kernel line.
