@@ -16,7 +16,8 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 
 > **Second run (after 2026-12-30):** the first V100 run found a shared-memory race in the sm_70 projection kernel. It was
 > there before this branch, made every expanded-MLA result wrong, and made results differ from run to run. Commit C7 fixes
-> it. For the rerun, follow **section 13**, which says which steps to repeat and how the base tree changes.
+> it. Four phase 2 performance commits (C4a, E9a, E9b, C6) were added after it, so one run tests them all. For that run,
+> follow **section 13**: it lists the new commits, the trees, which steps to repeat, and the pass criteria.
 
 ## 1. What is on the branch
 
@@ -39,6 +40,10 @@ Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to th
 | `299c5ab` | F8 | `prompt_attn_v70_kernel` skips the padding row block when G <= 8 | identical |
 | (later) | - | `bench-only` mode for profiling, and this guide | test / docs only |
 | `8a67f75` | C7 | sm_70 projection kernel: `__syncthreads()` before the accumulator tiles overwrite the operand memory (race found by run 1) | **fixes wrong, nondeterministic K / V** |
+| `c5c47cd` | C4a | sm_70 K tile: all global loads before the shared stores | identical |
+| `dc1551f` | E9a | sm_70 P.V: four output tiles per pass (`-DL32_MLA_PV_TILES=2` builds the old loop) | identical |
+| `2306468` | E9b | sm_70 separate lo*hi accumulator chains under `STRATA_L32_MLA_SPLITX=1` | identical unset; changes results set |
+| `80ba6b2` | C6 | sm_70 projection: weight fragments once per k-step | identical |
 
 ## 2. Requirements
 
@@ -373,7 +378,10 @@ The head build's profile decides the next phase of the fix plan:
 When finished, remove the extra trees with `git worktree remove ../strata-base` (and `../strata-<commit>` for any bisect trees),
 and reset the clocks with `sudo nvidia-smi -i 0 -rgc`.
 
-## 13. Second run: after the projection race fix (C7)
+## 13. Second run: the C7 race fix plus the phase 2 batch
+
+Run 2 tests everything after run 1 in one pass: the projection race fix (C7) and four performance commits chosen from run 1's
+profile.
 
 ### What run 1 found
 
@@ -388,30 +396,62 @@ Racecheck showed the cause. In `mla_exp_proj_kernel`'s sm_70 path, each warp sto
 overlaps `Ah` / `Al` / `Ws`, with no barrier after the k loop. A fast warp overwrote operands a slower warp was still loading
 (WAR: `load_matrix_sync` at mma.hpp:91 / :103 vs `store_matrix_sync` at mma.hpp:474, shared offsets `0x10` and `0x6010`). K and V
 came out wrong and different on each run, so the attention output and the bisect could not mean anything. The bug predates this
-branch: base has it too. C7 (`8a67f75`) adds one `__syncthreads()` before the write-out. The attention kernel is unchanged.
+branch: base has it too.
 
-### What to repeat
+The profile put the attention kernel in the dependency-latency row of section 12: tensor pipe 24% active, `wait` the leading
+stall (22%), then MIO throttle (18%), long scoreboard 11%, short scoreboard down to 8%.
 
-C7 goes into **every** tree: base, head (already there) and any bisect tree. The golden file must be made again from a base
-that has C7.
+### What is new since run 1
+
+| Commit | ID | Change | Expected result |
+| --- | --- | --- | --- |
+| `8a67f75` | C7 | projection: `__syncthreads()` before the accumulator tiles overwrite the operands | **fixes wrong, nondeterministic K / V** |
+| `c5c47cd` | C4a | attention: all K tile global loads issued before the shared stores (one global latency per tile, not six) | identical |
+| `dc1551f` | E9a | attention P.V: four 16-dim output tiles per pass (8 accumulator chains, was 4) | identical |
+| `2306468` | E9b | attention: separate lo*hi accumulator chains, only with `STRATA_L32_MLA_SPLITX=1` | identical when unset; changes results when set |
+| `80ba6b2` | C6 | projection: weight fragments loaded once per k-step (2 loads, was 8) | identical |
+
+E15 (software-pipelined QK loads) was left out: short-scoreboard stalls were already down to 8%, and it costs about 48 registers
+on a kernel at 252.
+
+**Register risk.** E9a adds about 32 registers in P.V, and the kernel was at 252 of 255. If the head build shows STACK or LOCAL
+above 0 for `mla_exp_attn_kernel<4>`, also build with `-DL32_MLA_PV_TILES=2`, which builds the old two-tile loop exactly (see
+"If the head build spills" below). The SPLITX kernel `mla_exp_attn_kernel<4, true>` needs 16-32 more registers again. A spill
+there does not affect the default path, but report it.
+
+### Trees
+
+C7 is a correctness fix, so it goes into every tree that runs the kernels. The golden file must be made again from a base that
+has C7.
+
+| Tree | Contents | Used for |
+| --- | --- | --- |
+| `../strata-base` | T1 kernels (`9b56e50`) + C7 + the branch's test harness | golden file, base bench |
+| `../strata-mid` (recommended) | run 1's head + C7 (`147b01f`) | bench only: separates the phase 2 gain from run 1's |
+| `.` (head) | `Claude-Fixes` tip | everything |
 
 ```sh
-git -C . pull                                                             # head now includes C7
-git -C ../strata-base cherry-pick --no-commit 8a67f75                     # base = T1 kernels + C7 + branch test harness
-git -C ../strata-base checkout Claude-Fixes -- engine/tests/ling32/ling32_mla_exp_test.cu
+git -C . pull                                                             # head now includes C7 and the phase 2 batch
+git -C ../strata-base cherry-pick --no-commit 8a67f75                     # base = T1 kernels + C7 ...
+git -C ../strata-base checkout Claude-Fixes -- engine/tests/ling32/ling32_mla_exp_test.cu   # ... + the newest test harness
+git worktree add ../strata-mid 147b01f
+git -C ../strata-mid checkout Claude-Fixes -- engine/tests/ling32/ling32_mla_exp_test.cu
 ```
 
-Then run these steps again, in the same way as run 1:
+Build all three as in section 5 (add `../strata-mid` to the loop), and record resources for base and head as before.
 
-| Step | Repeat? | Note |
+### Steps
+
+| Step | Trees | Note |
 | --- | --- | --- |
-| 5. Build | yes, both trees | the proj kernel's register count may move by one or two |
-| 6. Golden / check | yes | first the base determinism check below, then `check` on head |
-| 6. Bisect | only if `check` on head fails | add `git -C ../strata-$c cherry-pick --no-commit 8a67f75` after each `worktree add` |
-| 7. Sanitizers | yes, head (base too if head reports anything) | racecheck must now show 0 hazards |
-| 8. Bench | yes, both | proj gains one barrier; attention now sees real data, so E2 (skipped rescale) may behave differently |
-| 9.1 Nsight Systems | yes, head | quick |
-| 9.2 Nsight Compute | yes, head only | base's profile from run 1 is still valid for the attention kernel |
+| 5. Build + resources | base, mid, head | check `mla_exp_attn_kernel<4>` and `<4, true>` STACK / LOCAL on head |
+| 6. Golden / check | base, head | base determinism check first (below) |
+| 6. Bisect | only if `check` on head fails | commit list and C7 rule below |
+| 7. Sanitizers | head (base too if head reports anything) | racecheck must now show 0 hazards |
+| 8. Bench | base, mid, head interleaved, median of 3 | loop below |
+| SPLITX | head | parity and bench with `STRATA_L32_MLA_SPLITX=1` (below) |
+| 9.1 Nsight Systems | head | the projection's share should fall (C6) |
+| 9.2 Nsight Compute | head; head with SPLITX if time allows | base's profile from run 1 is still valid for the attention kernel |
 | 10. Engine fixes | no | F3 / F5 / F8 passed in run 1; nothing they touch changed |
 
 Base determinism check (new): the base tree must reproduce its own golden file before head is compared with it.
@@ -422,17 +462,58 @@ Base determinism check (new): the base tree must reproduce its own golden file b
 ./build-ling32/ling32_mla_exp_test              check  results/base.bin | tee results/head-check.txt
 ```
 
+Bench (section 8, with the mid tree added):
+
+```sh
+for round in 1 2 3; do
+  for t in ../strata-base ../strata-mid .; do
+    echo "=== $t round $round"; $t/build-ling32/ling32_mla_exp_test bench-only
+  done
+done 2>&1 | tee results/bench-3way.txt
+```
+
+SPLITX (E9b). The flag is read once per process, so set it on the command line:
+
+```sh
+STRATA_L32_MLA_SPLITX=1 ./build-ling32/ling32_mla_exp_test            | tee results/head-splitx-parity.txt
+STRATA_L32_MLA_SPLITX=1 ./build-ling32/ling32_mla_exp_test bench-only | tee results/head-splitx-bench.txt
+```
+
+`head-splitx-parity.txt` is not compared with the golden file. What matters are the numbers in brackets on the
+`expanded vs absorbed fp32 scalar` lines. Compare them with the same lines in `head-check.txt`: SPLITX should be the same or
+smaller on every case.
+
+Bisect, if `head-check.txt` has a byte-identical FAIL. The commits that must be identical, in order:
+`ca27bc9 aa1c38e 29ea6a0 3af57b9 fd61704 2f507d8 b8c5d04` (before C7), then `c5c47cd dc1551f 2306468 80ba6b2` (after C7). Use the
+section 6 loop over all eleven. For the seven **before** C7, add `git -C ../strata-$c cherry-pick --no-commit 8a67f75` after the
+`worktree add`; the four after C7 already contain it.
+
+If the head build spills, build a second head with the two-tile P.V loop and run the check and bench on it too:
+
+```sh
+cmake -S engine/src/ling32 -B build-ling32-pv2 -DCMAKE_BUILD_TYPE=Release -DLING32_CUDA=ON -DLING32_CUDA_ARCH=70 \
+      -DCMAKE_CUDA_FLAGS="-Xptxas -v -DL32_MLA_PV_TILES=2"
+cmake --build build-ling32-pv2 --target ling32_mla_exp_test -j 2>&1 | tee results/head-pv2-build.log
+./build-ling32-pv2/ling32_mla_exp_test check results/base.bin | tee results/head-pv2-check.txt
+./build-ling32-pv2/ling32_mla_exp_test bench-only            | tee results/head-pv2-bench.txt
+```
+
 ### Pass criteria for run 2
 
 1. `base-recheck.txt`: every `byte-identical to golden output` line says `ok`. If not, a race is still there: send the
    racecheck output for base.
 2. `base-parity.txt` and `head-check.txt`: the `expanded vs absorbed fp32 scalar` lines pass (tolerance 2e-5 relative). If they
    fail by a **small** amount (about 1e-5 to 1e-3, no NaN), the race is gone and what is left is the precision of the Volta
-   three-product split. Send the numbers; that is a different fix.
-3. `head-check.txt`: every byte-identical line says `ok`. This is the real exactness gate for the seven MLA commits.
-4. `head-racecheck.txt`: `RACECHECK SUMMARY: 0 hazards displayed`. Synccheck and memcheck: 0 errors, as in run 1.
+   three-product split. Send the numbers; SPLITX is the first thing that may help.
+3. `head-check.txt`: every byte-identical line says `ok`. This is the exactness gate for all eleven identical commits.
+4. `head-racecheck.txt`: `RACECHECK SUMMARY: 0 hazards displayed`. Synccheck and memcheck: 0 errors.
+5. Head build: STACK 0 and LOCAL 0 for `mla_exp_attn_kernel<4>`. The `<4, true>` line is reported, not gated.
+6. Bench: head faster than mid. In the head profile, tensor pipe active should rise above run 1's 24%, and `wait` and
+   long-scoreboard stalls should fall.
 
 ### What to send back
 
 Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run2/`, using the same names as run 1 plus
-`base-recheck.txt`. Fill in the README template from section 11 for the steps that were repeated.
+`base-recheck.txt`, `bench-3way.txt`, `head-splitx-parity.txt`, `head-splitx-bench.txt`, and the `head-pv2-*` files if that
+build was needed. Fill in the README template from section 11 for the steps that were repeated, and add one line each for:
+mid bench ms, SPLITX bench ms, SPLITX max diffs vs default, and the `<4, true>` registers / STACK / LOCAL.
