@@ -209,18 +209,30 @@ int main(int argc, char** argv) {
         const size_t wsb = mla_attn_fast_workspace(N, H, NOPE, ROPE, R, pos0 + N, LatentFmt::F32, 2);
         void* ws;
         CK(cudaMalloc(&ws, wsb + 16));
-        const double t_abs = time_ms([&] {
-            mla_qabs(d.dq, d.dwk, qabs, N, H, NOPE, ROPE, R, 0);
-            mla_attn_fast(qabs, d.dq, d.dcache, dpos, ctx, N, H, NOPE, ROPE, R, scale, LatentFmt::F32, pos0 + N, 2, ws, wsb, 0);
-            mla_out(ctx, d.dwv, d.dgate, ref, N, H, V, R, 0);
-        }, 2);
-        std::printf("N=%d context=%d: absorbed exact tensor-core path (qabs + attention + out): %.2f ms\n", N, pos0 + N, t_abs);
+        double t_abs = 0;
+        if (exact_tc) {
+            t_abs = time_ms([&] {
+                mla_qabs(d.dq, d.dwk, qabs, N, H, NOPE, ROPE, R, 0);
+                mla_attn_fast(qabs, d.dq, d.dcache, dpos, ctx, N, H, NOPE, ROPE, R, scale, LatentFmt::F32, pos0 + N, 2, ws, wsb, 0);
+                mla_out(ctx, d.dwv, d.dgate, ref, N, H, V, R, 0);
+            }, 2);
+            std::printf("N=%d context=%d: absorbed exact tensor-core path (qabs + attention + out): %.2f ms\n", N, pos0 + N, t_abs);
+        } else {
+            std::printf("N=%d context=%d: absorbed exact tensor-core baseline needs sm_80+: not timed\n", N, pos0 + N);
+        }
+        // achieved tensor throughput of the expanded form: row r sees keys 0 .. pos0 + r (causal), and a (query, key, head) pair costs
+        // 1,920 tensor FLOPs (3 split products x (192 score + 128 value) MACs x 2); 1 V100 peaks at 125 TFLOP/s (SXM2, 1,530 MHz)
+        double pairs = 0;
+        for (int r = 0; r < N; ++r) pairs += static_cast<double>(pos0 + r + 1);
+        pairs *= H;
         for (int slab : {1024, 2048, 4096}) {
             const size_t eb = mla_exp_workspace_bytes(N, H, slab);
             void* ews;
             CK(cudaMalloc(&ews, eb));
             const double t = time_ms([&] { mla_exp_prefill(d.dq, d.dcache, W, d.dwk16, d.dwv16, d.dgate, out, N, H, pos0, scale, ews, eb, slab, 0); }, 2);
-            std::printf("  expanded, slab %d keys (workspace %.0f MB): %.2f ms  (x%.2f)\n", slab, eb / 1048576.0, t, t_abs / t);
+            const double tflops = 1920.0 * pairs / (t * 1e-3) / 1e12;
+            if (exact_tc) std::printf("  expanded, slab %d keys (workspace %.0f MB): %.2f ms  (x%.2f)  %.1f tensor TFLOP/s\n", slab, eb / 1048576.0, t, t_abs / t, tflops);
+            else std::printf("  expanded, slab %d keys (workspace %.0f MB): %.2f ms  %.1f tensor TFLOP/s\n", slab, eb / 1048576.0, t, tflops);
             cudaFree(ews);
         }
     }
