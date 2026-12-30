@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
         run_case(d, 40, 0, 64, exact_tc);    // first chunk, slab = 1 tile pair
         run_case(d, 70, 0, 256, exact_tc);
         run_case(d, 96, 1000, 128, exact_tc); // later chunk: keys of earlier chunks in several slabs
-        run_case(d, 33, 1400, 512, exact_tc);
+        run_case(d, 33, 1, 2048, exact_tc); run_case(d, 33, 31, 2048, exact_tc); run_case(d, 33, 32, 2048, exact_tc); run_case(d, 33, 33, 2048, exact_tc); run_case(d, 33, 64, 2048, exact_tc); run_case(d, 33, 969, 2048, exact_tc); run_case(d, 33, 1400, 2048, exact_tc);
         run_case(d, 17, 63, 64, exact_tc);    // ragged edges
     }
     {
