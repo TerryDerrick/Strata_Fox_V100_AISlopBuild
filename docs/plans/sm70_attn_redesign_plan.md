@@ -1,0 +1,74 @@
+# sm_70 expanded-MLA attention block — redesign plan (v1, 2026-12-30)
+
+Current state: L32_MLA_VOLTA WMMA path is bit-exact (bad=0, 3.4e-07) at 16.4 ms bench (N=2048,H=8,pos0=8192).
+Structural ceiling: Q(48KB)+stage(43KB)=91.5KB -> 1 block/SM (Volta carveout caps at 96KB), 4 warps/SM (V100 has 4
+warp schedulers x 16 warp slots; tensor pipes need ~8-16 resident warps to saturate). Goal: >=2x under mode-1's 14.4 ms.
+
+## Volta facts the design leans on
+- Shared carveout per SM: 0/8/16/32/64/96 KB, set via cudaFuncAttributePreferredSharedMemoryCarveout (Volta Tuning Guide).
+  2 blocks/SM therefore requires <=48KB per block, and the 96KB cap is why every sm_70 FA kernel aliases regions (flash-attention-v100 does exactly this).
+- sm_70 has cp.async: NO (Turing sm_75+). Pipelining = register staging (already done for V). ldmatrix: NO (sm_75+).
+- mma.sync exists on sm_70 as m16n8k8 (HMMA.16816.F32 per two k8s); k16 forms are sm_80. WMMA 16x16x16 = 4 hmma k8s under the hood, so WMMA loses nothing to mma.sync on Volta except the 2x register footprint of opaque fragments.
+- Q-as-fragments is layout-safe: nvcuda::wmma::load_matrix_sync can read matrix_a fragments from GLOBAL memory; the no-layout-assumption law only applies to accumulator read-back (unchanged).
+
+## Size arithmetic (per block, halves x2B, both planes)
+- Q per 16 tokens: 16*192*2*2 = 12.3KB. 4 warps/64 tok = 48KB. This is the wall.
+- K stage per 32-key tile: 32*200*2*2 = 25.6KB (kKS=200 padded — keep the pad, it is what made K loads conflict-free).
+- V stage per 32-key tile: 32*136*2*2 = 17.4KB; P+TcwA+TcwX = 24KB aliases K; c1/cx = 16KB aliases V.
+- Q fragments in registers (if moved off smem): 12 ks x 2 planes x 4 uint32 = 96 regs/lane for full dims, 48 for one dim-half.
+
+## Candidate configs
+C1 — Q dim-split x2 passes, same block (chosen default):
+  block = 4 warps / 64 tokens; Q is staged at stride 96+pad=104 for ONE dim-half (24.6KB); scores accumulate c1/cx
+  over ks=0..5 in pass A(0..95) and pass B(96..191) in the SAME tile iteration, same accumulator order -> bit-safe.
+  K-half stage double-buffered (2x12.8=25.6KB V? no: K-half 2x12.8 + V 17.4 single).  total ~= 67KB, 1 block/SM but
+  WITH real double-buffered K and (later) V -> kills the load-serialize component. Expected: recover most of the proven
+  ~20-25% load-latency slice: ~13.2 ms. Low risk, no law change, acc order identical.
+C2 — Q to global fragments (registers), stage double-buffered: kills 48KB Q smem; 96 regs/lane Q on top of ~180 used
+  -> spills at 128 threads likely. Gate: -Xptxas -v register count + spill probe before adopting. If it survives: 2 blocks/SM.
+C3 — tokens x2 (8 warps/256 threads, 128 tok/block, Q 98KB): DEAD, over 96KB regardless of aliasing.
+C4 — split Q dim across grid.z (2 blocks/token-half share one slab): DEAD, partial scores need cross-block sum.
+
+## Accuracy gates (non-negotiable, this session's discipline)
+- C1 changes NOTHING about accumulation order; C2 changes nothing about math. Either way re-run: mla_parity (bad=0), score_probe, pv_probe.
+- Adopt basalt mma_f16's saturate-±65504 in split2 while here (insurance: an Inf operand must never be able to NaN a tile).
+- exp2f and Q-stride pad are the 2-4% riders; land them in a SEPARATE commit after the structural one so deltas stay attributable.
+
+## Phase plan
+P0 measure (half a day): clock64-phase timers into the current kernel (score / softmax / PV / stall-on-load split) to confirm
+   the load-serialize slice is the ~20% predicted; if not, STOP and re-plan.
+P1 C1 restructure behind the probes (2-3 days incl. probes): dim-half Q + double-buffered K-half; V already register-pipelined.
+P2 decide C2 only with P0/P1 evidence + a fragment-registers spill probe (nvcc -Xptxas -v).
+P3 riders: split2 clamp, Q/Ql stride 104 pad, exp2f (updates score_probe/parity harness conventions in the SAME commit).
+P4 engine-wide: nsys end-to-end profile FIRST (tune the measured top-3, not the remembered ones), then E1 (streams+CUDA
+   Graphs) and E2/E3/E4 in ranked order. Verification of every step is cuobjdump/-Xptxas -v on our own cubin + the probe suite.
+
+## Engine-wide levers (beyond the attn block; ranked, all behind parity gates)
+E1 — launch overhead/serialization (5-15% end-to-end decode): mode-1 decode is a long serial chain of small fp32 kernels
+   (mla_prep -> mla_qabs -> mla_attn -> mla_out, rmsnorm, swiglu, router...); at N=1..8 the gaps are the cost, not the math.
+   Fix: streams for independent GEMVs + CUDA Graphs. Zero math change -> bit-identical.
+E2 — decode GEMV bandwidth (few %): gemv_sk/gemv_s8p are 128-thread block-per-row-tile; odd row counts underfill 80 SMs.
+   Ensure full-16B coalesced loads + tail-block balance. Load-ordering only -> bit-identical.
+E3 — fuse rope+split into proj epilogue (few % prefill): planes written once already roped/padded instead of 3 passes.
+   Requires the dense all-row probe fixtures updated first (lesson: sparse fixtures caused false "proj broken" calls).
+E4 — KDA chunk kernels (ling32_layers.cu ~L268-572): same occupancy arithmetic as attn; likely the NEXT ceiling after this
+   one is fixed. Measure before tuning.
+E5 — riders (1-3%): exp2f instead of expf — note libdevice is bitcode linked into OUR cubin, so this is "library work" we
+   own; and split2 clamp above. Separate commit from structural changes.
+
+## The CUDA-12.x "library rebuild" question — settled
+The engine calls NO cuBLAS/cuDNN; every GEMM is ours (gemm_sk_tc, sgemm_kernel). What people call the math library is:
+- WMMA API: header-only (v12.8\include\...mma.hpp), inlined into our PTX -> 4x HMMA.16816 on Volta. Already fully readable/wrapped (WMMA_V8).
+- libdevice.10.bc: LLVM bitcode linked into our cubin; expf inspectable (llvm-dis) and replaceable at source.
+- cuBLASLt: the only closed one (SASS) and the wrong tool for us anyway (cannot fuse hi/lo plane dequant or MLA structure);
+  on fat GEMMs it is ~90% of Volta peak, so a rebuild buys ~0.
+The practical reverse-engineering that pays is on OUR binaries: cuobjdump -sass / -res-usage and -Xptxas -v — e.g. verify the
+sm_70 cp_async16 branch really compiles to uint4 copies, verify C2's register/spill budget, confirm WMMA lowering. All ship in
+the same v12.8 bin.
+
+## Reference material
+- Volta Tuning Guide (carveout sizes): https://docs.nvidia.com/cuda/volta-tuning-guide/index.html
+- flash-attention-v100 tile sizing/region aliasing under the 96KB cap: https://deepwiki.com/ai-bond/flash-attention-v100/3.4-kernel-configuration-and-tile-sizing
+- PTX tensor-core instruction matrix (mma m16n8k8 vs k16, ldmatrix sm_75+): https://github.com/JakeFlasher/NVIDIA_Manuals/blob/main/.claude/knowledge/ptx/ptx-isa-tensor-cores.md
+- Volta whitepaper (8 tensor cores/SM, 512 FMA/clk/SM -> warp-count need): https://images.nvidia.com/content/volta-architecture/pdf/volta-architecture-whitepaper.pdf
+- mma.sync tile/fragment breakdown: https://tvm.apache.org/docs/tirx/tile_ops/mma_sync.html and https://yencal.github.io/gpu-hgemm-mma/
