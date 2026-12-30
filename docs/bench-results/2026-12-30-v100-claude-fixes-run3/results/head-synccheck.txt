@@ -1,0 +1,12 @@
+========= COMPUTE-SANITIZER
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok, 2 blocks / SM)
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+  N=40 pos0=0 slab=64: expanded vs absorbed fp32 scalar (max |ref| 2.104)                          ok  (2.15e-06)
+  N=70 pos0=0 slab=256: expanded vs absorbed fp32 scalar (max |ref| 2.104)                         ok  (2.15e-06)
+  N=96 pos0=1000 slab=128: expanded vs absorbed fp32 scalar (max |ref| 0.235)                      ok  (1.86e-07)
+  N=33 pos0=1400 slab=512: expanded vs absorbed fp32 scalar (max |ref| 0.165)                      ok  (1.38e-07)
+  N=17 pos0=63 slab=64: expanded vs absorbed fp32 scalar (max |ref| 0.548)                         ok  (5.96e-07)
+  N=300 pos0=3000 slab=1024: expanded vs absorbed fp32 scalar (max |ref| 0.192)                    ok  (1.49e-07)
+  N=129 pos0=0 slab=2048: expanded vs absorbed fp32 scalar (max |ref| 4.448)                       ok  (3.34e-06)
+PASS (0 failures)
+========= ERROR SUMMARY: 0 errors
