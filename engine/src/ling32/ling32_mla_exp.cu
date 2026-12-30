@@ -547,6 +547,13 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
             *reinterpret_cast<uint32_t*>(Psl + (w * 16 + g + 8) * kBK + 8 * n + 2 * tq) = l2;
         }
         __syncwarp();   // the warp's P tiles are complete before any lane's load_matrix_sync reads another lane's writes
+        // P (hi / lo) of each 16-key half depends only on kk: load its fragments once per tile, not once per (f, e) -- 4 loads, not 32
+        nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> bp[2], bq[2];
+#pragma unroll
+        for (int kk = 0; kk < 2; ++kk) {
+            nvcuda::wmma::load_matrix_sync(bp[kk], Psh + w * 512 + 16 * kk, kBK);   // (rows = 16 keys, cols = 16 tokens)
+            nvcuda::wmma::load_matrix_sync(bq[kk], Psl + w * 512 + 16 * kk, kBK);
+        }
 #pragma unroll
         for (int f = 0; f < 4; ++f) {   // dim-block pairs (16 dim x 16): acc rows 2f and 2f + 1
             nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wacc[2], wtmp[2];
@@ -557,14 +564,11 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
 #pragma unroll
                 for (int e = 0; e < 2; ++e) {
                     nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::col_major> fa, fl;
-                    nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> bp, bq;
                     nvcuda::wmma::load_matrix_sync(fa, Vs + (16 * kk) * kVS + 16 * (2 * f + e), kVS);   // (rows = 16 dims, cols = 16 keys)
                     nvcuda::wmma::load_matrix_sync(fl, Vl + (16 * kk) * kVS + 16 * (2 * f + e), kVS);
-                    nvcuda::wmma::load_matrix_sync(bp, Psh + w * 512 + 16 * kk, kBK);                    // (rows = 16 keys, cols = 16 tokens)
-                    nvcuda::wmma::load_matrix_sync(bq, Psl + w * 512 + 16 * kk, kBK);
-                    nvcuda::wmma::mma_sync(wacc[e], fa, bp, wacc[e]);
-                    nvcuda::wmma::mma_sync(wtmp[e], fa, bq, wtmp[e]);
-                    nvcuda::wmma::mma_sync(wtmp[e], fl, bp, wtmp[e]);
+                    nvcuda::wmma::mma_sync(wacc[e], fa, bp[kk], wacc[e]);
+                    nvcuda::wmma::mma_sync(wtmp[e], fa, bq[kk], wtmp[e]);
+                    nvcuda::wmma::mma_sync(wtmp[e], fl, bp[kk], wtmp[e]);
                 }
             }
             __syncwarp();
