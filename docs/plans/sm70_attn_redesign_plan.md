@@ -84,7 +84,28 @@ The practical reverse-engineering that pays is on OUR binaries: cuobjdump -sass 
 sm_70 cp_async16 branch really compiles to uint4 copies, verify C2's register/spill budget, confirm WMMA lowering. All ship in
 the same v12.8 bin.
 
+## v2 integration — @Terry analysis doc (2026-12-30, "Fox V100 sm_70 expanded-MLA performance analysis")
+
+Ordering and scope now come from that doc's Fix plan (T0-T1, C0-C6, E*, B*, F*); this file's v1 C1/C2 labels are OURS, not its C0-C6.
+Mapping: the already-committed L32_MLA_C1 dim-split prototype is in the doc's phase 3/4 family (E16/E5/E14 territory) and STAYS
+guarded (non-default); phase 1 below lands on the default path underneath it.
+
+Verified against the live kernel: C0 is real — P is written (L603-611) and read by other lanes (L625) with NO barrier between;
+this matches the one-off bad=7392/h=3 NaN flake seen under scheduling change. E2 (L596 unconditional rescale) and E3 (per-element
+vis test L565) confirmed as described.
+
+Order v2 (each step its own commit, each gated per the doc's MLA gates: -Xptxas -v no-spill + golden/fp64 parity + racecheck/synccheck + bench):
+1. T0: lower the sm_80 gate in engine/tests ling32_mla_exp_test to sm_70, add golden/check mode, commit mla_parity/score_probe/pv_probe.
+2. T1: locked-clock (1530) bench + one ncu profile (WarpStateStats/SchedulerStats/MemoryWorkloadAnalysis) -> which limit dominates.
+   v1-P0 phase timers already lean "tensor-phase mass dominates" (score 40 + PV 39 pct), i.e. the doc's latency/chain table, not pure smem.
+3. Phase 1 exact fixes, in the doc's order: C0 (1 line), C1(pad Q kQK+8; score staging col-major stride 20; attn_smem +3072),
+   C2 (P fragments once/tile, +32 regs), E2 (skip rescale when max unmoved), E3 (mask-free interior tiles), C5 (reversed x blocks), B1 (sat 65504).
+4. Register rule (our hard gate, the doc assumes free registers we do NOT have: base 254/255): any +reg item must land at <= 255 with
+   0 spill; if it spills, apply the doc's own shrink (fewer buffered fragments / fewer resident steps) or drop it and say so.
+5. Only after the post-phase-1 profile: phases 2-4; the guarded dim-split prototype is re-evaluated there, not carried by default.
+
 ## Reference material
+
 - Volta Tuning Guide (carveout sizes): https://docs.nvidia.com/cuda/volta-tuning-guide/index.html
 - flash-attention-v100 tile sizing/region aliasing under the 96KB cap: https://deepwiki.com/ai-bond/flash-attention-v100/3.4-kernel-configuration-and-tile-sizing
 - PTX tensor-core instruction matrix (mma m16n8k8 vs k16, ldmatrix sm_75+): https://github.com/JakeFlasher/NVIDIA_Manuals/blob/main/.claude/knowledge/ptx/ptx-isa-tensor-cores.md
