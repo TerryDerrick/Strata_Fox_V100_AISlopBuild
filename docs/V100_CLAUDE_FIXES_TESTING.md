@@ -18,6 +18,10 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 > there before this branch, made every expanded-MLA result wrong, and made results differ from run to run. Commit C7 fixes
 > it. Four phase 2 performance commits (C4a, E9a, E9b, C6) were added after it, so one run tests them all. For that run,
 > follow **section 13**: it lists the new commits, the trees, which steps to repeat, and the pass criteria.
+>
+> **Third run (current):** run 2 cleared the race but showed a second pre-existing bug. The fork's "plane-scale
+> compensation" (Q ×256, rope ×1/256, output ×256) made every expanded-MLA output wrong, on sm_80+ as well. C8 removes it.
+> Follow **section 14**.
 
 ## 1. What is on the branch
 
@@ -44,6 +48,7 @@ Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to th
 | `dc1551f` | E9a | sm_70 P.V: four output tiles per pass (`-DL32_MLA_PV_TILES=2` builds the old loop) | identical |
 | `2306468` | E9b | sm_70 separate lo*hi accumulator chains under `STRATA_L32_MLA_SPLITX=1` | identical unset; changes results set |
 | `80ba6b2` | C6 | sm_70 projection: weight fragments once per k-step | identical |
+| `413f7b4` | C8 | remove the fork's Q ×256 / rope ×1/256 / output ×256 (all architectures) | **fixes wrong output** (changes results by design) |
 
 ## 2. Requirements
 
@@ -517,3 +522,83 @@ Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run2/`, usin
 `base-recheck.txt`, `bench-3way.txt`, `head-splitx-parity.txt`, `head-splitx-bench.txt`, and the `head-pv2-*` files if that
 build was needed. Fill in the README template from section 11 for the steps that were repeated, and add one line each for:
 mid bench ms, SPLITX bench ms, SPLITX max diffs vs default, and the `<4, true>` registers / STACK / LOCAL.
+
+## 14. Third run: after the plane-scale fix (C8)
+
+### What run 2 found
+
+Results are in `docs/bench-results/2026-12-30-v100-claude-fixes-run2/`.
+
+- **C7 worked:** racecheck shows 0 hazards, and base reproduces its own golden file byte for byte.
+- **All eleven identical commits held:** head matched the base golden file on every case.
+- **Speed:** head 70.0 ms vs mid 72.7 ms vs base 89.6 ms at slab 4,096. Long-scoreboard stalls halved (C4a); `wait` and
+  MIO throttle still lead.
+- **The fp32 check still failed by about 1e3 on every case, deterministically, at base and head, with or without SPLITX.**
+
+The cause is fork commit `9a8012e`. It added "plane-scale compensation" (Q ×256, rope ×1/256, output ×256) on the belief that
+the K / V planes carry a 1/256 scale. They do not: the projection's `kUnscale` only undoes the ×256 of the fp16 weights, so the
+planes hold true values (upstream `83cd95f` works at true scale throughout). On sm_70 the nope scores came out 256× too large,
+so softmax collapsed onto one key, and every output was ×256. The rope and output changes are in kernels shared by **every
+architecture**, and sm_80+ uses the expanded form by default for prefill chunks of 1,024+ tokens. So in this fork, Ling32
+prefill on Ampere and newer has been wrong since that commit too.
+
+C8 (`413f7b4`) removes all three; the rope and final kernels are back to upstream's code.
+
+### Trees
+
+The golden file must be remade from a base with C7 **and** C8. Base predates B1, so C8 cannot be cherry-picked there; it comes
+as a patch instead:
+
+```sh
+git -C . pull                                                              # head now includes C8
+git -C ../strata-base reset -q --hard 9b56e50                              # start base clean (drops run 2's C7 / harness edits)
+git -C ../strata-base cherry-pick --no-commit 8a67f75                      # C7
+git -C ../strata-base apply --ignore-whitespace ../strata/docs/patches/c8-pre-b1.patch   # C8 for trees before B1
+git -C ../strata-base checkout Claude-Fixes -- engine/tests/ling32/ling32_mla_exp_test.cu
+```
+
+(Adjust `../strata/` to the head tree's directory name.) The mid tree is not needed for run 3.
+
+### Steps
+
+| Step | Trees | Note |
+| --- | --- | --- |
+| 5. Build + resources | base, head | registers should not move (C8 only removes multiplies) |
+| 6. Golden / recheck / check | base, head | as in section 13 |
+| SPLITX parity | head | now meaningful: compare its bracket numbers with `head-check.txt` |
+| 7. Sanitizers | head: memcheck only | C8 does not touch synchronisation; racecheck was clean in run 2 |
+| 8. Bench | base, head interleaved, median of 3 | real score distributions change how often E2 / E3 fire |
+| 9.2 Nsight Compute | head | one profile, same metrics, for the new baseline |
+| sm_80+ check (optional) | any Ampere or newer GPU | below; confirms C8 repairs the default path there |
+
+```sh
+../strata-base/build-ling32/ling32_mla_exp_test golden results/base.bin | tee results/base-parity.txt
+../strata-base/build-ling32/ling32_mla_exp_test check  results/base.bin | tee results/base-recheck.txt
+./build-ling32/ling32_mla_exp_test              check  results/base.bin | tee results/head-check.txt
+STRATA_L32_MLA_SPLITX=1 ./build-ling32/ling32_mla_exp_test            | tee results/head-splitx-parity.txt
+```
+
+Optional sm_80+ check. If an Ampere or newer GPU is at hand, build the head tree there with its own architecture (for example
+`-DLING32_CUDA_ARCH=86`) and run `ling32_mla_exp_test` with no arguments. On sm_80+ it also runs the absorbed exact tensor-core
+comparison. Every line should say `ok`. Before C8 the expanded lines there would have failed too.
+
+Bisect, only if `head-check.txt` has a byte-identical FAIL. Every tree needs C7 and C8:
+- the six commits before B1 (`ca27bc9 aa1c38e 29ea6a0 3af57b9 fd61704 2f507d8`): cherry-pick `8a67f75`, then
+  `git apply --ignore-whitespace` the patch above;
+- `b8c5d04`: cherry-pick `8a67f75`, then `413f7b4`;
+- `c5c47cd dc1551f 2306468 80ba6b2`: cherry-pick `413f7b4` only.
+
+### Pass criteria for run 3
+
+1. `base-recheck.txt` and `head-check.txt`: every byte-identical line says `ok`.
+2. `base-parity.txt` and `head-check.txt`: the `expanded vs absorbed fp32 scalar` lines **pass** (2e-5 relative). If they fail
+   by a small amount (about 1e-5 to 1e-3), that is the Volta split's precision: send the numbers together with the SPLITX ones.
+   A failure of about 1e2 or more means something else is still wrong: send everything.
+3. SPLITX bracket numbers: the same as or smaller than the default's.
+4. memcheck: 0 errors.
+
+### What to send back
+
+Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run3/`: the build logs and resources, `base-parity.txt`,
+`base-recheck.txt`, `head-check.txt`, `head-splitx-parity.txt`, `head-memcheck.txt`, the bench, the head `.ncu-rep` with its
+metrics CSV, and the sm_80+ output if run. A short README in the section 11 format is enough.
