@@ -29,9 +29,11 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 > **Fifth run:** run 4 passed everything and was 16% faster. E17 (`42d5bb7`) adds an 8-warp shape of the fragment
 > kernel with K prefetched through registers. It must be byte-identical to the 4-warp kernel. See **section 16**.
 >
-> **Sixth run (current):** run 5 was exact, but the 8-warp shape was 1-3% slower, so 4 warps is the default again. E18 and E19
-> (`75c8f95`) change how Q and the O state are laid out in memory, guided by run 5's per-instruction stall profile. Both must be
-> byte-identical. Follow **section 17**.
+> **Sixth run:** run 5 was exact, but the 8-warp shape was 1-3% slower, so 4 warps is the default again. E18 and E19
+> (`75c8f95`) change how Q and the O state are laid out in memory. Both must be byte-identical. See **section 17**.
+>
+> **Seventh run (current):** run 6 was exact and 17% faster. E20 (`16bddfd`) changes which Q k-steps live in shared memory, and
+> the test gains a WMMA fragment-layout dump for the next batch. Follow **section 18**.
 
 ## 1. What is on the branch
 
@@ -63,6 +65,7 @@ Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to th
 | `eafe3d2` | E5b | fragment kernel: V into the K region after QK; last 5 Q k-steps in shared memory (48,384 B, 2 blocks per SM); `-DL32_MLA_QSM=0..5` | identical to `9882b1a`'s fragment kernel |
 | `42d5bb7` | E17 + C4 / E12 | fragment kernel, 8-warp shape (default): K / V tiles shared by 128 rows, 7 Q k-steps in shared memory (95,744 B, 1 block per SM), K through registers one tile ahead, QK MMAs interleaved; `STRATA_L32_MLA_WARPS70=4` runs the 4-warp kernel; `-DL32_MLA_QSM8=0..7`, `-DL32_MLA_KPREF8=0` | identical to the 4-warp fragment kernel |
 | `75c8f95` | E18 + E19 | Q planes stored as contiguous 16 x 16 tiles; O state staged through shared memory at slab start and end; 4 warps default again (`STRATA_L32_MLA_WARPS70=8` opts in), K prefetch off by default | identical |
+| `16bddfd` | E20 | Q tiles hold k-steps 0 .. 4 (were 7 .. 11), so QK starts with shared-memory MMAs; test `layout` mode dumps the WMMA fragment maps | identical |
 
 ## 2. Requirements
 
@@ -989,3 +992,103 @@ Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run6/`:
 - the two `.sass` files, if made.
 
 Add a short README in the section 11 format, including the stderr kernel line.
+
+## 18. Seventh run: first Q k-steps in shared memory (E20) and the WMMA layout dump
+
+### What run 6 found
+
+Results are in `docs/bench-results/2026-12-31-v100-claude-fixes-run6/`. Everything passed:
+
+- E18 and E19 matched the golden file byte for byte, on both shapes.
+- The sanitizers were clean.
+- `<4, false>` built with STACK 0.
+
+Bench at slab 4,096: head 47.7 ms, against 57.8 ms for both control trees (**-17%**). Against the original base (89.7 ms) the
+expanded prefill now takes 53% of the time, a 1.88x speed-up. In the profile:
+
+- the global-load throttle on the Q loads fell from 15.3% to 0.8% of stall samples;
+- the tensor pipe rose from 33.8% to 42.2% active;
+- DRAM traffic fell to 9.9% of peak.
+
+The SASS diff settled the run 5 drift. The run 4 and run 5 builds of the 4-warp kernel are the same 4,096 instructions, and both
+trees bench at 57.8 ms today. So run 4's 55.8 ms was session variance, about 3.5% between days. Compare results only within one
+session.
+
+The source-level profile now shows:
+
+- **Waits are the top stall (19%):** MMA dependency chains, now that global traffic is mostly gone.
+- **QK's first MMAs still wait on Q:** about 6.5% of samples. They read k-steps 0 and up from global memory, and the compiler
+  hoists those loads to the top of the loop, right before their MMAs.
+- **The loop-top K load is exposed:** about 4.4%. The 4-warp kernel has no registers left to prefetch K.
+- **P·V is about 26% of samples:** V fragment loads are mio-bound with 2-way bank conflicts. The P stores and loads go through
+  shared memory too.
+- **Instruction-cache misses (`no_inst`): 5.7%,** spread over the whole kernel (about 4,200 instructions, fully unrolled).
+
+### What is new
+
+| Commit | ID | Change | Expected result |
+| --- | --- | --- | --- |
+| `16bddfd` | E20 | the Q tiles hold k-steps 0 .. 4 instead of 7 .. 11, so QK starts with shared-memory MMAs while the global Q loads land | **byte-identical** (each accumulator still sums k-steps 0 .. 11 in order) |
+| `16bddfd` | - | `ling32_mla_exp_test layout` prints this device's WMMA fragment maps | test only |
+
+The layout dump is the groundwork for the next batch. P·V and the shared-memory bank conflicts can only be fixed by building
+fragments by hand. That means P made in registers from the scores (E11), and K / V loaded from swizzled tiles. Both need to know
+which matrix element each lane holds in each operand fragment. NVIDIA does not document that for sm_70, and a wrong guess would
+waste a run.
+
+### Trees
+
+| Tree | Contents | Used for |
+| --- | --- | --- |
+| `.` (head) | `Claude-Fixes` tip | everything |
+| `../strata-run4`, moved to `d0bdf96` | run 6's head | bench control (same session) |
+
+```sh
+git -C . pull
+git -C ../strata-run4 checkout -q d0bdf96     # reuse run 6's control worktree as run 6's head
+```
+
+Rebuild both as in section 5.
+
+### Steps
+
+```sh
+G=docs/bench-results/2026-12-30-v100-claude-fixes-run4/results/frag3.bin
+./build-ling32/ling32_mla_exp_test layout                               > results/wmma-layout.txt
+./build-ling32/ling32_mla_exp_test                          check $G 2>&1 | tee results/head-w4-check.txt
+STRATA_L32_MLA_WARPS70=8 ./build-ling32/ling32_mla_exp_test check $G 2>&1 | tee results/head-w8-check.txt
+STRATA_L32_MLA_FRAG=0    ./build-ling32/ling32_mla_exp_test           2>&1 | tee results/head-staged-parity.txt
+for round in 1 2 3; do
+  echo "=== run6 round $round"; ../strata-run4/build-ling32/ling32_mla_exp_test bench-only
+  echo "=== head round $round"; ./build-ling32/ling32_mla_exp_test bench-only
+done 2>&1 | tee results/bench-run7.txt
+```
+
+Then:
+
+- racecheck, synccheck and memcheck on head (section 7). Racecheck is required: the Q tiles now hold different k-steps;
+- Nsight Compute on head: the run 6 metric script as `head-metrics.csv`, plus the source-level report and export (`head.ncu-rep`,
+  `head-source.csv`), as in section 16.
+
+### Pass criteria for run 7
+
+1. `head-w4-check.txt` and `head-w8-check.txt`: every line `ok`, including every byte-identical line.
+2. `head-staged-parity.txt` passes.
+3. Racecheck 0 hazards; synccheck and memcheck 0 errors.
+4. Build: `<4, false>` STACK 0 / LOCAL 0, 48,384 B.
+5. Bench: head faster than run 6's head at every slab (expected a few percent).
+6. Source export: fewer long-scoreboard samples on QK's first MMAs than run 6.
+7. `wmma-layout.txt`: five tables (matrix_a row / col major, matrix_b row / col major, accumulator), 32 lanes each. The
+   accumulator table must match the probe's map; if it does not, say so.
+
+### What to send back
+
+Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run7/`:
+
+- build logs and resources;
+- `wmma-layout.txt`;
+- the three check / parity files and the sanitizer files;
+- `bench-run7.txt`;
+- `head-metrics.csv`, `head.ncu-rep` and `head-source.csv`.
+
+Add a short README in the section 11 format.
