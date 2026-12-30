@@ -242,9 +242,7 @@ __global__ void mla_exp_rope_kernel(const float* __restrict__ cache, int lat_str
         a = *reinterpret_cast<const float4*>(src);
         b = *reinterpret_cast<const float4*>(src + 4);
     }
-    uint32_t hh[4], ll[4];
-    a.x *= 1.f / 256.f; a.y *= 1.f / 256.f; a.z *= 1.f / 256.f; a.w *= 1.f / 256.f;   // the planes keep the proj kernel's 1/256 plane scale everywhere, rope included
-    b.x *= 1.f / 256.f; b.y *= 1.f / 256.f; b.z *= 1.f / 256.f; b.w *= 1.f / 256.f;
+    uint32_t hh[4], ll[4];   // planes carry true values: the weight conversion's x256 is already undone by the proj kernel's kUnscale, so k_pe stages raw here (the old 1/256 here was the false-convention bug)
     split2(a.x, a.y, hh[0], ll[0]);
     split2(a.z, a.w, hh[1], ll[1]);
     split2(b.x, b.y, hh[2], ll[2]);
@@ -324,8 +322,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
         for (int part = 0; part < 4; ++part) {
             const int t = (part & 1) ? tb : ta, d = 16 * ks + 2 * tq + ((part & 2) ? 8 : 0);
             float2 v = make_float2(0.f, 0.f);
-            if (t < N) v = *reinterpret_cast<const float2*>(q + (static_cast<size_t>(t) * H + h) * kQK + d);
-            v.x *= 256.f; v.y *= 256.f;   // the planes are stored x1/256 (kUnscale); Q carries the inverse so the score read-back yields the true score
+            if (t < N) v = *reinterpret_cast<const float2*>(q + (static_cast<size_t>(t) * H + h) * kQK + d);   // planes carry true values: Q stages raw, exactly as the m16n8k16 path does
             uint32_t hi, lo;
             split2(v.x, v.y, hi, lo);
             const int rl = 8 * (part & 1) + g;   // the warp's row the pair belongs to
@@ -422,6 +419,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
     }
     for (int j = 0; j < ntiles; ++j) {
         MLA_PT_INIT();
+        __syncthreads();   // C0's sibling: every warp's previous-tile P/TcwA reads are done before the K staging below re-stages [Ks|Kl], which aliases those slices
 #if defined(L32_MLA_VOLTA)
         load_tile(j, 0);   // K direct (one warp-group-wide copy); V already arrived through rv_ / rw_
 #else
@@ -455,7 +453,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
                     const int t = (part & 1) ? tb : ta, d = 96 * hb + 16 * ks + 2 * tq + ((part & 2) ? 8 : 0);
                     float2 v = make_float2(0.f, 0.f);
                     if (t < N) v = *reinterpret_cast<const float2*>(q + (static_cast<size_t>(t) * H + h) * kQK + d);
-                    v.x *= 256.f; v.y *= 256.f;   // the planes carry the 1/256 plane scale; Q carries the inverse
+                    v.x *= 1.f; v.y *= 1.f;   // planes carry true values (see above): Q stages raw
                     uint32_t hi, lo;
                     split2(v.x, v.y, hi, lo);
                     const int rl = 8 * (part & 1) + g;
@@ -609,6 +607,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
             *reinterpret_cast<uint32_t*>(Psh + (w * 16 + g + 8) * kBK + 8 * n + 2 * tq) = h2;
             *reinterpret_cast<uint32_t*>(Psl + (w * 16 + g + 8) * kBK + 8 * n + 2 * tq) = l2;
         }
+        __syncwarp();   // C0: the P tiles above are complete before any lane's load_matrix_sync reads them (independent thread scheduling)
 #pragma unroll
         for (int f = 0; f < 4; ++f) {   // dim-block pairs (16 dim x 16): acc rows 2f and 2f + 1
             nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wacc[2], wtmp[2];
@@ -706,7 +705,7 @@ __global__ void mla_exp_final_kernel(const float* __restrict__ Oacc, const float
     const float l = ML[th * 2 + 1];
     const float mult = l > 0.0f ? 1.0f / l : 0.0f;
     const float gv = 1.0f / (1.0f + expf(-gate[th]));
-    out[th * kVD + threadIdx.x] = Oacc[th * kVD + threadIdx.x] * mult * gv * 256.f;   // planes carry the 1/256 plane scale; undo it at the single point where the true output is produced
+    out[th * kVD + threadIdx.x] = Oacc[th * kVD + threadIdx.x] * mult * gv;   // planes carry true values; the output is already true here
 }
 
 template <typename K>
