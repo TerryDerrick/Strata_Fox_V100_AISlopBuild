@@ -529,8 +529,12 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
         m_b = mn_b;
 
         // ---- O = O corr + P V
+        // corr is exactly 1.0f for a row whose max did not move (and x * 1.0f == x), so a tile where no row of the warp moved skips the
+        // 64 multiplies without changing a bit; the vote is warp-uniform, so nothing diverges around the warp-wide mma calls below
+        if (__any_sync(0xffffffffu, corr_a != 1.0f || corr_b != 1.0f)) {
 #pragma unroll
-        for (int i = 0; i < 16; ++i) { acc[i][0] *= corr_a; acc[i][1] *= corr_a; acc[i][2] *= corr_b; acc[i][3] *= corr_b; }
+            for (int i = 0; i < 16; ++i) { acc[i][0] *= corr_a; acc[i][1] *= corr_a; acc[i][2] *= corr_b; acc[i][3] *= corr_b; }
+        }
 #if defined(L32_MLA_VOLTA)
         __syncthreads();   // every warp has its scores in registers now: V may take the region that held them
         sts_v();
