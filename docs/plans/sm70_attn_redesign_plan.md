@@ -35,10 +35,21 @@ C4 — split Q dim across grid.z (2 blocks/token-half share one slab): DEAD, par
 - exp2f and Q-stride pad are the 2-4% riders; land them in a SEPARATE commit after the structural one so deltas stay attributable.
 
 ## Phase plan
-P0 measure (half a day): clock64-phase timers into the current kernel (score / softmax / PV / stall-on-load split) to confirm
-   the load-serialize slice is the ~20% predicted; if not, STOP and re-plan.
+P0 measure — DONE 2026-12-30 (clock64 timers behind -DL32_MLA_PHASE_TIMERS, block (0,0), bench shape N=2048 H=8 pos0=8192):
+   K-load+sync 12.0% | score mma 40.0% | softmax 8.9% | PV+V-staging 39.0%. The load-serialize slice is HALF the assumed
+   ~20-25%: the 79% tensor-phase mass cannot be hidden, only spread over more resident warps.
+   Consequence: C1 alone caps at ~10% (just breaks even with mode-1). The main lever is now C2 (2 blocks/SM -> 8 warps/SM);
+   C1's value is only that it frees the smem C2 needs. Softmax at 9% means exp2f is worth <3% (rider, if ever).
 P1 C1 restructure behind the probes (2-3 days incl. probes): dim-half Q + double-buffered K-half; V already register-pipelined.
-P2 decide C2 only with P0/P1 evidence + a fragment-registers spill probe (nvcc -Xptxas -v).
+P2 decide C2 only with P0/P1 evidence + a fragment-registers spill probe (nvcc -Xptxas -v). NOW THE MAIN PATH.
+P2 GATE RESULT 2026-12-30 (-Xptxas -v, arch sm_70): attn_kernel<4> = 254 registers, 0 spill; <8> same. Readouts:
+   - 2 blocks/SM is ALREADY register-feasible (254 x 256 threads = 65,024 <= 65,536): smem is the only current blocker.
+   - C2 raw (Q fully as fragments, +96 regs over 254) is DEAD: anything above 255 spills. No room was free; the register
+     file is now a co-anchor. Any Q-in-registers variant must REMOVE ~50+ regs of current staging temporaries while
+     adding only what it replaces (per-pass 48 regs with C1's dim-split), and the net must land <= 254 with 0 spill.
+   - So C1 is not just the enabler for C2, it is the register-shape test: prototype C1 first, read its own -Xptxas -v
+     number; only if staging removal frees >= 48 does Q-as-fragments survive as a C2-hybrid. If it frees less, the
+     honest ceiling stays ~+10% (C1 alone) and we say so.
 P3 riders: split2 clamp, Q/Ql stride 104 pad, exp2f (updates score_probe/parity harness conventions in the SAME commit).
 P4 engine-wide: nsys end-to-end profile FIRST (tune the measured top-3, not the remembered ones), then E1 (streams+CUDA
    Graphs) and E2/E3/E4 in ranked order. Verification of every step is cuobjdump/-Xptxas -v on our own cubin + the probe suite.
