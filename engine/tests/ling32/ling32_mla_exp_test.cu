@@ -1,6 +1,9 @@
 // tests/ling32/ling32_mla_exp_test.cu - the expanded-form MLA prefill (ling32_mla_exp.cu) against the engine's absorbed pipeline (mla_qabs + mla_attn, the fp32 scalar kernel + mla_out) and against the
 // exact tensor-core absorbed kernel, on random data of the real geometry (H heads, nope 128, rope 64, vhead 128, kv_lora 512, fp32 latent cache), for several (tokens, position) shapes and slab sizes.
-//   ling32_mla_exp_test [bench]      with "bench": also times a 2048-token chunk at 16384 context against the current tensor-core path
+//   ling32_mla_exp_test [bench] [golden <file> | check <file>]
+//     "bench": also times a 2048-token chunk at 16384 context (against the current tensor-core path on sm_80+)
+//     "golden <file>" / "check <file>": write / compare every parity case's output byte for byte (the exactness gate)
+//   Runs on sm_70+ (the Volta WMMA path); the exact tensor-core reference comparison needs sm_80+.
 #include "ling32_kernels.hpp"
 
 #include <cuda_runtime.h>
@@ -36,6 +39,32 @@ void check(bool ok, const char* what, double v) {
     if (!ok) ++g_fail;
 }
 uint16_t f2bf(float f) { uint32_t u; std::memcpy(&u, &f, 4); u += 0x7fffu + ((u >> 16) & 1u); return static_cast<uint16_t>(u >> 16); }
+
+// golden output: "golden <file>" writes every parity case's expanded output to <file> in case order, "check <file>" compares each case
+// byte for byte against it -- the exactness gate for changes that must not move a single bit (the tolerance checks stay as they are)
+std::string g_golden_mode, g_golden_path;
+size_t g_golden_off = 0;
+void golden_io(const std::vector<float>& out, const char* what) {
+    if (g_golden_mode.empty()) return;
+    const size_t n = out.size() * sizeof(float);
+    char buf[200];
+    if (g_golden_mode == "golden") {
+        FILE* f = std::fopen(g_golden_path.c_str(), g_golden_off ? "ab" : "wb");
+        const bool ok = f && std::fwrite(out.data(), 1, n, f) == n;
+        if (f) std::fclose(f);
+        std::snprintf(buf, sizeof(buf), "%s: golden output written", what);
+        check(ok, buf, ok ? 0.0 : 1.0);
+    } else {
+        std::vector<char> ref(n);
+        FILE* f = std::fopen(g_golden_path.c_str(), "rb");
+        const bool ok = f && std::fseek(f, static_cast<long>(g_golden_off), SEEK_SET) == 0 && std::fread(ref.data(), 1, n, f) == n &&
+                        std::memcmp(ref.data(), out.data(), n) == 0;
+        if (f) std::fclose(f);
+        std::snprintf(buf, sizeof(buf), "%s: byte-identical to golden output", what);
+        check(ok, buf, ok ? 0.0 : 1.0);
+    }
+    g_golden_off += n;
+}
 
 template <class F> double time_ms(F f, int reps) {
     cudaEvent_t a, b;
@@ -134,6 +163,8 @@ void run_case(const Data& d, int N, int pos0, int slab, bool also_exact_tc) {
         std::snprintf(buf, sizeof(buf), "N=%d pos0=%d slab=%d: expanded vs absorbed exact tensor-core kernel", N, pos0, slab);
         check(md2 < 3e-5 * std::max(1.0, mr), buf, md2);
     }
+    std::snprintf(buf, sizeof(buf), "N=%d pos0=%d slab=%d H=%d", N, pos0, slab, H);
+    golden_io(o, buf);
     cudaFree(qabs); cudaFree(ctx); cudaFree(ctx2); cudaFree(ref); cudaFree(ref2); cudaFree(out); cudaFree(dpos); cudaFree(ws); cudaFree(ews);
 }
 }  // namespace
@@ -142,20 +173,28 @@ int main(int argc, char** argv) {
     cudaDeviceProp prop;
     CK(cudaGetDeviceProperties(&prop, 0));
     std::printf("device %s (sm_%d%d, %d SMs)\n", prop.name, prop.major, prop.minor, prop.multiProcessorCount);
-    if (prop.major < 8) { std::printf("needs sm_80+: skipped\n"); return 0; }
-    const bool bench = argc > 1 && std::string(argv[1]) == "bench";
+    // sm_70 has its own WMMA path in ling32_mla_exp.cu (L32_MLA_VOLTA); the absorbed exact tensor-core reference (mla_attn_fast) is
+    // only compared on sm_80+, the fp32 scalar reference runs everywhere
+    if (prop.major < 7) { std::printf("needs sm_70+: skipped\n"); return 0; }
+    const bool exact_tc = prop.major >= 8;
+    bool bench = false;
+    for (int i = 1; i < argc; ++i) {   // [bench] [golden <file> | check <file>]
+        const std::string a = argv[i];
+        if (a == "bench") bench = true;
+        else if ((a == "golden" || a == "check") && i + 1 < argc) { g_golden_mode = a; g_golden_path = argv[++i]; }
+    }
     {
         Data d = make_data(4, 96, 1500, 11);
-        run_case(d, 40, 0, 64, true);        // first chunk, slab = 1 tile pair
-        run_case(d, 70, 0, 256, true);
-        run_case(d, 96, 1000, 128, true);    // later chunk: keys of earlier chunks in several slabs
-        run_case(d, 33, 1400, 512, true);
-        run_case(d, 17, 63, 64, true);       // ragged edges
+        run_case(d, 40, 0, 64, exact_tc);        // first chunk, slab = 1 tile pair
+        run_case(d, 70, 0, 256, exact_tc);
+        run_case(d, 96, 1000, 128, exact_tc);    // later chunk: keys of earlier chunks in several slabs
+        run_case(d, 33, 1400, 512, exact_tc);
+        run_case(d, 17, 63, 64, exact_tc);       // ragged edges
     }
     {
         Data d = make_data(32, 300, 3600, 5);   // the real head count
-        run_case(d, 300, 3000, 1024, true);
-        run_case(d, 129, 0, 2048, true);
+        run_case(d, 300, 3000, 1024, exact_tc);
+        run_case(d, 129, 0, 2048, exact_tc);
     }
     if (bench) {
         const int H = 32, N = 2048, pos0 = 14336, W = 576, R = 512, NOPE = 128, ROPE = 64, V = 128;
