@@ -267,8 +267,8 @@ __global__ void mla_exp_rope_kernel(const float* __restrict__ cache, int lat_str
         b = *reinterpret_cast<const float4*>(src + 4);
     }
     uint32_t hh[4], ll[4];
-    a.x *= 1.f / 256.f; a.y *= 1.f / 256.f; a.z *= 1.f / 256.f; a.w *= 1.f / 256.f;   // the planes keep the proj kernel's 1/256 plane scale everywhere, rope included
-    b.x *= 1.f / 256.f; b.y *= 1.f / 256.f; b.z *= 1.f / 256.f; b.w *= 1.f / 256.f;
+    // k_pe goes in at true scale, like the projected K_nope (the planes carry no 1/256 factor: the projection's kUnscale cancels the x 256
+    // of the fp16 weights, nothing more)
     split2(a.x, a.y, hh[0], ll[0]);
     split2(a.z, a.w, hh[1], ll[1]);
     split2(b.x, b.y, hh[2], ll[2]);
@@ -346,8 +346,11 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
             const int t = (part & 1) ? tb : ta, d = 16 * ks + 2 * tq + ((part & 2) ? 8 : 0);
             float2 v = make_float2(0.f, 0.f);
             if (t < N) v = *reinterpret_cast<const float2*>(q + (static_cast<size_t>(t) * H + h) * kQK + d);
-            v.x = sat_f16_split(v.x * 256.f);   // the planes are stored x1/256 (kUnscale); Q carries the inverse so the score read-back yields the true score
-            v.y = sat_f16_split(v.y * 256.f);   // (x256 puts |q| >= 255.94 past fp16's range: clamped instead of a NaN row)
+            // true scale, as on the m16n8k16 path: the K / V planes are true values (kUnscale in the projection only undoes the fp16 x 256
+            // weight conversion), so Q takes no extra factor.  (The fork's x256 here, with rope x1/256 and output x256, made the nope scores
+            // 256x too large.)  |q| >= 65520 is clamped instead of splitting into Inf / -Inf and a NaN row.
+            v.x = sat_f16_split(v.x);
+            v.y = sat_f16_split(v.y);
             uint32_t hi, lo;
             split2(v.x, v.y, hi, lo);
             const int rl = 8 * (part & 1) + g;   // the warp's row the pair belongs to
@@ -748,7 +751,7 @@ __global__ void mla_exp_final_kernel(const float* __restrict__ Oacc, const float
     const float l = ML[th * 2 + 1];
     const float mult = l > 0.0f ? 1.0f / l : 0.0f;
     const float gv = 1.0f / (1.0f + expf(-gate[th]));
-    out[th * kVD + threadIdx.x] = Oacc[th * kVD + threadIdx.x] * mult * gv * 256.f;   // planes carry the 1/256 plane scale; undo it at the single point where the true output is produced
+    out[th * kVD + threadIdx.x] = Oacc[th * kVD + threadIdx.x] * mult * gv;   // V planes are true scale: O / l is the output
 }
 
 template <typename K>
