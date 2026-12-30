@@ -105,6 +105,10 @@ Order v2 (each step its own commit, each gated per the doc's MLA gates: -Xptxas 
    barrier + branch-resolving (the unrolled body's icache/branch chain) outweigh the tensor mass itself (math-pipe-throttle 0.70 confirms the
    mma chain saturates only second).  Confirms the gating logic: gains past x3.3 need the register-shape shrink that unlocks 2 blocks/SM
    (C2 family); the branch-resolving mass says the unrolled body must shrink too, not just the fragment count.
+2b. Occupancy probe DONE 2026-12-30 (L32_MLA_SMALLTILE: 16-key tiles + kEWarps=2 under C1 -> Q 13.3 + stage 10.75 KB/block -> 2 blocks/SM, 8 warps; default build byte-identical, golden PASS; probe passes all 9 fp64 cases at 2.15e-06): LOSS.
+    Locked-1530 bench N=2048 context=16384: 140.4/142.2/145.8 ms (x2.05) vs default 86.7/86.2 (x3.35/3.38) - 1.62x SLOWER at 8 warps/SM.
+    attn_kernel<2>: 255 regs, 36 B spill stores (stack 24 B).  Verdict: doubling resident warps does not pay when tile count doubles - the barrier +
+    branch-resolving mass is per-tile, so halving the tile DOUBLES it per key processed and eats the occupancy gain; the unrolled body itself must shrink (item 5 / phases 2-4), not just the block count.
 3. Phase 1 exact fixes, in the doc's order: C0 (1 line), C1(pad Q kQK+8; score staging col-major stride 20; attn_smem +3072),
    C2 (P fragments once/tile, +32 regs), E2 (skip rescale when max unmoved), E3 (mask-free interior tiles), C5 (reversed x blocks), B1 (sat 65504).
 4. Register rule (our hard gate, the doc assumes free registers we do NOT have: base 254/255): any +reg item must land at <= 255 with
