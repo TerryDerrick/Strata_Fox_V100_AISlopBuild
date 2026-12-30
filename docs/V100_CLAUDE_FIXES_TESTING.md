@@ -1,0 +1,369 @@
+# Testing and profiling the Claude-Fixes branch on a V100
+
+This guide checks branch `Claude-Fixes` on a real Tesla V100 and profiles the Ling32 expanded-MLA attention kernel. Nothing on the
+branch has been compiled or run yet: it was written on a machine without a CUDA toolkit or a V100. Plan on about two hours plus
+build time.
+
+The run answers four questions:
+
+1. Does the branch build for sm_70 without register spills?
+2. Are the seven MLA kernel changes bit-identical to the base kernel?
+3. Are the four engine changes (F3, F4, F5, F8) correct?
+4. Is the MLA attention kernel limited by shared-memory bandwidth or by tensor-core dependency latency? The answer decides which
+   fixes come next (section 12).
+
+Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 lists what to send back.
+
+## 1. What is on the branch
+
+Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to the fix plan in the analysis document.
+
+| Commit | ID | Change | Expected result |
+| --- | --- | --- | --- |
+| `c20a0bc` | T0 | `ling32_mla_exp_test` runs on sm_70; `golden` / `check` byte-for-byte modes | test only |
+| `9b56e50` | T1 | bench prints achieved tensor TFLOP/s | test only |
+| `ca27bc9` | C0 | `__syncwarp()` after the P writes | identical |
+| `aa1c38e` | C1 | Q rows padded to 200 halves; score staging column-major, stride 20; sm_70 shared memory 97,280 B | identical |
+| `29ea6a0` | C2 | P fragments loaded once per tile | identical |
+| `3af57b9` | E2 | O rescale skipped when no row max moved | identical |
+| `fd61704` | E3 | mask-free score pass for fully visible tiles | identical |
+| `2f507d8` | C5 | longest attention blocks dispatched first | identical |
+| `b8c5d04` | B1 | Q values fp16 would round to Inf clamped to 65504 | identical for every finite result |
+| `d179bb0` | F3 | batched GDN state commit under `STRATA_GDN_SPLIT=1` (upstream PR #12091) | identical |
+| `fdf4726` | F4 | `STRATA_GU_NT512` on by default for compute capability 7.0 | identical |
+| `bb4180c` | F5 | router kernels: no dynamic register index (no local-memory spill) | identical |
+| `299c5ab` | F8 | `prompt_attn_v70_kernel` skips the padding row block when G <= 8 | identical |
+| (later) | - | `bench-only` mode for profiling, and this guide | test / docs only |
+
+## 2. Requirements
+
+- One Tesla V100 (SXM2 or PCIe, 16 or 32 GB) with nothing else running on it.
+- Linux. The commands below are bash; adapt them on Windows.
+- A CUDA 12.x toolkit (12.8 was used upstream; CUDA 13 cannot target Volta), a host compiler that toolkit accepts, CMake 3.24 or
+  newer, and Python 3.
+- From the toolkit: `compute-sanitizer`, `cuobjdump`, Nsight Systems (`nsys`) and Nsight Compute (`ncu`). If your `ncu` reports
+  the V100 as unsupported, install an older Nsight Compute release that still supports Volta.
+- Root, or the right to lock clocks and read GPU performance counters (`ncu` may need `sudo`, or the driver option
+  `NVreg_RestrictProfilingToAdminUsers=0`).
+
+## 3. Prepare two trees
+
+The **base** tree has the original kernels with the branch's test harness, so both builds run the same test code. The **head**
+tree is the branch tip.
+
+```sh
+git clone https://github.com/TerryDerrick/Strata_Fox_V100_AISlopBuild.git strata
+cd strata
+git switch Claude-Fixes
+git worktree add ../strata-base 9b56e50                                                  # T1: kernels identical to cec12b6
+git -C ../strata-base checkout Claude-Fixes -- engine/tests/ling32/ling32_mla_exp_test.cu   # the branch's newest test harness
+mkdir -p results
+```
+
+All commands below run from `strata/` (the head tree). Results go into `results/`.
+
+## 4. Lock the GPU
+
+```sh
+export CUDA_VISIBLE_DEVICES=0
+sudo nvidia-smi -i 0 -pm 1
+sudo nvidia-smi -i 0 -lgc 1530,1530          # V100-SXM2; on a V100-PCIe use 1380,1380
+nvidia-smi -i 0 -q -d CLOCK,POWER,PERFORMANCE > results/gpu-state.txt
+nvidia-smi -i 0 --query-gpu=name,memory.total,driver_version,power.limit,clocks.sm,clocks.mem --format=csv >> results/gpu-state.txt
+```
+
+During every timed run, the "Clocks Event Reasons" (older drivers: "Clocks Throttle Reasons") in
+`nvidia-smi -q -d PERFORMANCE` should all be "Not Active". Reset the clocks when finished with `sudo nvidia-smi -i 0 -rgc`.
+
+## 5. Build the MLA test in both trees
+
+Ling32 is its own CMake project. Its default architecture is 86, so `-DLING32_CUDA_ARCH=70` is required. `-Xptxas -v` puts each
+kernel's register and spill counts into the build log.
+
+```sh
+for t in ../strata-base .; do
+  cmake -S $t/engine/src/ling32 -B $t/build-ling32 -DCMAKE_BUILD_TYPE=Release \
+        -DLING32_CUDA=ON -DLING32_CUDA_ARCH=70 -DCMAKE_CUDA_FLAGS="-Xptxas -v"
+  cmake --build $t/build-ling32 --target ling32_mla_exp_test -j 2>&1 | tee $t/build-ling32.log
+done
+cp ../strata-base/build-ling32.log results/base-build.log
+cp build-ling32.log results/head-build.log
+```
+
+Then record each kernel's registers, stack and local memory (`--list` reads the built library; no GPU needed):
+
+```sh
+python3 tools/check_cuda_spills.py --list $(find ../strata-base/build-ling32 -name 'libling32_gpu.a') \
+  | grep -E 'mla_exp_(attn|proj|rope|final)' > results/base-resources.csv
+python3 tools/check_cuda_spills.py --list $(find build-ling32 -name 'libling32_gpu.a') \
+  | grep -E 'mla_exp_(attn|proj|rope|final)' > results/head-resources.csv
+```
+
+**Pass:** both builds succeed, and `mla_exp_attn_kernel<4>` on sm_70 shows STACK 0 and LOCAL 0 in the head build. Note its
+register count in both. If the build fails, send the log; that is the most useful result there is at this stage.
+
+If `ling32_mla_exp_test` is not directly in `build-ling32/`, find it with `find build-ling32 -name ling32_mla_exp_test` and use
+that path below.
+
+## 6. Exactness: golden output
+
+The base build writes every parity case's output; the head build compares its own output byte for byte.
+
+```sh
+../strata-base/build-ling32/ling32_mla_exp_test golden results/base.bin | tee results/base-parity.txt
+./build-ling32/ling32_mla_exp_test check results/base.bin           | tee results/head-check.txt
+```
+
+**Pass:** both end with `PASS (0 failures)`, and every `byte-identical to golden output` line in `head-check.txt` says `ok`. All
+seven MLA commits are meant to be bit-identical on these inputs. B1 only changes values with |q * 256| >= 65520, which the test
+data never reaches.
+
+**If a check fails**, find the first failing commit:
+
+```sh
+for c in ca27bc9 aa1c38e 29ea6a0 3af57b9 fd61704 2f507d8 b8c5d04; do
+  git worktree add ../strata-$c $c
+  git -C ../strata-$c checkout Claude-Fixes -- engine/tests/ling32/ling32_mla_exp_test.cu
+  cmake -S ../strata-$c/engine/src/ling32 -B ../strata-$c/build-ling32 -DCMAKE_BUILD_TYPE=Release \
+        -DLING32_CUDA=ON -DLING32_CUDA_ARCH=70 > /dev/null
+  cmake --build ../strata-$c/build-ling32 --target ling32_mla_exp_test -j > /dev/null
+  echo "== $c"; ../strata-$c/build-ling32/ling32_mla_exp_test check results/base.bin | tail -n 3
+done 2>&1 | tee results/bisect.txt
+```
+
+## 7. Races and memory errors
+
+```sh
+compute-sanitizer --tool racecheck --racecheck-report hazard ./build-ling32/ling32_mla_exp_test > results/head-racecheck.txt 2>&1
+compute-sanitizer --tool synccheck ./build-ling32/ling32_mla_exp_test > results/head-synccheck.txt 2>&1
+compute-sanitizer --tool memcheck  ./build-ling32/ling32_mla_exp_test > results/head-memcheck.txt 2>&1
+```
+
+**Pass:** `ERROR SUMMARY: 0 errors` in each file, and `RACECHECK SUMMARY: 0 hazards displayed`. Racecheck is slow on the
+32-head cases; tens of minutes is normal. If anything is reported, run the same three commands on the base build for comparison.
+
+## 8. Speed: the bench
+
+`bench-only` times one 2,048-token chunk at 16,384 context (32 heads) with slabs of 1,024, 2,048 and 4,096 keys, and skips the
+parity cases. Interleave the two builds, three rounds each:
+
+```sh
+for i in 1 2 3; do
+  ../strata-base/build-ling32/ling32_mla_exp_test bench-only | tee -a results/base-bench.txt
+  ./build-ling32/ling32_mla_exp_test bench-only              | tee -a results/head-bench.txt
+done
+```
+
+Each line prints time in ms and achieved tensor TFLOP/s. The TFLOP/s figure counts 1,920 tensor FLOPs per (query, key, head) pair,
+from the 3-product fp16 split over 192 score + 128 value MACs. A V100-SXM2 peaks at 125 TFLOP/s at 1,530 MHz.
+
+## 9. Profiles
+
+### 9.1 Nsight Systems: time per kernel
+
+```sh
+nsys profile -o results/base-nsys --stats=true ../strata-base/build-ling32/ling32_mla_exp_test bench-only > results/base-nsys-stats.txt
+nsys profile -o results/head-nsys --stats=true ./build-ling32/ling32_mla_exp_test bench-only              > results/head-nsys-stats.txt
+```
+
+The CUDA GPU kernel summary in the stats shows how the time splits between `mla_exp_attn_kernel`, `mla_exp_proj_kernel`,
+`mla_exp_rope_kernel` and `mla_exp_final_kernel`.
+
+### 9.2 Nsight Compute: why the attention kernel takes that long
+
+This profiles one interior slab launch. With `bench-only`, the first 16 attention launches are the slab-1,024 warm-up call;
+skipping 4 lands on the slab starting at key 4,096, which every row of the chunk sees in full. `--clock-control none` keeps the
+clocks locked in section 4 (by default `ncu` would set its own).
+
+```sh
+for side in base head; do
+  bin=./build-ling32/ling32_mla_exp_test; [ $side = base ] && bin=../strata-base/build-ling32/ling32_mla_exp_test
+  sudo -E ncu --kernel-name regex:mla_exp_attn_kernel --launch-skip 4 --launch-count 1 --clock-control none \
+       --section SpeedOfLight --section ComputeWorkloadAnalysis --section MemoryWorkloadAnalysis \
+       --section MemoryWorkloadAnalysis_Tables --section SchedulerStats --section WarpStateStats \
+       --section Occupancy --section LaunchStats --section InstructionStats --section SourceCounters \
+       --import-source yes -o results/$side-attn $bin bench-only
+  ncu --import results/$side-attn.ncu-rep --page raw     --csv > results/$side-attn-raw.csv
+  ncu --import results/$side-attn.ncu-rep --page details --csv > results/$side-attn-details.csv
+done
+```
+
+Then collect the specific counters the analysis needs into one small CSV per build:
+
+```sh
+M=gpu__time_duration.sum,\
+sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_active,\
+sm__inst_executed_pipe_tensor.sum,\
+smsp__warp_issue_stalled_short_scoreboard_per_warp_active.pct,\
+smsp__warp_issue_stalled_mio_throttle_per_warp_active.pct,\
+smsp__warp_issue_stalled_math_pipe_throttle_per_warp_active.pct,\
+smsp__warp_issue_stalled_barrier_per_warp_active.pct,\
+smsp__warp_issue_stalled_long_scoreboard_per_warp_active.pct,\
+smsp__warp_issue_stalled_wait_per_warp_active.pct,\
+smsp__warp_issue_stalled_not_selected_per_warp_active.pct,\
+l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_ld.sum,\
+l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_st.sum,\
+l1tex__data_pipe_lsu_wavefronts_mem_shared_op_ld.sum,\
+l1tex__data_pipe_lsu_wavefronts_mem_shared_op_st.sum,\
+sm__warps_active.avg.pct_of_peak_sustained_active,\
+launch__registers_per_thread,\
+launch__shared_mem_per_block_dynamic,\
+launch__occupancy_limit_shared_mem,\
+launch__occupancy_limit_registers,\
+lts__t_sector_hit_rate.pct,\
+dram__throughput.avg.pct_of_peak_sustained_elapsed
+sudo -E ncu --kernel-name regex:mla_exp_attn_kernel --launch-skip 4 --launch-count 1 --clock-control none --csv --metrics $M \
+     ../strata-base/build-ling32/ling32_mla_exp_test bench-only > results/base-metrics.csv
+sudo -E ncu --kernel-name regex:mla_exp_attn_kernel --launch-skip 4 --launch-count 1 --clock-control none --csv --metrics $M \
+     ./build-ling32/ling32_mla_exp_test bench-only > results/head-metrics.csv
+```
+
+If `ncu` rejects a metric name, drop it and list what this version calls it with `ncu --query-metrics --chip gv100 | grep <part>`.
+Note the replacement in the results README.
+
+What each counter tells:
+
+| Counter | Meaning |
+| --- | --- |
+| `gpu__time_duration.sum` | kernel time for one slab |
+| `sm__pipe_tensor_cycles_active...pct` | how busy the tensor cores are |
+| `sm__inst_executed_pipe_tensor.sum` | HMMA instructions; must be equal in base and head (no fix changes the math) |
+| stall reasons (`short_scoreboard`, `mio_throttle`, `math_pipe_throttle`, `barrier`, `long_scoreboard`, ...) | what warps wait for |
+| `l1tex__data_bank_conflicts_..._shared_op_ld/st` | shared-memory bank conflicts; C1 should cut these |
+| `l1tex__data_pipe_lsu_wavefronts_..._shared_op_ld/st` | shared-memory traffic; C2 should cut loads by about 15% |
+| `sm__warps_active...pct`, `launch__occupancy_limit_*` | achieved occupancy and what limits it |
+| `lts__t_sector_hit_rate.pct`, `dram__throughput...` | L2 reuse of the K/V slab, HBM load |
+
+Optionally, repeat 9.2 with `--kernel-name regex:mla_exp_proj_kernel` and output names `base-proj` / `head-proj`.
+
+## 10. The engine fixes (F3, F4, F5, F8)
+
+These live in the main engine, which builds separately from Ling32.
+
+```sh
+cmake -S engine -B build-engine -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=ON \
+      -DCMAKE_CUDA_ARCHITECTURES=70 -DSTRATA_EXPERIMENTAL_SM60=ON
+cmake --build build-engine --target gdn_parity qsa_prompt_attn_parity -j 2>&1 | tee results/engine-build.log
+```
+
+**F3: batched GDN commit.**
+
+```sh
+ctest --test-dir build-engine -R '^gdn_parity' --output-on-failure | tee results/f3-gdn-parity.txt
+```
+
+Pass: `gdn_parity` and `gdn_parity_split` both pass, and the split run prints `gdn_commit_layers == per-layer commit ... bitwise`.
+A `*** NOT LAUNCHED ***` line is a failure.
+
+**F5: router spill fix.** Build the kernel library (any target that links `strata_kernels` builds it), then:
+
+```sh
+LIB=$(find build-engine -name 'libstrata_kernels.a' | head -n 1)
+python3 tools/check_cuda_spills.py --list "$LIB" | grep -E 'route' > results/f5-router-spills.csv
+python3 tools/check_cuda_spills.py "$LIB" > results/f5-spill-check.txt; echo "exit $?" >> results/f5-spill-check.txt
+```
+
+Pass: STACK 0 and LOCAL 0 on sm_70 for `route`, `route_multi`, `route_topk` and `route_prior_k`. Exit 0 from the full check. If
+it reports that the router entries in `tools/cuda_spill_baseline.json` are no longer needed, note that.
+
+**F8: padding row block skip.** This only acts on a G = 8 model, so it needs a q4_lite build. Check memory safety and parity
+there, and on the default geometry (G = 12):
+
+```sh
+cmake -S engine -B build-q4 -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=ON \
+      -DCMAKE_CUDA_ARCHITECTURES=70 -DSTRATA_EXPERIMENTAL_SM60=ON -DSTRATA_GEOMETRY=q4_lite
+cmake --build build-q4 --target qsa_prompt_attn_parity -j
+P4=$(find build-q4 -name qsa_prompt_attn_parity -type f | head -n 1)
+P12=$(find build-engine -name qsa_prompt_attn_parity -type f | head -n 1)
+compute-sanitizer --tool memcheck "$P4" 4096 256 1 > results/f8-memcheck-g8.txt 2>&1
+"$P4"  32768 2048 5 | tee results/f8-parity-g8.txt
+"$P12" 32768 2048 5 | tee results/f8-parity-g12.txt
+```
+
+Pass: `ERROR SUMMARY: 0 errors`, and PASS on every format in both parity runs (exit code 0). For a strict check, build the same
+target in `../strata-base` and compare: the printed errors should be identical to the last digit.
+
+**F4: `STRATA_GU_NT512` default.** This needs a model run: Qwen4-35B-A3B with K-quant experts (for example UD-Q4_K_XL) on a
+q4_lite engine. Use your usual launch command twice: once with `STRATA_GU_NT512=0` (the old default) and once without it. Compare
+three prompts at temperature 0 (the outputs must be identical) and decode tok/s. Skip this if the model is not at hand.
+
+## 11. What to send back
+
+Put everything in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes/` on this branch (or zip the `results/` folder). Add a
+`README.md` filled in from this template:
+
+```markdown
+# V100 results for Claude-Fixes
+
+- GPU (model, VRAM, SXM2 / PCIe):
+- Driver / CUDA toolkit / host compiler / Nsight Compute version:
+- Clocks locked at (see gpu-state.txt):
+- Head commit tested (git rev-parse --short HEAD):
+
+## Build (section 5)
+- Builds: base ok / failed, head ok / failed
+- mla_exp_attn_kernel<4>, sm_70: base REG __ STACK __ LOCAL __ | head REG __ STACK __ LOCAL __
+
+## Exactness (section 6)
+- head-check.txt: PASS / FAIL (failing lines; bisect result if run)
+
+## Sanitizers (section 7)
+- racecheck: __ hazards | synccheck: __ errors | memcheck: __ errors
+
+## Bench (section 8, median of 3)
+| Slab | Base ms | Base TFLOP/s | Head ms | Head TFLOP/s |
+| ---: | ---: | ---: | ---: | ---: |
+| 1024 | | | | |
+| 2048 | | | | |
+| 4096 | | | | |
+
+## Kernel time split (section 9.1, head)
+- attn __ % | proj __ % | rope __ % | final __ %
+
+## Nsight Compute, attention kernel, launch 5 (section 9.2)
+| Counter | Base | Head |
+| --- | ---: | ---: |
+| time (us) | | |
+| tensor pipe active % | | |
+| HMMA instructions | | |
+| stall: short scoreboard % | | |
+| stall: MIO throttle % | | |
+| stall: math pipe throttle % | | |
+| stall: barrier % | | |
+| stall: long scoreboard % | | |
+| shared load bank conflicts | | |
+| shared store bank conflicts | | |
+| shared load wavefronts | | |
+| shared store wavefronts | | |
+| achieved occupancy % | | |
+| registers / thread | | |
+| dynamic shared memory / block | | |
+| L2 hit rate % | | |
+
+## Engine fixes (section 10)
+- F3 gdn_parity / gdn_parity_split:
+- F5 router STACK / LOCAL on sm_70, spill check exit code:
+- F8 memcheck (G = 8), parity G = 8, parity G = 12:
+- F4 (if run): outputs identical? decode tok/s with STRATA_GU_NT512=0 vs default:
+
+## Anything unexpected
+```
+
+Files, all under `results/`: `gpu-state.txt`, `base-build.log`, `head-build.log`, `base-resources.csv`, `head-resources.csv`,
+`base-parity.txt`, `head-check.txt`, `bisect.txt` (if run), the three sanitizer files, `base-bench.txt`, `head-bench.txt`,
+`*-nsys-stats.txt`, `*-attn.ncu-rep`, `*-attn-raw.csv`, `*-attn-details.csv`, `*-metrics.csv`, `engine-build.log` and the `f3-` /
+`f5-` / `f8-` files. The `.ncu-rep` and `.nsys-rep` files are the most useful; include them even if large.
+
+## 12. How the results are used
+
+The head build's profile decides the next phase of the fix plan:
+
+| What the profile shows | Reading | Next |
+| --- | --- | --- |
+| Bench near 24 ms (about 80 TFLOP/s); MIO-throttle and short-scoreboard stalls lead; many shared-memory wavefronts per HMMA | shared-memory bound | phase 3 (accumulators out of shared memory) first |
+| Bench near 90-100 ms (about 20 TFLOP/s); tensor pipe active below about 25%; MIO stalls not leading | dependency-latency bound | phase 2 (more independent accumulator chains), then the occupancy options in phase 4 |
+| Large share of barrier or long-scoreboard stalls | exposed global loads | bring the K register prefetch (C4 + E12) forward |
+| Head no faster than base, conflicts unchanged | C1 / C2 not taking effect | check the build used the head tree and `-DLING32_CUDA_ARCH=70` |
+
+When finished, remove the extra trees with `git worktree remove ../strata-base` (and `../strata-<commit>` for any bisect trees),
+and reset the clocks with `sudo nvidia-smi -i 0 -rgc`.
