@@ -761,7 +761,8 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
 //   - E5:  Q is split into hi / lo planes in global memory once per prefill call (mla_exp_qsplit_kernel) and loaded from there;
 // which leaves the K tile (P and V take its place after QK), the last kQSM k-steps of Q and a 256 B corr table: 48,384 B per block
 // (see Attn70<4>::kSmem), so two blocks (8 warps) fit on an SM.  E17 adds an 8-warp shape (one block of 128 rows per SM, 95,744 B),
-// the host default: it shares each K / V tile between twice as many rows and holds more of Q (see Attn70).
+// opt-in (STRATA_L32_MLA_WARPS70=8): it shares each K / V tile between twice as many rows and holds more of Q (see Attn70), but run 5
+// measured it 1-3% slower than two 4-warp blocks.
 // Per element, P and O are computed by the same expressions on the same values as the staged kernel; the row sum l is added in a
 // different lane grouping (the lanes own other keys of a row), so results move at ULP level.
 
@@ -810,8 +811,16 @@ __global__ void mla_exp_probe70_kernel(int* __restrict__ ok_out) {
 #endif
 }
 
-// Q fp32 [N][H][192] -> hi / lo fp16 planes [H][Npad][192] (rows N .. Npad-1 zero), the same split2 / clamp as the staged kernel's Q
-// staging, so the fragments loaded from here hold the same bits.  grid (Npad, H), 96 threads (one dim pair each)
+// Q fp32 [N][H][192] -> hi / lo fp16 planes (rows N .. Npad-1 zero), the same split2 / clamp as the staged kernel's Q staging, so the
+// fragments loaded from here hold the same bits.  grid (Npad, H), 96 threads (one dim pair each)
+// Layout (E18): [H][Npad / 16][12 k-steps][16 rows][16 dims], i.e. every 16 x 16 fragment tile is 512 contiguous bytes.  A row-major
+// [H][Npad][192] plane put each of a fragment's 16 rows in its own 128 B line, so every Q fragment load from global memory made 16 L1
+// tag lookups for 256 useful bytes; run 5's source-level profile charged ~13% of the kernel's stall samples to "lg throttle" on those
+// loads and ~9% to the MMAs waiting for them.  In tile order a fragment load touches 4 lines.  A 16-row block starts at the same offset
+// as before ((h Npad + t0) 192 halves), so only the order inside a block changes.
+__device__ __forceinline__ size_t qtile_off(int h, int Npad, int t, int d) {
+    return (static_cast<size_t>(h) * Npad + (t & ~15)) * kQK + (d >> 4) * 256 + (t & 15) * 16 + (d & 15);
+}
 __global__ void mla_exp_qsplit_kernel(const float* __restrict__ q, __half* __restrict__ Qhi, __half* __restrict__ Qlo, int N, int Npad, int H) {
     const int t = blockIdx.x, h = blockIdx.y, d = 2 * static_cast<int>(threadIdx.x);
     float2 v = make_float2(0.f, 0.f);
@@ -820,7 +829,7 @@ __global__ void mla_exp_qsplit_kernel(const float* __restrict__ q, __half* __res
     v.y = sat_f16_split(v.y);
     uint32_t hi, lo;
     split2(v.x, v.y, hi, lo);
-    const size_t o = (static_cast<size_t>(h) * Npad + t) * kQK + d;
+    const size_t o = qtile_off(h, Npad, t, d);   // d even: d and d + 1 share a 16-dim block
     *reinterpret_cast<uint32_t*>(Qhi + o) = hi;
     *reinterpret_cast<uint32_t*>(Qlo + o) = lo;
 }
@@ -835,7 +844,8 @@ __global__ void mla_exp_qsplit_kernel(const float* __restrict__ q, __half* __res
 // -DL32_MLA_QSM=0..5 sets kQSM of the 4-warp shape (0: every Q k-step from global, as in run 3), -DL32_MLA_QSM8=0..7 the 8-warp one.
 // The 8-warp shape loads each K / V tile once for 128 rows instead of 64 (half the K / V traffic per row), keeps 7 of Q's 12 k-steps in
 // shared memory instead of 5, and its smaller per-thread share of a tile leaves the registers for K to come through registers one tile
-// ahead (C4 + E12, -DL32_MLA_KPREF8=0 turns that off).  Every warp's arithmetic is the 4-warp kernel's, in the same order.
+// ahead (C4 + E12, -DL32_MLA_KPREF8=1; off by default since run 5 found it spills).  Every warp's arithmetic is the 4-warp kernel's,
+// in the same order.
 #ifndef L32_MLA_QSM
 #define L32_MLA_QSM 5
 #endif
@@ -843,8 +853,12 @@ __global__ void mla_exp_qsplit_kernel(const float* __restrict__ q, __half* __res
 #define L32_MLA_QSM8 7
 #endif
 #ifndef L32_MLA_KPREF8
-#define L32_MLA_KPREF8 1
+#define L32_MLA_KPREF8 0   // run 5: with K prefetch <8, false> spilled (STACK 8), so it is off by default
 #endif
+// E19: O / l state rows staged through shared memory at the start and end of a slab, so global O traffic is whole 512 B rows of
+// float4 instead of scattered 4 B accesses at half sector efficiency (run 5: ~4% of stall samples).  Row stride 132 floats (16 B
+// aligned).  Used when region A + the Q tiles hold WARPS x 16 rows of it (not with -DL32_MLA_QSM=0 on 4 warps).
+constexpr int kOSLd = kVD + 4;
 static_assert(L32_MLA_QSM >= 0 && L32_MLA_QSM <= 5, "L32_MLA_QSM must be 0..5 (6 would not fit two blocks per SM)");
 static_assert(L32_MLA_QSM8 >= 0 && L32_MLA_QSM8 <= 7, "L32_MLA_QSM8 must be 0..7 (8 would not fit the 96 KB of an SM)");
 template <int WARPS>
@@ -858,11 +872,13 @@ struct Attn70 {
     static constexpr int kVPer = kBK * 16 / (32 * WARPS), kKPer = kBK * 24 / (32 * WARPS);   // 16 B chunks per thread per plane
     static constexpr bool kPrefK = WARPS == 8 && L32_MLA_KPREF8 != 0;   // K through registers one tile ahead
     static constexpr bool kIlv = WARPS == 8;   // QK: both key tiles' B fragments first, then the MMAs interleaved across accumulators
+    static constexpr bool kOStage = kRegionA + kQTileBytes >= static_cast<size_t>(WARPS) * 16 * kOSLd * sizeof(float);   // E19
 };
 static_assert(Attn70<4>::kRegionA == kKRegion, "4 warps: P + V must fit in the K region");
 static_assert(Attn70<4>::kSmem <= 48 * 1024, "the 4-warp fragment kernel must keep two blocks per SM");
 static_assert(Attn70<8>::kSmem <= 96 * 1024, "the 8-warp fragment kernel must fit the 96 KB of a Volta SM");
 static_assert(Attn70<4>::kVPer * 32 * 4 == kBK * 16 && Attn70<8>::kKPer * 32 * 8 == kBK * 24, "tile chunks must split evenly over the threads");
+static_assert(L32_MLA_QSM == 0 || Attn70<4>::kOStage, "4 warps: E19 staging must fit in region A + the Q tiles");
 
 // grid (Npad / (16 WARPS), H), 32 WARPS threads (WARPS warps of 16 query rows).  SPLITX as in mla_exp_attn_kernel (E9b).
 template <int WARPS, bool SPLITX>
@@ -896,19 +912,11 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
     const int qa_pos = pos0 + ta, qb_pos = pos0 + tb;
     const bool owner = (lane & 10) == 0;   // one lane per row pair writes m / l / corr
     const float neg_inf = __int_as_float(static_cast<int>(0xff800000u));
-    const __half* qh = Qhi + (static_cast<size_t>(h) * Npad + t_first) * kQK;
+    const __half* qh = Qhi + (static_cast<size_t>(h) * Npad + t_first) * kQK;   // the warp's 16-row block: 12 tiles of 16 x 16 (E18)
     const __half* ql = Qlo + (static_cast<size_t>(h) * Npad + t_first) * kQK;
     __half* qth = Qt + w * 2 * 16 * kQSLd;   // this warp's Q tiles (hi, then lo)
     __half* qtl = qth + 16 * kQSLd;
-    if (kQSM > 0) {   // the warp copies its own 16 rows x dims 16 kQS0 .. 191 of both planes (same bits as the global planes)
-        constexpr int kRowC = kQSM > 0 ? 2 * kQSM : 1;   // 16 B chunks per row of one plane: 2 per k-step
-        constexpr int kChunks = 16 * kRowC;              // per plane
-        for (int u = lane; u < 2 * kChunks; u += 32) {
-            const int pl = u / kChunks, rem = u - pl * kChunks, r = rem / kRowC, c = rem - r * kRowC;
-            const __half* src = (pl ? ql : qh) + static_cast<size_t>(r) * kQK + 16 * kQS0 + 8 * c;
-            *reinterpret_cast<uint4*>((pl ? qtl : qth) + r * kQSLd + 8 * c) = *reinterpret_cast<const uint4*>(src);
-        }
-    }   // visible to the warp's loads after the first __syncthreads of the tile loop
+    float* ostage = reinterpret_cast<float*>(smem_raw) + w * 16 * kOSLd;   // E19: this warp's O rows, staged (region A + Q tiles)
 
     // O^T: oacc[d] element e = (dim 16 d + acc_r(lane, e), token t_first + acc_c(lane, e))
     nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> oacc[8];
@@ -918,16 +926,43 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
     if (!first) {
         if (ta < N) { const size_t r = static_cast<size_t>(ta) * H + h; m_a = ML[r * 2]; l_a = owner ? ML[r * 2 + 1] : 0.f; }
         if (tb < N) { const size_t r = static_cast<size_t>(tb) * H + h; m_b = ML[r * 2]; l_b = owner ? ML[r * 2 + 1] : 0.f; }
+        if (C::kOStage) {   // E19: whole O rows with 16 B loads into shared memory, then into the O^T fragments (same values)
+#pragma unroll 4
+            for (int i = 0; i < 16; ++i) {
+                const int tok = t_first + i;
+                float4 v = make_float4(0.f, 0.f, 0.f, 0.f);
+                if (tok < N) v = *reinterpret_cast<const float4*>(Oacc + (static_cast<size_t>(tok) * H + h) * kVD + 4 * lane);
+                *reinterpret_cast<float4*>(ostage + i * kOSLd + 4 * lane) = v;
+            }
+            __syncwarp();
 #pragma unroll
-        for (int e = 0; e < 8; ++e) {
-            const int tok = t_first + acc_c(lane, e);
-            if (tok < N) {
-                const float* src = Oacc + (static_cast<size_t>(tok) * H + h) * kVD + acc_r(lane, e);
+            for (int e = 0; e < 8; ++e) {
+                const float* src = ostage + acc_c(lane, e) * kOSLd + acc_r(lane, e);
 #pragma unroll
                 for (int d = 0; d < 8; ++d) oacc[d].x[e] = src[16 * d];
             }
+            __syncthreads();   // every warp is done with its staging rows before any warp writes its Q tiles or K over them
+        } else {
+#pragma unroll
+            for (int e = 0; e < 8; ++e) {
+                const int tok = t_first + acc_c(lane, e);
+                if (tok < N) {
+                    const float* src = Oacc + (static_cast<size_t>(tok) * H + h) * kVD + acc_r(lane, e);
+#pragma unroll
+                    for (int d = 0; d < 8; ++d) oacc[d].x[e] = src[16 * d];
+                }
+            }
         }
     }
+    if (kQSM > 0) {   // the warp copies its own 16 rows x k-steps kQS0 .. 11 of both planes (same bits as the global planes)
+        constexpr int kRowC = kQSM > 0 ? 2 * kQSM : 1;   // 16 B chunks per row of one plane: 2 per k-step
+        constexpr int kChunks = 16 * kRowC;              // per plane
+        for (int u = lane; u < 2 * kChunks; u += 32) {
+            const int pl = u / kChunks, rem = u - pl * kChunks, r = rem / kRowC, c = rem - r * kRowC;
+            const __half* src = (pl ? ql : qh) + (kQS0 + (c >> 1)) * 256 + r * 16 + 8 * (c & 1);
+            *reinterpret_cast<uint4*>((pl ? qtl : qth) + r * kQSLd + 8 * c) = *reinterpret_cast<const uint4*>(src);
+        }
+    }   // visible to the warp's loads after the first __syncthreads of the tile loop
 
     // V through registers one tile ahead; K with all loads issued before the stores (C4a), or (8 warps, kPrefK) one tile ahead like V
     uint4 rv_[kVPer], rw_[kVPer];
@@ -999,9 +1034,9 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
 #pragma unroll
         for (int ks = 0; ks < 12; ++ks) {
             nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::row_major> fa, fl;
-            if (ks < kQS0) {   // resolved at compile time (the loop is unrolled)
-                nvcuda::wmma::load_matrix_sync(fa, qh + 16 * ks, kQK);
-                nvcuda::wmma::load_matrix_sync(fl, ql + 16 * ks, kQK);
+            if (ks < kQS0) {   // resolved at compile time (the loop is unrolled); one contiguous 16 x 16 tile (E18)
+                nvcuda::wmma::load_matrix_sync(fa, qh + 256 * ks, 16);
+                nvcuda::wmma::load_matrix_sync(fl, ql + 256 * ks, 16);
             } else {
                 nvcuda::wmma::load_matrix_sync(fa, qth + 16 * (ks - kQS0), kQSLd);
                 nvcuda::wmma::load_matrix_sync(fl, qtl + 16 * (ks - kQS0), kQSLd);
@@ -1164,13 +1199,30 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
         if (ta < N) { const size_t r = static_cast<size_t>(ta) * H + h; ML[r * 2] = m_a; ML[r * 2 + 1] = l_a; }
         if (tb < N) { const size_t r = static_cast<size_t>(tb) * H + h; ML[r * 2] = m_b; ML[r * 2 + 1] = l_b; }
     }
+    if (C::kOStage) {   // E19: O^T fragments into shared memory, then whole rows out with 16 B stores (same values)
+        __syncthreads();   // every warp is done with region A and its Q tiles (also when the slab had no tiles for this block)
 #pragma unroll
-    for (int e = 0; e < 8; ++e) {
-        const int tok = t_first + acc_c(lane, e);
-        if (tok < N) {
-            float* dst = Oacc + (static_cast<size_t>(tok) * H + h) * kVD + acc_r(lane, e);
+        for (int e = 0; e < 8; ++e) {
+            float* dst = ostage + acc_c(lane, e) * kOSLd + acc_r(lane, e);
 #pragma unroll
             for (int d = 0; d < 8; ++d) dst[16 * d] = oacc[d].x[e];
+        }
+        __syncwarp();
+#pragma unroll 4
+        for (int i = 0; i < 16; ++i) {
+            const int tok = t_first + i;
+            if (tok < N) *reinterpret_cast<float4*>(Oacc + (static_cast<size_t>(tok) * H + h) * kVD + 4 * lane) =
+                *reinterpret_cast<const float4*>(ostage + i * kOSLd + 4 * lane);
+        }
+    } else {
+#pragma unroll
+        for (int e = 0; e < 8; ++e) {
+            const int tok = t_first + acc_c(lane, e);
+            if (tok < N) {
+                float* dst = Oacc + (static_cast<size_t>(tok) * H + h) * kVD + acc_r(lane, e);
+#pragma unroll
+                for (int d = 0; d < 8; ++d) dst[16 * d] = oacc[d].x[e];
+            }
         }
     }
 #endif
@@ -1193,10 +1245,10 @@ constexpr int round64(int n) { return (n + 63) / 64 * 64; }
 constexpr int round128(int n) { return (n + 127) / 128 * 128; }
 
 #if L32_MLA_FRAG
-// E17: which shape of the sm_70 fragment kernel runs.  STRATA_L32_MLA_WARPS70=4 picks the 4-warp, two-blocks-per-SM kernel (runs 3-4);
-// anything else the 8-warp one.  Read once.
+// E17: which shape of the sm_70 fragment kernel runs.  Default: the 4-warp, two-blocks-per-SM kernel (run 5 measured the 8-warp shape
+// 1-3% slower: its barrier stalls doubled).  STRATA_L32_MLA_WARPS70=8 picks the 8-warp one.  Read once.
 int frag_warps() {
-    static const int w = [] { const char* e = std::getenv("STRATA_L32_MLA_WARPS70"); return (e != nullptr && e[0] == '4') ? 4 : 8; }();
+    static const int w = [] { const char* e = std::getenv("STRATA_L32_MLA_WARPS70"); return (e != nullptr && e[0] == '8') ? 8 : 4; }();
     return w;
 }
 
