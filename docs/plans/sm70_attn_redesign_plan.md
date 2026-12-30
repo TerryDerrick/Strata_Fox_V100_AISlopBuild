@@ -41,6 +41,13 @@ P0 measure — DONE 2026-12-30 (clock64 timers behind -DL32_MLA_PHASE_TIMERS, bl
    Consequence: C1 alone caps at ~10% (just breaks even with mode-1). The main lever is now C2 (2 blocks/SM -> 8 warps/SM);
    C1's value is only that it frees the smem C2 needs. Softmax at 9% means exp2f is worth <3% (rider, if ever).
 P1 C1 restructure behind the probes (2-3 days incl. probes): dim-half Q + double-buffered K-half; V already register-pipelined.
+   P1 DONE 2026-12-30 (behind -DL32_MLA_C1, guarded, non-default): Q staged one 96-dim half at stride 104, re-staged per
+   tile, per-fragment k-chunk order 0..11 unchanged. mla_parity bad=0 max diff 3.427e-07 (bit-identical to base) across
+   repeated runs; score_probe exact. Register gate: attn_kernel<4> = 255 regs / 0 spills vs 254 base — half-staging freed
+   ZERO registers. Per the P2 gate rule (< 48 freed) the Q-as-fragments C2-hybrid is DEAD: the register file cannot host
+   48-96 fragment regs on top of the current shape. Honest ceiling confirmed: C1 alone measured +2% on the harness bench
+   (17.52 -> 17.16 ms), inside the ~+10% band; Q global traffic x ntiles ate part of the load-slice win, as predicted.
+   Q region 48 -> 26.6KB (total 69.6KB) is real, but 2 blocks/SM needs <=48KB, so C1 alone does not unlock occupancy.
 P2 decide C2 only with P0/P1 evidence + a fragment-registers spill probe (nvcc -Xptxas -v). NOW THE MAIN PATH.
 P2 GATE RESULT 2026-12-30 (-Xptxas -v, arch sm_70): attn_kernel<4> = 254 registers, 0 spill; <8> same. Readouts:
    - 2 blocks/SM is ALREADY register-feasible (254 x 256 threads = 65,024 <= 65,536): smem is the only current blocker.
