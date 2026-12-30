@@ -261,7 +261,17 @@ __global__ void mla_exp_rope_kernel(const float* __restrict__ cache, int lat_str
 constexpr size_t kStageBytes = (2 * kBK * kKS + 2 * kBK * kVS) * sizeof(__half);
 // sm_70 only: the WMMA path stages Q (16 rows/warp x 192 dims x 2 planes x 4 warps) in shared memory, so load_matrix_sync
 // can take it as an operand (WMMA reads operands from memory, unlike the m16n8k16 kernels that keep Q in registers).
-constexpr size_t kQBytes = 4 * 16 * kQK * 2 * sizeof(__half);
+// Q rows are padded to kQS halves (400 B): a 384 B row stride is 0 mod 128 B, so every row started on bank 0 and each WMMA A load
+// (16 rows) and the staging stores hit the same banks; 400 B puts row r on bank 4r, as the K tiles' kKS already does.
+constexpr int kQS = kQK + 8;
+constexpr size_t kQBytes = 4 * 16 * kQS * 2 * sizeof(__half);
+// sm_70 score tiles c1 / cx: stored column-major with ld kCwLd so the per-lane read-back (row g [+8], column 2tq [+1]) touches
+// address 40 tq + g -- all 32 banks -- where the row-major ld-16 layout read 8 banks (4-way conflicts).  2 tiles per warp and array;
+// they start where Vs/Vl will and run 3,072 B past the stage, so the sm_70 block needs kSmem70 bytes (97,280 of the 98,304 allowed).
+constexpr int kCwLd = 20, kCwTile = 16 * kCwLd;
+constexpr size_t kCwBytes70 = 2 * 4 * 2 * kCwTile * sizeof(float);
+constexpr size_t kKRegion = 2 * kBK * kKS * sizeof(__half);
+constexpr size_t kSmem70 = kQBytes + (kKRegion + kCwBytes70 > kStageBytes ? kKRegion + kCwBytes70 : kStageBytes);
 
 template <int WARPS>
 __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float* __restrict__ q, const __half* __restrict__ Khi, const __half* __restrict__ Klo, const __half* __restrict__ Vhi,
@@ -274,11 +284,11 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
     // tile's lifetime as [Psh|Psl (from softmax)] then [TcwA|TcwX (frag accumulator tiles)]; [Vs|Vl] doubles as the
     // score tiles c1/cx until V is actually needed.
     __half* Qs = reinterpret_cast<__half*>(smem_raw);
-    __half* Ql = Qs + WARPS * 16 * kQK;
+    __half* Ql = Qs + WARPS * 16 * kQS;
     unsigned char* stage = smem_raw + kQBytes;
     __half* Ksh[2] = {reinterpret_cast<__half*>(stage), reinterpret_cast<__half*>(stage + kStageBytes)};
-    float* c1_cw = reinterpret_cast<float*>(stage + 2 * kBK * kKS * sizeof(__half));   // c1/cx tiles live where Vs/Vl will
-    float* cx_cw = c1_cw + WARPS * 512;
+    float* c1_cw = reinterpret_cast<float*>(stage + kKRegion);   // c1/cx tiles live where Vs/Vl will (and 3 KB past them)
+    float* cx_cw = c1_cw + WARPS * 2 * kCwTile;
     __half* Psh = reinterpret_cast<__half*>(stage);                                      // P tiles land on the dead Ks/Kl
     __half* Psl = Psh + WARPS * 16 * kBK;
     float* TcwA_cw = reinterpret_cast<float*>(Psl + WARPS * 16 * kBK);              // the f-th dim pair's output tiles alias Ks/Kl too
@@ -310,8 +320,8 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
             uint32_t hi, lo;
             split2(v.x, v.y, hi, lo);
             const int rl = 8 * (part & 1) + g;   // the warp's row the pair belongs to
-            *reinterpret_cast<uint32_t*>(Qs + (w * 16 + rl) * kQK + 16 * ks + ((part & 2) ? 8 : 0) + 2 * tq) = hi;
-            *reinterpret_cast<uint32_t*>(Ql + (w * 16 + rl) * kQK + 16 * ks + ((part & 2) ? 8 : 0) + 2 * tq) = lo;
+            *reinterpret_cast<uint32_t*>(Qs + (w * 16 + rl) * kQS + 16 * ks + ((part & 2) ? 8 : 0) + 2 * tq) = hi;
+            *reinterpret_cast<uint32_t*>(Ql + (w * 16 + rl) * kQS + 16 * ks + ((part & 2) ? 8 : 0) + 2 * tq) = lo;
         }
 #else
     uint32_t qh[12][4], ql[12][4];
@@ -428,8 +438,8 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
 #pragma unroll
         for (int ks = 0; ks < 12; ++ks) {
             nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::row_major> fa, fl;
-            nvcuda::wmma::load_matrix_sync(fa, Qs + (w * 16) * kQK + 16 * ks, kQK);
-            nvcuda::wmma::load_matrix_sync(fl, Ql + (w * 16) * kQK + 16 * ks, kQK);
+            nvcuda::wmma::load_matrix_sync(fa, Qs + (w * 16) * kQS + 16 * ks, kQS);
+            nvcuda::wmma::load_matrix_sync(fl, Ql + (w * 16) * kQS + 16 * ks, kQS);
 #pragma unroll
             for (int q = 0; q < 2; ++q) {
                 nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> bh, bl;
@@ -441,18 +451,19 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
             }
         }
         __syncwarp();
-        nvcuda::wmma::store_matrix_sync(c1_cw + w * 512, wc1[0], 16, nvcuda::wmma::mem_row_major);
-        nvcuda::wmma::store_matrix_sync(c1_cw + w * 512 + 256, wc1[1], 16, nvcuda::wmma::mem_row_major);
-        nvcuda::wmma::store_matrix_sync(cx_cw + w * 512, wcx[0], 16, nvcuda::wmma::mem_row_major);
-        nvcuda::wmma::store_matrix_sync(cx_cw + w * 512 + 256, wcx[1], 16, nvcuda::wmma::mem_row_major);
+        nvcuda::wmma::store_matrix_sync(c1_cw + w * 2 * kCwTile, wc1[0], kCwLd, nvcuda::wmma::mem_col_major);
+        nvcuda::wmma::store_matrix_sync(c1_cw + w * 2 * kCwTile + kCwTile, wc1[1], kCwLd, nvcuda::wmma::mem_col_major);
+        nvcuda::wmma::store_matrix_sync(cx_cw + w * 2 * kCwTile, wcx[0], kCwLd, nvcuda::wmma::mem_col_major);
+        nvcuda::wmma::store_matrix_sync(cx_cw + w * 2 * kCwTile + kCwTile, wcx[1], kCwLd, nvcuda::wmma::mem_col_major);
         __syncwarp();
 #pragma unroll
         for (int n = 0; n < 4; ++n)
 #pragma unroll
             for (int i = 0; i < 4; ++i) {
-                const int tl = g + 4 * (i & 2);   // the pair's query row inside the warp's 16
-                c1[n][i] = c1_cw[w * 512 + (n >> 1) * 256 + tl * 16 + 8 * (n & 1) + 2 * tq + (i & 1)];
-                cx[n][i] = cx_cw[w * 512 + (n >> 1) * 256 + tl * 16 + 8 * (n & 1) + 2 * tq + (i & 1)];
+                const int tl = g + 4 * (i & 2);                          // the pair's query row inside the warp's 16
+                const int col = 8 * (n & 1) + 2 * tq + (i & 1);          // its key column inside the 16-key tile n >> 1
+                c1[n][i] = c1_cw[w * 2 * kCwTile + (n >> 1) * kCwTile + col * kCwLd + tl];   // column-major: (row, col) at col * ld + row
+                cx[n][i] = cx_cw[w * 2 * kCwTile + (n >> 1) * kCwTile + col * kCwLd + tl];
             }
 #else
 #pragma unroll
@@ -673,7 +684,7 @@ void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const u
     cudaDeviceGetAttribute(&ccmaj, cudaDevAttrComputeCapabilityMajor, dev);
     cudaDeviceGetAttribute(&ccmin, cudaDevAttrComputeCapabilityMinor, dev);
     const bool v70 = (ccmaj == 7 && ccmin < 5);   // Volta: 4 warps (the Q tiles + one stage must fit its 96 KB)
-    const size_t attn_smem = v70 ? kQBytes + kStageBytes : (ccmaj >= 8 ? 2 : 1) * kStageBytes;   // Turing: one stage (43 KB; two would not fit its 64 KB)
+    const size_t attn_smem = v70 ? kSmem70 : (ccmaj >= 8 ? 2 : 1) * kStageBytes;   // Turing: one stage (43 KB; two would not fit its 64 KB)
     set_smem_attr(mla_exp_proj_kernel, proj_smem, "mla_exp_proj_kernel");
     if (v70) set_smem_attr(mla_exp_attn_kernel<4>, attn_smem, "mla_exp_attn_kernel");
     else set_smem_attr(mla_exp_attn_kernel<8>, attn_smem, "mla_exp_attn_kernel");
