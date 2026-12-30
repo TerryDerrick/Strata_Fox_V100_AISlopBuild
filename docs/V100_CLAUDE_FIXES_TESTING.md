@@ -19,9 +19,12 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 > it. Four phase 2 performance commits (C4a, E9a, E9b, C6) were added after it, so one run tests them all. For that run,
 > follow **section 13**: it lists the new commits, the trees, which steps to repeat, and the pass criteria.
 >
-> **Third run (current):** run 2 cleared the race but showed a second pre-existing bug. The fork's "plane-scale
-> compensation" (Q ×256, rope ×1/256, output ×256) made every expanded-MLA output wrong, on sm_80+ as well. C8 removes it.
-> The same run also tests a new sm_70 attention kernel that fits two blocks per SM (`9882b1a`). Follow **section 14**.
+> **Third run:** run 2 cleared the race but showed a second pre-existing bug. The fork's "plane-scale compensation"
+> (Q ×256, rope ×1/256, output ×256) made every expanded-MLA output wrong, on sm_80+ as well. C8 removes it. The same run also
+> tests a new sm_70 attention kernel that fits two blocks per SM (`9882b1a`). See **section 14**.
+>
+> **Fourth run (current):** run 3 passed everything. E5b (`eafe3d2`) keeps part of Q in shared memory to cut the fragment
+> kernel's DRAM traffic. It must be byte-identical to run 3's fragment kernel. Follow **section 15**.
 
 ## 1. What is on the branch
 
@@ -50,6 +53,7 @@ Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to th
 | `80ba6b2` | C6 | sm_70 projection: weight fragments once per k-step | identical |
 | `413f7b4` | C8 | remove the fork's Q ×256 / rope ×1/256 / output ×256 (all architectures) | **fixes wrong output** (changes results by design) |
 | `9882b1a` | E10 + C3 + E5 | new sm_70 kernel: scores and O in fragments, Q from global, 43 KB shared memory, two blocks per SM; probe-gated, `STRATA_L32_MLA_FRAG=0` / `-DL32_MLA_FRAG=0` fall back | ULP-level vs the staged kernel |
+| `eafe3d2` | E5b | fragment kernel: V into the K region after QK; last 5 Q k-steps in shared memory (48,384 B, 2 blocks per SM); `-DL32_MLA_QSM=0..5` | identical to `9882b1a`'s fragment kernel |
 
 ## 2. Requirements
 
@@ -666,3 +670,75 @@ Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run3/`:
 - the sm_80+ output, if run.
 
 Add a short README in the section 11 format, including the stderr kernel line.
+
+## 15. Fourth run: part of Q back in shared memory (E5b)
+
+### What run 3 found
+
+Results are in `docs/bench-results/2026-12-30-v100-claude-fixes-run3/`. Everything passed:
+
+- The fp32 errors are 1e-7 to 3e-6.
+- The staged kernel's byte gate held.
+- The layout probe passed, and the sanitizers were clean.
+
+Bench at slab 4,096: base 89.7 ms, staged 69.9 ms, fragment kernel 66.4 ms. The fragment kernel reached 2 blocks per SM
+(occupancy 12.4%), but its top stall became long scoreboard (23.7%), with DRAM at 47% of peak and the L2 hit rate down from 94%
+to 72%. That is Q: every block re-reads its 48 KB of Q from global memory on every key tile, about 24 GB per bench prefill.
+
+### What is new
+
+| Commit | ID | Change | Expected result |
+| --- | --- | --- | --- |
+| `eafe3d2` | E5b | fragment kernel: V moves into the K region after QK, which frees 17 KB; the last 5 of Q's 12 k-steps stay in shared memory (48,384 B per block, still 2 blocks per SM) | **byte-identical to run 3's fragment kernel**; Q global traffic -42% |
+
+`-DL32_MLA_QSM=0..5` sets how many Q k-steps stay in shared memory. 0 is for A/B timing: all of Q from global, with V still
+moving into the K region.
+
+### Trees
+
+| Tree | Contents | Used for |
+| --- | --- | --- |
+| `../strata-run3` | `1e54cc6` (run 3's head) | golden file from run 3's fragment kernel; bench reference |
+| `.` (head) | `Claude-Fixes` tip | everything |
+| `build-ling32-qsm0` (optional) | head built with `-DL32_MLA_QSM=0` | splits the gain between the V move and the Q tiles |
+
+```sh
+git -C . pull
+git worktree add ../strata-run3 1e54cc6
+```
+
+Build both as in section 5. For the optional A/B build, add `-DL32_MLA_QSM=0` to `CMAKE_CUDA_FLAGS` in a second build
+directory of the head tree.
+
+### Steps
+
+```sh
+../strata-run3/build-ling32/ling32_mla_exp_test golden results/frag3.bin 2>&1 | tee results/run3-frag-parity.txt
+./build-ling32/ling32_mla_exp_test              check  results/frag3.bin 2>&1 | tee results/head-check.txt
+STRATA_L32_MLA_FRAG=0 ./build-ling32/ling32_mla_exp_test 2>&1                 | tee results/head-staged-parity.txt
+for round in 1 2 3; do
+  echo "=== run3 round $round"; ../strata-run3/build-ling32/ling32_mla_exp_test bench-only
+  echo "=== head round $round"; ./build-ling32/ling32_mla_exp_test bench-only
+  # optional: echo "=== qsm0 round $round"; ./build-ling32-qsm0/ling32_mla_exp_test bench-only
+done 2>&1 | tee results/bench-run4.txt
+```
+
+Then racecheck, synccheck and memcheck on head (section 7; the shared-memory layout changed, so racecheck is required), and one
+Nsight Compute profile of head with `--kernel-name regex:mla_exp_attn70_kernel` (section 14's metric list).
+
+### Pass criteria for run 4
+
+1. Both `run3-frag-parity.txt` and `head-check.txt` start with the `fragment kernel (accumulator layout probe ok ...)` line.
+2. `head-check.txt`: every line `ok`, including every byte-identical line. This change must not move a bit; any difference
+   means a race or a layout mistake, so send racecheck output with it.
+3. `head-staged-parity.txt`: the staged kernel still passes (this change does not touch it).
+4. Racecheck 0 hazards, synccheck and memcheck 0 errors.
+5. Build: `mla_exp_attn70_kernel<false>` STACK 0 / LOCAL 0; dynamic shared memory 48,384 B.
+6. Bench: head faster than run 3's head. In the profile: occupancy limit by shared memory still 2 blocks; DRAM throughput and
+   long-scoreboard stalls lower than run 3's 46.9% / 23.7%, and the L2 hit rate higher than 72%.
+
+### What to send back
+
+Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run4/`: the build logs and resources, the three text
+results above, `bench-run4.txt`, the sanitizer files, and the head `.ncu-rep` with its metrics CSV. Add a short README in the
+section 11 format.
