@@ -759,7 +759,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
 //   - E10: the scores are read straight out of the QK accumulators;
 //   - C3:  O lives in eight persistent accumulator fragments (O^T tiles, 16 dims x 16 tokens) across the slab;
 //   - E5:  Q is split into hi / lo planes in global memory once per prefill call (mla_exp_qsplit_kernel) and loaded from there;
-// which leaves the K tile (P and V take its place after QK), the last kQSM k-steps of Q and a 256 B corr table: 48,384 B per block
+// which leaves the K tile (P and V take its place after QK), the first kQSM k-steps of Q and a 256 B corr table: 48,384 B per block
 // (see Attn70<4>::kSmem), so two blocks (8 warps) fit on an SM.  E17 adds an 8-warp shape (one block of 128 rows per SM, 95,744 B),
 // opt-in (STRATA_L32_MLA_WARPS70=8): it shares each K / V tile between twice as many rows and holds more of Q (see Attn70), but run 5
 // measured it 1-3% slower than two 4-warp blocks.
@@ -838,7 +838,7 @@ __global__ void mla_exp_qsplit_kernel(const float* __restrict__ q, __half* __res
 //   4 warps (64 rows), two blocks per SM, <= 48 KB each; 8 warps (128 rows), one block per SM, <= 96 KB.
 //   region A  [Ks | Kl] during QK, then [Psh | Psl | Vs | Vl] during P.V.  4 warps: 8,192 + 17,408 = the 25,600 B of K exactly;
 //             8 warps: 16,384 + 17,408 = 33,792 B (P is per warp, K and V are shared by every warp of the block);
-//   Q tiles   the last kQSM k-steps of Q (hi + lo, 16 rows per warp), staged once per block: their QK loads stop going to global
+//   Q tiles   the first kQSM k-steps of Q (hi + lo, 16 rows per warp), staged once per block: their QK loads stop going to global
 //             memory, where run 3 measured Q as the DRAM traffic (re-read every key tile, ~47% of DRAM peak);
 //   corr      [WARPS][16] floats.
 // -DL32_MLA_QSM=0..5 sets kQSM of the 4-warp shape (0: every Q k-step from global, as in run 3), -DL32_MLA_QSM8=0..7 the 8-warp one.
@@ -863,7 +863,7 @@ static_assert(L32_MLA_QSM >= 0 && L32_MLA_QSM <= 5, "L32_MLA_QSM must be 0..5 (6
 static_assert(L32_MLA_QSM8 >= 0 && L32_MLA_QSM8 <= 7, "L32_MLA_QSM8 must be 0..7 (8 would not fit the 96 KB of an SM)");
 template <int WARPS>
 struct Attn70 {
-    static constexpr int kQSM = WARPS == 8 ? L32_MLA_QSM8 : L32_MLA_QSM, kQS0 = 12 - kQSM;   // k-steps kQS0 .. 11 come from shared memory
+    static constexpr int kQSM = WARPS == 8 ? L32_MLA_QSM8 : L32_MLA_QSM;   // k-steps 0 .. kQSM-1 come from shared memory (E20)
     static constexpr int kQSLd = 16 * kQSM + 8;   // row stride (halves) of a warp's Q tile: 176 B at kQSM = 5, 240 B at 7
     static constexpr size_t kQTileBytes = kQSM > 0 ? static_cast<size_t>(WARPS) * 2 * 16 * kQSLd * sizeof(__half) : 0;
     static constexpr size_t kPVBytes = (2 * WARPS * 16 * kBK + 2 * kBK * kVS) * sizeof(__half);
@@ -888,7 +888,7 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
                                                                 int first, float scale) {
 #if defined(L32_MLA_VOLTA)
     using C = Attn70<WARPS>;
-    constexpr int kQSM = C::kQSM, kQS0 = C::kQS0, kQSLd = C::kQSLd, kVPer = C::kVPer, kKPer = C::kKPer;
+    constexpr int kQSM = C::kQSM, kQSLd = C::kQSLd, kVPer = C::kVPer, kKPer = C::kKPer;
     extern __shared__ __align__(16) unsigned char smem_raw[];
     __half* Ks = reinterpret_cast<__half*>(smem_raw);             // region A during QK
     __half* Kl = Ks + kBK * kKS;
@@ -896,7 +896,7 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
     __half* Psl = Psh + WARPS * 16 * kBK;
     __half* Vs = Psl + WARPS * 16 * kBK;
     __half* Vl = Vs + kBK * kVS;
-    __half* Qt = reinterpret_cast<__half*>(smem_raw + C::kRegionA);   // [WARPS][hi, lo][16][kQSLd]: Q k-steps kQS0 .. 11
+    __half* Qt = reinterpret_cast<__half*>(smem_raw + C::kRegionA);   // [WARPS][hi, lo][16][kQSLd]: Q k-steps 0 .. kQSM-1 (E20)
     float* corr_sh = reinterpret_cast<float*>(smem_raw + C::kRegionA + C::kQTileBytes);   // [WARPS][16]: every token's corr, for the O^T layout
     const int tid = threadIdx.x, lane = tid & 31, w = tid >> 5;
     const int h = blockIdx.y, row0 = static_cast<int>(gridDim.x - 1 - blockIdx.x) * 16 * WARPS;   // longest blocks first (C5)
@@ -954,12 +954,12 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
             }
         }
     }
-    if (kQSM > 0) {   // the warp copies its own 16 rows x k-steps kQS0 .. 11 of both planes (same bits as the global planes)
+    if (kQSM > 0) {   // the warp copies its own 16 rows x k-steps 0 .. kQSM-1 of both planes (same bits as the global planes; E20)
         constexpr int kRowC = kQSM > 0 ? 2 * kQSM : 1;   // 16 B chunks per row of one plane: 2 per k-step
         constexpr int kChunks = 16 * kRowC;              // per plane
         for (int u = lane; u < 2 * kChunks; u += 32) {
             const int pl = u / kChunks, rem = u - pl * kChunks, r = rem / kRowC, c = rem - r * kRowC;
-            const __half* src = (pl ? ql : qh) + (kQS0 + (c >> 1)) * 256 + r * 16 + 8 * (c & 1);
+            const __half* src = (pl ? ql : qh) + (c >> 1) * 256 + r * 16 + 8 * (c & 1);
             *reinterpret_cast<uint4*>((pl ? qtl : qth) + r * kQSLd + 8 * c) = *reinterpret_cast<const uint4*>(src);
         }
     }   // visible to the warp's loads after the first __syncthreads of the tile loop
@@ -1026,7 +1026,9 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
         else ld_k(j);
         __syncthreads();                 // K(j) is in shared memory (and, on the first tile, every warp's Q tiles)
 
-        // ---- scores of the warp's 16 rows against 32 keys: Q k-steps 0 .. kQS0-1 from global (L1 / L2), kQS0 .. 11 from the Q tiles
+        // ---- scores of the warp's 16 rows against 32 keys: Q k-steps 0 .. kQSM-1 from the Q tiles, kQSM .. 11 from global (L1 / L2).
+        // E20: the shared-memory k-steps come first, so the global Q loads (hoisted to the top by the compiler) land while those MMAs
+        // run; run 6 had the first MMAs waiting on them (~6.5% of stall samples).  The k-step order is unchanged (bit-identical).
         nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wc1[2], wcx[2], wcy[2];
         nvcuda::wmma::fill_fragment(wc1[0], 0.f); nvcuda::wmma::fill_fragment(wc1[1], 0.f);
         nvcuda::wmma::fill_fragment(wcx[0], 0.f); nvcuda::wmma::fill_fragment(wcx[1], 0.f);
@@ -1034,12 +1036,12 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
 #pragma unroll
         for (int ks = 0; ks < 12; ++ks) {
             nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::row_major> fa, fl;
-            if (ks < kQS0) {   // resolved at compile time (the loop is unrolled); one contiguous 16 x 16 tile (E18)
+            if (ks < kQSM) {   // resolved at compile time (the loop is unrolled)
+                nvcuda::wmma::load_matrix_sync(fa, qth + 16 * ks, kQSLd);
+                nvcuda::wmma::load_matrix_sync(fl, qtl + 16 * ks, kQSLd);
+            } else {           // one contiguous 16 x 16 tile (E18)
                 nvcuda::wmma::load_matrix_sync(fa, qh + 256 * ks, 16);
                 nvcuda::wmma::load_matrix_sync(fl, ql + 256 * ks, 16);
-            } else {
-                nvcuda::wmma::load_matrix_sync(fa, qth + 16 * (ks - kQS0), kQSLd);
-                nvcuda::wmma::load_matrix_sync(fl, qtl + 16 * (ks - kQS0), kQSLd);
             }
             if (C::kIlv) {   // same MMAs into each accumulator in the same order, but no two dependent MMAs back to back (bit-identical)
                 nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> bh[2], bl[2];

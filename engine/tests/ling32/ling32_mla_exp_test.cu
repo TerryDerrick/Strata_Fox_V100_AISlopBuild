@@ -4,10 +4,15 @@
 //     "bench": also times a 2048-token chunk at 16384 context (against the current tensor-core path on sm_80+)
 //     "bench-only": the bench without the parity cases, so a profiler's launch counts start at the bench (docs/V100_CLAUDE_FIXES_TESTING.md)
 //     "golden <file>" / "check <file>": write / compare every parity case's output byte for byte (the exactness gate)
+//     "layout": print the WMMA operand fragment maps of this device (16x16x16 half), then exit
 //   Runs on sm_70+ (the Volta WMMA path); the exact tensor-core reference comparison needs sm_80+.
 #include "ling32_kernels.hpp"
 
 #include <cuda_runtime.h>
+#if !defined(STRATA_USE_HIP)
+#include <cuda_fp16.h>
+#include <mma.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -168,6 +173,63 @@ void run_case(const Data& d, int N, int pos0, int slab, bool also_exact_tc) {
     golden_io(o, buf);
     cudaFree(qabs); cudaFree(ctx); cudaFree(ctx2); cudaFree(ref); cudaFree(ref2); cudaFree(out); cudaFree(dpos); cudaFree(ws); cudaFree(ews);
 }
+#if !defined(STRATA_USE_HIP)
+// "layout": which matrix element every lane holds in each 16x16x16 half WMMA operand fragment on this device.  The fragment kernel's
+// next steps (P built in registers, swizzled conflict-free loads) need these maps; they are not documented for sm_70.  A 16 x 16
+// matrix whose element at storage index i holds the value i (exact in fp16) is loaded into all four operand kinds and the
+// accumulator; each lane writes the values it got.
+__global__ void wmma_layout_kernel(int* out) {
+    __shared__ __align__(32) __half m[256];
+    __shared__ __align__(32) float mf[256];
+    const int lane = threadIdx.x;
+    for (int i = lane; i < 256; i += 32) { m[i] = __int2half_rn(i); mf[i] = static_cast<float>(i); }
+    __syncwarp();
+    nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::row_major> ar;
+    nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::col_major> ac;
+    nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::row_major> br;
+    nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> bc;
+    nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> cr;
+    nvcuda::wmma::load_matrix_sync(ar, m, 16);
+    nvcuda::wmma::load_matrix_sync(ac, m, 16);
+    nvcuda::wmma::load_matrix_sync(br, m, 16);
+    nvcuda::wmma::load_matrix_sync(bc, m, 16);
+    nvcuda::wmma::load_matrix_sync(cr, mf, 16, nvcuda::wmma::mem_row_major);
+    int* o = out + lane * 5 * 33;
+    o[0] = ar.num_elements; for (int t = 0; t < ar.num_elements && t < 32; ++t) o[1 + t] = __half2int_rn(ar.x[t]);
+    o += 33; o[0] = ac.num_elements; for (int t = 0; t < ac.num_elements && t < 32; ++t) o[1 + t] = __half2int_rn(ac.x[t]);
+    o += 33; o[0] = br.num_elements; for (int t = 0; t < br.num_elements && t < 32; ++t) o[1 + t] = __half2int_rn(br.x[t]);
+    o += 33; o[0] = bc.num_elements; for (int t = 0; t < bc.num_elements && t < 32; ++t) o[1 + t] = __half2int_rn(bc.x[t]);
+    o += 33; o[0] = cr.num_elements; for (int t = 0; t < cr.num_elements && t < 32; ++t) o[1 + t] = static_cast<int>(cr.x[t]);
+}
+
+// prints, per fragment kind and lane, the (row, col) of the matrix each element t holds: row-major storage index i = 16 row + col,
+// column-major i = 16 col + row (A: rows = M, cols = K; B: rows = K, cols = N; accumulator: rows = M, cols = N)
+void dump_wmma_layout() {
+    int* d = nullptr;
+    CK(cudaMalloc(&d, 32 * 5 * 33 * sizeof(int)));
+    CK(cudaMemset(d, 0xff, 32 * 5 * 33 * sizeof(int)));
+    wmma_layout_kernel<<<1, 32>>>(d);
+    CK(cudaGetLastError());
+    std::vector<int> h(32 * 5 * 33);
+    CK(cudaMemcpy(h.data(), d, h.size() * sizeof(int), cudaMemcpyDeviceToHost));
+    CK(cudaFree(d));
+    const char* names[5] = {"matrix_a row_major", "matrix_a col_major", "matrix_b row_major", "matrix_b col_major", "accumulator (row_major store)"};
+    const bool colmaj[5] = {false, true, false, true, false};
+    for (int k = 0; k < 5; ++k) {
+        std::printf("WMMA layout %s: elements per lane %d\n", names[k], h[k * 33]);
+        for (int lane = 0; lane < 32; ++lane) {
+            const int* o = h.data() + lane * 5 * 33 + k * 33;
+            std::printf("  lane %2d:", lane);
+            for (int t = 0; t < o[0] && t < 32; ++t) {
+                const int i = o[1 + t];
+                const int r = colmaj[k] ? i % 16 : i / 16, c = colmaj[k] ? i / 16 : i % 16;
+                std::printf(" (%d,%d)", r, c);
+            }
+            std::printf("\n");
+        }
+    }
+}
+#endif
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -184,6 +246,9 @@ int main(int argc, char** argv) {
         if (a == "bench") bench = true;
         else if (a == "bench-only") { bench = true; parity = false; }   // profiling: the bench's launches come first (no parity cases before them)
         else if ((a == "golden" || a == "check") && i + 1 < argc) { g_golden_mode = a; g_golden_path = argv[++i]; }
+#if !defined(STRATA_USE_HIP)
+        else if (a == "layout") { dump_wmma_layout(); return 0; }   // WMMA operand fragment maps of this device, then exit
+#endif
     }
     if (parity) {
         {
