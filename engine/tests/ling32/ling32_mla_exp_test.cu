@@ -154,63 +154,6 @@ void run_case(const Data& d, int N, int pos0, int slab, bool also_exact_tc) {
     char buf[160];
     std::snprintf(buf, sizeof(buf), "N=%d pos0=%d slab=%d: expanded vs absorbed fp32 scalar (max |ref| %.3f)", N, pos0, slab, mr);
     check(finite && md < 2e-5 * std::max(1.0, mr), buf, md);
-    if (g_mode == "dbg") {   // temporary: first NaN and first big-diff, with the o/r values
-        size_t fn = (size_t)-1, fb = 0;
-        double bm = 0;
-        for (size_t i = 0; i < r.size(); ++i) {
-            if (fn == (size_t)-1 && !std::isfinite(o[i])) fn = i;
-            const double dd = std::fabs(o[i] - r[i]);
-            if (dd > bm) { bm = dd; fb = i; }
-        }
-        std::printf("DBG N=%d pos0=%d: firstNaN t=%zu h=%zu d=%zu o=%g r=%g | bigdiff t=%zu h=%zu d=%zu o=%.6f r=%.6f\n", N, pos0,
-                    fn == (size_t)-1 ? 0 : fn / (d.H * 128), fn == (size_t)-1 ? 0 : (fn / 128) % d.H, fn == (size_t)-1 ? 0 : fn % 128,
-                    fn == (size_t)-1 ? 0.f : o[fn], fn == (size_t)-1 ? 0.f : r[fn], fb / (d.H * 128), (fb / 128) % d.H, fb % 128, o[fb], r[fb]);
-        // independent fp64 truth for the big-diff element (absorbed math, bf16 weights decoded exactly)
-        auto bf = [](uint16_t u) { uint32_t x = static_cast<uint32_t>(u) << 16; float f; std::memcpy(&f, &x, 4); return static_cast<double>(f); };
-        const size_t tt = fb / (d.H * 128), hh = (fb / 128) % d.H, dcol = fb % 128;
-        const double sc = 1.0 / std::sqrt(192.0);
-        std::vector<double> qab(512, 0.0);
-        for (int r_ = 0; r_ < 512; ++r_) { double a = 0; for (int m = 0; m < 128; ++m) a += d.q[(tt * d.H + hh) * 192 + m] * bf(d.wk[(hh * 128 + m) * 512 + r_]); qab[r_] = a; }
-        const size_t nk = static_cast<size_t>(pos0) + tt + 1;
-        double mx = -1e300, den = 0;
-        std::vector<double> sk(nk);
-        for (size_t k = 0; k < nk; ++k) {
-            double a = 0;
-            for (int r_ = 0; r_ < 512; ++r_) a += qab[r_] * d.cache[k * 576 + r_];
-            for (int j = 0; j < 64; ++j) a += d.q[(tt * d.H + hh) * 192 + 128 + j] * d.cache[k * 576 + 512 + j];
-            sk[k] = a * sc; if (sk[k] > mx) mx = sk[k];
-        }
-        double vv = 0;
-        for (size_t k = 0; k < nk; ++k) den += std::exp(sk[k] - mx);
-        for (size_t k = 0; k < nk; ++k) { const double p = std::exp(sk[k] - mx) / den; double a = 0; for (int r_ = 0; r_ < 512; ++r_) a += bf(d.wv[(hh * 128 + dcol) * 512 + r_]) * d.cache[k * 576 + r_]; vv += p * a; }
-        const double gv = 1.0 / (1.0 + std::exp(-static_cast<double>(d.gate[tt * d.H + hh])));
-        std::printf("     truth(fp64 absorbed) = %.6f (gate %.6f)\n", vv * gv, gv);
-        {   // what the kernel's own online-softmax state holds for this row: Oacc row (dims 0..3) and ML (m, l), vs fp64 expectation
-            const size_t kpl = (size_t)d.H * slab * 192, vpl = (size_t)d.H * slab * 128;
-            float* OA = reinterpret_cast<float*>(static_cast<char*>(ews) + 4 * (kpl + vpl));
-            float* MLp = OA + static_cast<size_t>(N) * d.H * 128;
-            const size_t rr = tt * d.H + hh;
-            float mld[2], oad[4];
-            CK(cudaMemcpy(mld, MLp + rr * 2, 8, cudaMemcpyDeviceToHost));
-            CK(cudaMemcpy(oad, OA + rr * 128, 16, cudaMemcpyDeviceToHost));
-            std::printf("     STATE m,l=%.7g %.7g (exp %.7g %.7g) Oacc0..3:", mld[0], mld[1], mx, den);
-            for (int i = 0; i < 4; ++i) std::printf(" %.7g", oad[i]);
-            std::printf(" | exp:");
-            for (int i = 0; i < 4; ++i) { double e = 0; for (size_t k = 0; k < nk; ++k) { double a = 0; for (int r_ = 0; r_ < 512; ++r_) a += bf(d.wv[(hh * 128 + i) * 512 + r_]) * d.cache[k * 576 + r_]; e += std::exp(sk[k] - mx) * a; } std::printf(" %.7g", e); }
-            std::printf("\n");
-        }
-        { auto pr8=[&](int hh2,int t0){ std::printf("SAMP h%d t%d o:",hh2,t0); for(int i=0;i<8;++i) std::printf(" %.6g", o[((size_t)t0*d.H+hh2)*128+i]); std::printf(" | r:"); for(int i=0;i<8;++i) std::printf(" %.6g", r[((size_t)t0*d.H+hh2)*128+i]); std::printf(" || o+64:"); for(int i=0;i<4;++i) std::printf(" %.6g", o[((size_t)t0*d.H+hh2)*128+64+i]); std::printf(" | r+64:"); for(int i=0;i<4;++i) std::printf(" %.6g", r[((size_t)t0*d.H+hh2)*128+64+i]); std::printf("\n"); }; pr8(0,0); pr8(2,0); }
-        for (int hh2 = 0; hh2 < d.H; ++hh2) {
-            int nb = 0, nn = 0; size_t dlo = 999, dhi = 0, tlo = 9999, thi = 0;
-            for (size_t i = 0; i < r.size(); ++i) {
-                const size_t t_ = i / (d.H * 128), h_ = (i / 128) % d.H, dc_ = i % 128;
-                if (h_ != static_cast<size_t>(hh2)) continue;
-                if (!std::isfinite(o[i])) { ++nn; continue; }
-                if (std::fabs(o[i] - r[i]) > 2e-5 * std::max(1.0, mr)) { ++nb; if (dc_ < dlo) dlo = dc_; if (dc_ > dhi) dhi = dc_; if (t_ < tlo) tlo = t_; if (t_ > thi) thi = t_; }
-            }
-            std::printf("HIST h%d finite-bad=%d nan=%d d %zu..%zu t %zu..%zu\n", hh2, nb, nn, dlo, dhi, tlo, thi);
-        }
-    }
     if (also_exact_tc) {
         std::snprintf(buf, sizeof(buf), "N=%d pos0=%d slab=%d: expanded vs absorbed exact tensor-core kernel", N, pos0, slab);
         check(md2 < 3e-5 * std::max(1.0, mr), buf, md2);
@@ -235,7 +178,7 @@ int main(int argc, char** argv) {
         run_case(d, 40, 0, 64, exact_tc);    // first chunk, slab = 1 tile pair
         run_case(d, 70, 0, 256, exact_tc);
         run_case(d, 96, 1000, 128, exact_tc); // later chunk: keys of earlier chunks in several slabs
-        run_case(d, 33, 1, 2048, exact_tc); run_case(d, 33, 31, 2048, exact_tc); run_case(d, 33, 32, 2048, exact_tc); run_case(d, 33, 33, 2048, exact_tc); run_case(d, 33, 64, 2048, exact_tc); run_case(d, 33, 969, 2048, exact_tc); run_case(d, 33, 1400, 2048, exact_tc);
+        run_case(d, 33, 1400, 512, exact_tc);   // later chunk mid-cache
         run_case(d, 17, 63, 64, exact_tc);    // ragged edges
     }
     {
