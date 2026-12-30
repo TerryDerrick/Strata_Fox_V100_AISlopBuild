@@ -8034,8 +8034,10 @@ __global__ void __launch_bounds__(NT) native_down_lds_kernel(const unsigned long
 // Hoists Split<TG>::load outside the per-entry loop (j = 0..NTC-1) so multi-token verify hits decode weights ONCE
 // instead of NTC times, and supports all Unsloth K-quants, Q8_0, IQ*, Q2_0, and NVFP4 with exact tail scales.
 // STRATA_GU_NT512: native_gu_fused_kernel and native_down_lds_kernel with 16 warps a block (512 threads) for the K-quant / Q8_0 experts of an n_embd 2048 model (Qwen4-35B-A3B's Unsloth GGUFs):
-// the same per-row arithmetic, so the logits are bit-identical; 1 = on, 0 = off, unset = on for compute capability 12.0 and 8.9 (decode, interleaved A/B, 5 pairs each, 5/5 faster: RTX 5090 UD-Q4_K_XL +4.6 %,
-// UD-Q6_K_XL +8.4 %; RTX 4090 +1.9 % / +6.1 %), off elsewhere (the other cards are not measured).  Decided per card (the card the calling thread is on).
+// the same per-row arithmetic, so the logits are bit-identical; 1 = on, 0 = off, unset = on for compute capability 12.0, 8.9 and 7.0 (decode, interleaved A/B, 5 pairs each, 5/5 faster: RTX 5090 UD-Q4_K_XL +4.6 %,
+// UD-Q6_K_XL +8.4 %; RTX 4090 +1.9 % / +6.1 %; V100-SXM2-32GB UD-Q4_K_XL +2.3 %, 6/6 prompts, bit-exact, akmarwah03/Strata-V100 a143216), off elsewhere (the other cards are not measured).  Decided per card
+// (the card the calling thread is on).  On sm_70 the other readers of this switch stay off by their own gates: the sh9 paths need cc >= 7.5 (sh9_dev_cc_ok),
+// the w64 INT8 tensor-core experts cc >= 8 (moe_w64_tc_mode), the KQP sh9 path sm_120.
 bool gu_nt512() {
     static const int env = [] { const char* v = std::getenv("STRATA_GU_NT512"); return v == nullptr || v[0] == '\0' ? -1 : (v[0] != '0' ? 1 : 0); }();
     if (env >= 0) return env == 1;
@@ -8049,7 +8051,7 @@ bool gu_nt512() {
         int major = 0, minor = 0;
         cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev);
         cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev);
-        per_dev[dev] = (major == 12 && minor == 0) || (major == 8 && minor == 9) ? 2 : 1;
+        per_dev[dev] = (major == 12 && minor == 0) || (major == 8 && minor == 9) || (major == 7 && minor == 0) ? 2 : 1;
     }
     return per_dev[dev] == 2;
 }
