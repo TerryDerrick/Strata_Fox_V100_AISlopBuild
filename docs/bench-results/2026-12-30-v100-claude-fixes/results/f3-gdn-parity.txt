@@ -1,0 +1,9 @@
+Test project C:/Users/Fox/Documents/Strata/Workspace/strata/build-engine
+    Start 240: gdn_parity
+1/2 Test #240: gdn_parity .......................   Passed    2.95 sec
+    Start 241: gdn_parity_split
+2/2 Test #241: gdn_parity_split .................   Passed    1.41 sec
+
+100% tests passed out of 2
+
+Total Test time (real) =   4.46 sec

@@ -1,0 +1,92 @@
+
+==============NVSMI LOG==============
+
+Timestamp                                 : Wed Dec 30 15:20:16 2026
+Driver Version                            : 576.57
+CUDA Version                              : 12.9
+
+Attached GPUs                             : 1
+GPU 00000000:B3:00.0
+    Performance State                     : P0
+    Clocks Event Reasons
+        Idle                              : Not Active
+        Applications Clocks Setting       : Not Active
+        SW Power Cap                      : Not Active
+        HW Slowdown                       : Not Active
+            HW Thermal Slowdown           : Not Active
+            HW Power Brake Slowdown       : Not Active
+        Sync Boost                        : Not Active
+        SW Thermal Slowdown               : Not Active
+        Display Clock Setting             : Not Active
+    Clocks Event Reasons Counters
+        SW Power Capping                  : 19594 us
+        Sync Boost                        : 0 us
+        SW Thermal Slowdown               : 1371451 us
+        HW Thermal Slowdown               : 0 us
+        HW Power Braking                  : 0 us
+    Sparse Operation Mode                 : N/A
+    GPU Power Readings
+        Average Power Draw                : N/A
+        Instantaneous Power Draw          : 90.48 W
+        Current Power Limit               : 300.00 W
+        Requested Power Limit             : 300.00 W
+        Default Power Limit               : 300.00 W
+        Min Power Limit                   : 150.00 W
+        Max Power Limit                   : 300.00 W
+    Power Samples
+        Duration                          : 2.31 sec
+        Number of Samples                 : 119
+        Max                               : 218.53 W
+        Min                               : 89.94 W
+        Avg                               : 153.76 W
+    GPU Memory Power Readings 
+        Average Power Draw                : N/A
+        Instantaneous Power Draw          : N/A
+    Module Power Readings
+        Average Power Draw                : N/A
+        Instantaneous Power Draw          : N/A
+        Current Power Limit               : N/A
+        Requested Power Limit             : N/A
+        Default Power Limit               : N/A
+        Min Power Limit                   : N/A
+        Max Power Limit                   : N/A
+    Clocks
+        Graphics                          : 1530 MHz
+        SM                                : 1530 MHz
+        Memory                            : 877 MHz
+        Video                             : 1372 MHz
+    Applications Clocks
+        Graphics                          : 1290 MHz
+        Memory                            : 877 MHz
+    Default Applications Clocks
+        Graphics                          : 1290 MHz
+        Memory                            : 877 MHz
+    Deferred Clocks
+        Memory                            : N/A
+    Max Clocks
+        Graphics                          : 1530 MHz
+        SM                                : 1530 MHz
+        Memory                            : 877 MHz
+        Video                             : 1372 MHz
+    Max Customer Boost Clocks
+        Graphics                          : 1530 MHz
+    SM Clock Samples
+        Duration                          : 95.71 sec
+        Number of Samples                 : 100
+        Max                               : 1530 MHz
+        Min                               : 1402 MHz
+        Avg                               : 1495 MHz
+    Memory Clock Samples
+        Duration                          : 95.71 sec
+        Number of Samples                 : 100
+        Max                               : 877 MHz
+        Min                               : 877 MHz
+        Avg                               : 877 MHz
+    Clock Policy
+        Auto Boost                        : N/A
+        Auto Boost Default                : N/A
+
+---
+name, memory.total [MiB], driver_version, power.limit [W], clocks.current.sm [MHz], clocks.current.memory [MHz]
+Tesla V100-SXM2-32GB, 32768 MiB, 576.57, 300.00 W, 1530 MHz, 877 MHz
+note: clocks.locked=SM 1530/1530 (elevated -lgc); persistence/clock-policy not changeable on this platform
