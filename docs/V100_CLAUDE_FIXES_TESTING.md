@@ -32,8 +32,11 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 > **Sixth run:** run 5 was exact, but the 8-warp shape was 1-3% slower, so 4 warps is the default again. E18 and E19
 > (`75c8f95`) change how Q and the O state are laid out in memory. Both must be byte-identical. See **section 17**.
 >
-> **Seventh run (current):** run 6 was exact and 17% faster. E20 (`16bddfd`) changes which Q k-steps live in shared memory, and
-> the test gains a WMMA fragment-layout dump for the next batch. Follow **section 18**.
+> **Seventh run:** run 6 was exact and 17% faster. E20 (`16bddfd`) changes which Q k-steps live in shared memory, and the test
+> gains a WMMA fragment-layout dump for the next batch. See **section 18**.
+>
+> **Eighth run (current):** with run 7's layout maps, E11 builds P in registers and E21 removes shared-memory bank conflicts
+> (`2ebbdff`). Follow **section 19**, which explains the one exactness caveat.
 
 ## 1. What is on the branch
 
@@ -66,6 +69,7 @@ Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to th
 | `42d5bb7` | E17 + C4 / E12 | fragment kernel, 8-warp shape (default): K / V tiles shared by 128 rows, 7 Q k-steps in shared memory (95,744 B, 1 block per SM), K through registers one tile ahead, QK MMAs interleaved; `STRATA_L32_MLA_WARPS70=4` runs the 4-warp kernel; `-DL32_MLA_QSM8=0..7`, `-DL32_MLA_KPREF8=0` | identical to the 4-warp fragment kernel |
 | `75c8f95` | E18 + E19 | Q planes stored as contiguous 16 x 16 tiles; O state staged through shared memory at slab start and end; 4 warps default again (`STRATA_L32_MLA_WARPS70=8` opts in), K prefetch off by default | identical |
 | `16bddfd` | E20 | Q tiles hold k-steps 0 .. 4 (were 7 .. 11), so QK starts with shared-memory MMAs; test `layout` mode dumps the WMMA fragment maps | identical |
+| `2ebbdff` | E11 + E21 | P built in registers by shuffles, O token-major, V stride 144 (conflict-free); Q tile rows 8-15 rotated and loaded by hand; probe checks the matrix_a map; `-DL32_MLA_PREG=0` / `-DL32_MLA_QSWZ=0` fall back | identical expected (E11 swaps MMA operand roles: see section 19) |
 
 ## 2. Requirements
 
@@ -1090,5 +1094,100 @@ Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run7/`:
 - the three check / parity files and the sanitizer files;
 - `bench-run7.txt`;
 - `head-metrics.csv`, `head.ncu-rep` and `head-source.csv`.
+
+Add a short README in the section 11 format.
+
+## 19. Eighth run: P in registers (E11) and conflict-free shared-memory loads (E21)
+
+### What run 7 found
+
+Results are in `docs/bench-results/2026-12-31-v100-claude-fixes-run7/`.
+
+- **Exactness:** E20 matched the golden file byte for byte, and the sanitizers were clean.
+- **Speed:** 47.1 ms against run 6's 47.7 ms at slab 4,096 (about 1.2% faster). Long-scoreboard stalls fell from 15.3% to 10.6%
+  of samples. The tensor pipe was 43.4% active.
+- **Top costs now:** MMA dependency waits (19%), and MIO throttle plus short scoreboard (about 26%, mostly P·V's shared-memory
+  traffic).
+- **Layout dump:** the accumulator table matched the probe's map, and the four operand tables were regular. The key facts:
+  - **matrix_a row_major:** lane `l` holds all 16 columns of row `(l & 3) + 8 ((l >> 2) & 1) + 4 ((l >> 4) & 1)`, and lanes `l`
+    and `l ^ 8` hold the same row. These are exactly the accumulator's rows.
+  - **matrix_b row_major:** lane `l` holds rows (k) `(l & 3) + 4 g` and columns (n) `8 ((l >> 3) & 1) + 4 ((l >> 4) & 1) + 0..3`,
+    and lanes `l` and `l ^ 4` hold the same data.
+
+### What is new
+
+| Commit | ID | Change | Expected result |
+| --- | --- | --- | --- |
+| `2ebbdff` | E11 | P built in registers from the scores (16 shuffles per 16-key block) as a matrix_a fragment; O = P V kept token-major, so the O rescale is lane-local; P no longer goes through shared memory, which frees room for a conflict-free 144-half V stride | byte-identical expected, but see below |
+| `2ebbdff` | E21 | Q tile rows 8-15 rotated by 4 chunks of 16 B and loaded by hand, removing the 2-way bank conflicts on the shared-memory Q loads | byte-identical |
+| `2ebbdff` | - | the probe also checks the matrix_a map, falling back to the staged kernel if it fails | - |
+
+Switches, to isolate either change:
+
+- `-DL32_MLA_PREG=0` builds the previous P path (through shared memory, O^T).
+- `-DL32_MLA_QSWZ=0` restores plain Q tile rows and `load_matrix_sync`.
+
+**About exactness.** E21 moves data only. E11 computes every output element from the same products in the same order (Ph·Vh,
+then Pl·Vh and Ph·Vl). But it swaps the MMA operand roles: P is now the A operand instead of the B operand. I expect the tensor core
+to sum identically either way, but that is not guaranteed. If the byte-identical lines fail while every tolerance line passes:
+
+1. rebuild with `-DL32_MLA_PREG=0` and check again;
+2. if that build is byte-identical, the operand swap is the only difference, at ULP level. In that case the golden file gets
+   re-baselined from the E11 build, as it was in run 3.
+
+A failure of more than a few ULP means a shuffle or placement mistake. Send the check output.
+
+### Trees
+
+| Tree | Contents | Used for |
+| --- | --- | --- |
+| `.` (head) | `Claude-Fixes` tip | everything |
+| `../strata-run4`, moved to `16bddfd` | run 7's head | bench control (same session) |
+| `build-ling32-noreg` (only if needed) | head with `-DL32_MLA_PREG=0` | exactness fallback above |
+
+```sh
+git -C . pull
+git -C ../strata-run4 checkout -q 16bddfd
+```
+
+### Steps
+
+```sh
+G=docs/bench-results/2026-12-30-v100-claude-fixes-run4/results/frag3.bin
+./build-ling32/ling32_mla_exp_test                          check $G 2>&1 | tee results/head-w4-check.txt
+STRATA_L32_MLA_WARPS70=8 ./build-ling32/ling32_mla_exp_test check $G 2>&1 | tee results/head-w8-check.txt
+STRATA_L32_MLA_FRAG=0    ./build-ling32/ling32_mla_exp_test           2>&1 | tee results/head-staged-parity.txt
+STRATA_L32_MLA_SPLITX=1  ./build-ling32/ling32_mla_exp_test           2>&1 | tee results/head-splitx-parity.txt
+for round in 1 2 3; do
+  echo "=== run7 round $round"; ../strata-run4/build-ling32/ling32_mla_exp_test bench-only
+  echo "=== head round $round"; ./build-ling32/ling32_mla_exp_test bench-only
+done 2>&1 | tee results/bench-run8.txt
+```
+
+Then:
+
+- racecheck, synccheck and memcheck on head (section 7). Racecheck is required: region A's use during P·V changed;
+- Nsight Compute on head: the metric script as `head-metrics.csv`, plus `head.ncu-rep` and `head-source.csv`.
+
+### Pass criteria for run 8
+
+1. stderr shows `fragment kernel (accumulator layout probe ok ...)`. If the probe now fails, the matrix_a map check failed: send
+   `wmma-layout.txt` again from this build (`ling32_mla_exp_test layout`).
+2. `head-w4-check.txt` and `head-w8-check.txt`: every tolerance line `ok`. Byte-identical lines: see "About exactness" above.
+3. `head-staged-parity.txt` passes. `head-splitx-parity.txt`: tolerance lines pass.
+4. Racecheck 0 hazards; synccheck and memcheck 0 errors.
+5. Build: `<4, false>` STACK 0 / LOCAL 0, 48,384 B.
+6. Bench: head faster than run 7's head at every slab.
+7. Profile: fewer shared-load bank conflicts and less MIO throttle than run 7 (13.7%).
+
+### What to send back
+
+Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run8/`:
+
+- build logs and resources;
+- the four check / parity files and the sanitizer files;
+- `bench-run8.txt`;
+- `head-metrics.csv`, `head.ncu-rep` and `head-source.csv`;
+- the `-DL32_MLA_PREG=0` check, if it was needed.
 
 Add a short README in the section 11 format.
