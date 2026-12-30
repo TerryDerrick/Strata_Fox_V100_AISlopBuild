@@ -51,6 +51,11 @@ constexpr int kPBM = 64, kPS = 72;      // projection: keys per block, smem row 
 
 __device__ __forceinline__ uint32_t h2bits(__half2 h) { return *reinterpret_cast<uint32_t*>(&h); }
 
+// keeps an operand's hi / lo split finite: a value fp16 rounds to +-Inf (|x| >= 65520) would make hi = Inf and lo = -Inf, and the cross
+// terms hi*lo + lo*hi = NaN would spread through the whole row; such values are clamped to +-65504 (as Basalt saturates its fp16
+// operands).  Everything below 65520 -- every input that gives a finite result today -- passes unchanged, and NaN stays NaN.
+__device__ __forceinline__ float sat_f16_split(float x) { return (fabsf(x) < 65520.0f || isnan(x)) ? x : copysignf(65504.0f, x); }
+
 __device__ __forceinline__ void split2(float x0, float x1, uint32_t& hi, uint32_t& lo) {
     const __half2 h = __floats2half2_rn(x0, x1);
     const float2 hf = __half22float2(h);
@@ -319,7 +324,8 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
             const int t = (part & 1) ? tb : ta, d = 16 * ks + 2 * tq + ((part & 2) ? 8 : 0);
             float2 v = make_float2(0.f, 0.f);
             if (t < N) v = *reinterpret_cast<const float2*>(q + (static_cast<size_t>(t) * H + h) * kQK + d);
-            v.x *= 256.f; v.y *= 256.f;   // the planes are stored x1/256 (kUnscale); Q carries the inverse so the score read-back yields the true score
+            v.x = sat_f16_split(v.x * 256.f);   // the planes are stored x1/256 (kUnscale); Q carries the inverse so the score read-back yields the true score
+            v.y = sat_f16_split(v.y * 256.f);   // (x256 puts |q| >= 255.94 past fp16's range: clamped instead of a NaN row)
             uint32_t hi, lo;
             split2(v.x, v.y, hi, lo);
             const int rl = 8 * (part & 1) + g;   // the warp's row the pair belongs to
