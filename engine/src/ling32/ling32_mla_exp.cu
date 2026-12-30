@@ -47,6 +47,11 @@ constexpr int kNope = 128, kRope = 64, kQK = 192, kVD = 128, kR = 512;
 constexpr int kBK = 32;                 // keys per attention tile
 constexpr int kKS = kQK + 8, kVS = kVD + 8;   // smem row strides (halves): 400 B / 272 B rows, conflict-free for ldmatrix
 constexpr float kInv2048 = 1.0f / 2048.0f;
+// sm_70 P.V: 16-dim output tiles per pass (E9a).  4 keeps 8 accumulator chains in flight; 2 is the previous loop (fallback if 4 spills)
+#ifndef L32_MLA_PV_TILES
+#define L32_MLA_PV_TILES 4
+#endif
+static_assert(L32_MLA_PV_TILES == 2 || L32_MLA_PV_TILES == 4, "L32_MLA_PV_TILES must be 2 or 4");
 constexpr int kPBM = 64, kPS = 72;      // projection: keys per block, smem row stride (halves)
 
 __device__ __forceinline__ uint32_t h2bits(__half2 h) { return *reinterpret_cast<uint32_t*>(&h); }
@@ -614,36 +619,45 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
             nvcuda::wmma::load_matrix_sync(bp[kk], Psh + w * 512 + 16 * kk, kBK);   // (rows = 16 keys, cols = 16 tokens)
             nvcuda::wmma::load_matrix_sync(bq[kk], Psl + w * 512 + 16 * kk, kBK);
         }
+        // E9a: kPVT 16-dim tiles (16 dims x 16 tokens) per pass -- 2 kPVT independent accumulator chains in flight instead of 4, for
+        // the HMMA dependency latency run 1 showed (wait stalls lead).  Each element's chain is unchanged (kk 0 then 1, the same three
+        // products in the same order) and so is acc += A + X / 2048, so the result does not depend on kPVT.  TcwA / TcwX hold two
+        // tiles per warp, so a pass drains in kPVT / 2 halves.  -DL32_MLA_PV_TILES=2 builds the previous two-tile loop.
+        constexpr int kPVT = L32_MLA_PV_TILES;
 #pragma unroll
-        for (int f = 0; f < 4; ++f) {   // dim-block pairs (16 dim x 16): acc rows 2f and 2f + 1
-            nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wacc[2], wtmp[2];
-            nvcuda::wmma::fill_fragment(wacc[0], 0.f); nvcuda::wmma::fill_fragment(wacc[1], 0.f);
-            nvcuda::wmma::fill_fragment(wtmp[0], 0.f); nvcuda::wmma::fill_fragment(wtmp[1], 0.f);
+        for (int f = 0; f < 8 / kPVT; ++f) {   // pass f: dims 16 kPVT f .. +16 kPVT, acc rows 2 kPVT f .. +2 kPVT
+            nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wacc[kPVT], wtmp[kPVT];
+#pragma unroll
+            for (int e = 0; e < kPVT; ++e) { nvcuda::wmma::fill_fragment(wacc[e], 0.f); nvcuda::wmma::fill_fragment(wtmp[e], 0.f); }
 #pragma unroll
             for (int kk = 0; kk < 2; ++kk) {
 #pragma unroll
-                for (int e = 0; e < 2; ++e) {
+                for (int e = 0; e < kPVT; ++e) {
                     nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::col_major> fa, fl;
-                    nvcuda::wmma::load_matrix_sync(fa, Vs + (16 * kk) * kVS + 16 * (2 * f + e), kVS);   // (rows = 16 dims, cols = 16 keys)
-                    nvcuda::wmma::load_matrix_sync(fl, Vl + (16 * kk) * kVS + 16 * (2 * f + e), kVS);
+                    nvcuda::wmma::load_matrix_sync(fa, Vs + (16 * kk) * kVS + 16 * (kPVT * f + e), kVS);   // (rows = 16 dims, cols = 16 keys)
+                    nvcuda::wmma::load_matrix_sync(fl, Vl + (16 * kk) * kVS + 16 * (kPVT * f + e), kVS);
                     nvcuda::wmma::mma_sync(wacc[e], fa, bp[kk], wacc[e]);
                     nvcuda::wmma::mma_sync(wtmp[e], fa, bq[kk], wtmp[e]);
                     nvcuda::wmma::mma_sync(wtmp[e], fl, bp[kk], wtmp[e]);
                 }
             }
-            __syncwarp();
-            nvcuda::wmma::store_matrix_sync(TcwA_cw + w * 512, wacc[0], 16, nvcuda::wmma::mem_row_major);
-            nvcuda::wmma::store_matrix_sync(TcwA_cw + w * 512 + 256, wacc[1], 16, nvcuda::wmma::mem_row_major);
-            nvcuda::wmma::store_matrix_sync(TcwX_cw + w * 512, wtmp[0], 16, nvcuda::wmma::mem_row_major);
-            nvcuda::wmma::store_matrix_sync(TcwX_cw + w * 512 + 256, wtmp[1], 16, nvcuda::wmma::mem_row_major);
-            __syncwarp();
 #pragma unroll
-            for (int i = 4 * f; i < 4 * f + 4; ++i)
+            for (int hf = 0; hf < kPVT / 2; ++hf) {   // tiles 2 hf and 2 hf + 1 of the pass through the two Tcw slots
+                __syncwarp();
+                nvcuda::wmma::store_matrix_sync(TcwA_cw + w * 512, wacc[2 * hf], 16, nvcuda::wmma::mem_row_major);
+                nvcuda::wmma::store_matrix_sync(TcwA_cw + w * 512 + 256, wacc[2 * hf + 1], 16, nvcuda::wmma::mem_row_major);
+                nvcuda::wmma::store_matrix_sync(TcwX_cw + w * 512, wtmp[2 * hf], 16, nvcuda::wmma::mem_row_major);
+                nvcuda::wmma::store_matrix_sync(TcwX_cw + w * 512 + 256, wtmp[2 * hf + 1], 16, nvcuda::wmma::mem_row_major);
+                __syncwarp();
+                const int i0 = 2 * kPVT * f + 4 * hf;   // a multiple of 4: (i >> 1) & 1 picks the slot
 #pragma unroll
-                for (int j = 0; j < 4; ++j) {
-                    const int k = ((i >> 1) & 1) * 256 + (8 * (i & 1) + 2 * tq + (j & 1)) * 16 + g + ((j & 2) ? 8 : 0);
-                    acc[i][j] += TcwA_cw[w * 512 + k] + kInv2048 * TcwX_cw[w * 512 + k];
-                }
+                for (int i = i0; i < i0 + 4; ++i)
+#pragma unroll
+                    for (int jj = 0; jj < 4; ++jj) {
+                        const int k = ((i >> 1) & 1) * 256 + (8 * (i & 1) + 2 * tq + (jj & 1)) * 16 + g + ((jj & 2) ? 8 : 0);
+                        acc[i][jj] += TcwA_cw[w * 512 + k] + kInv2048 * TcwX_cw[w * 512 + k];
+                    }
+            }
         }
 #else
         uint32_t ph[2][4], pl[2][4];
