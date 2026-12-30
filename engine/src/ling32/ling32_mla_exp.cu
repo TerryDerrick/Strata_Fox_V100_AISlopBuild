@@ -261,7 +261,16 @@ __global__ void mla_exp_rope_kernel(const float* __restrict__ cache, int lat_str
 constexpr size_t kStageBytes = (2 * kBK * kKS + 2 * kBK * kVS) * sizeof(__half);
 // sm_70 only: the WMMA path stages Q (16 rows/warp x 192 dims x 2 planes x 4 warps) in shared memory, so load_matrix_sync
 // can take it as an operand (WMMA reads operands from memory, unlike the m16n8k16 kernels that keep Q in registers).
+// L32_MLA_C1 (restructure): stage only ONE 96-dim half at a time (stride 96+8=104, re-staged every tile); each fragment
+// still accumulates the same 12 k-chunks in the same order (half 0 ks 0..5, then half 1), so results are bit-identical.
+constexpr int kQH = 96 + 8;
+#if defined(L32_MLA_C1)
+constexpr int kQStride = kQH;
+constexpr size_t kQBytes = 4 * 16 * kQH * 2 * sizeof(__half);
+#else
+constexpr int kQStride = kQK;
 constexpr size_t kQBytes = 4 * 16 * kQK * 2 * sizeof(__half);
+#endif
 
 #if defined(L32_MLA_PHASE_TIMERS)   // P0 measurement only: block (0,0) warp-scheduler clock64 deltas per phase; no effect unless -D'd
 __device__ unsigned long long g_mla_phase[4];   // [0] K-load+sync  [1] score mma+readback  [2] softmax  [3] PV+V-staging
@@ -282,7 +291,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
     // tile's lifetime as [Psh|Psl (from softmax)] then [TcwA|TcwX (frag accumulator tiles)]; [Vs|Vl] doubles as the
     // score tiles c1/cx until V is actually needed.
     __half* Qs = reinterpret_cast<__half*>(smem_raw);
-    __half* Ql = Qs + WARPS * 16 * kQK;
+    __half* Ql = Qs + WARPS * 16 * kQStride;
     unsigned char* stage = smem_raw + kQBytes;
     __half* Ksh[2] = {reinterpret_cast<__half*>(stage), reinterpret_cast<__half*>(stage + kStageBytes)};
     float* c1_cw = reinterpret_cast<float*>(stage + 2 * kBK * kKS * sizeof(__half));   // c1/cx tiles live where Vs/Vl will
@@ -306,7 +315,9 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
     const float neg_inf = __int_as_float(static_cast<int>(0xff800000u));
 
     // query (hi / lo): the m16n8k16 path keeps its 12 k-steps of 16 in registers; sm_70 stages them in the Q tiles instead
-#if defined(L32_MLA_VOLTA)
+#if defined(L32_MLA_C1)
+    // (C1: each 96-dim half is staged, at stride kQH, at the head of its score pass inside the tile loop below)
+#elif defined(L32_MLA_VOLTA)
 #pragma unroll
     for (int ks = 0; ks < 12; ++ks)
 #pragma unroll
@@ -431,7 +442,58 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
 
         // ---- scores of the warp's 16 rows against 32 keys
         float c1[4][4], cx[4][4];
-#if defined(L32_MLA_VOLTA)
+#if defined(L32_MLA_C1)
+        nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wc1[2], wcx[2];
+        nvcuda::wmma::fill_fragment(wc1[0], 0.f); nvcuda::wmma::fill_fragment(wc1[1], 0.f);
+        nvcuda::wmma::fill_fragment(wcx[0], 0.f); nvcuda::wmma::fill_fragment(wcx[1], 0.f);
+#pragma unroll
+        for (int hb = 0; hb < 2; ++hb) {   // one 96-dim Q half at a time; per-fragment k-chunk order 0..11 is unchanged
+#pragma unroll
+            for (int ks = 0; ks < 6; ++ks)
+#pragma unroll
+                for (int part = 0; part < 4; ++part) {
+                    const int t = (part & 1) ? tb : ta, d = 96 * hb + 16 * ks + 2 * tq + ((part & 2) ? 8 : 0);
+                    float2 v = make_float2(0.f, 0.f);
+                    if (t < N) v = *reinterpret_cast<const float2*>(q + (static_cast<size_t>(t) * H + h) * kQK + d);
+                    v.x *= 256.f; v.y *= 256.f;   // the planes carry the 1/256 plane scale; Q carries the inverse
+                    uint32_t hi, lo;
+                    split2(v.x, v.y, hi, lo);
+                    const int rl = 8 * (part & 1) + g;
+                    *reinterpret_cast<uint32_t*>(Qs + (w * 16 + rl) * kQH + 16 * ks + ((part & 2) ? 8 : 0) + 2 * tq) = hi;
+                    *reinterpret_cast<uint32_t*>(Ql + (w * 16 + rl) * kQH + 16 * ks + ((part & 2) ? 8 : 0) + 2 * tq) = lo;
+                }
+            __syncwarp();
+#pragma unroll
+            for (int ks = 0; ks < 6; ++ks) {
+                nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::row_major> fa, fl;
+                nvcuda::wmma::load_matrix_sync(fa, Qs + (w * 16) * kQH + 16 * ks, kQH);
+                nvcuda::wmma::load_matrix_sync(fl, Ql + (w * 16) * kQH + 16 * ks, kQH);
+#pragma unroll
+                for (int q = 0; q < 2; ++q) {
+                    nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> bh, bl;
+                    nvcuda::wmma::load_matrix_sync(bh, Ks + 16 * q * kKS + 96 * hb + 16 * ks, kKS);
+                    nvcuda::wmma::load_matrix_sync(bl, Kl + 16 * q * kKS + 96 * hb + 16 * ks, kKS);
+                    nvcuda::wmma::mma_sync(wc1[q], fa, bh, wc1[q]);
+                    nvcuda::wmma::mma_sync(wcx[q], fa, bl, wcx[q]);
+                    nvcuda::wmma::mma_sync(wcx[q], fl, bh, wcx[q]);
+                }
+            }
+        }
+        __syncwarp();
+        nvcuda::wmma::store_matrix_sync(c1_cw + w * 512, wc1[0], 16, nvcuda::wmma::mem_row_major);
+        nvcuda::wmma::store_matrix_sync(c1_cw + w * 512 + 256, wc1[1], 16, nvcuda::wmma::mem_row_major);
+        nvcuda::wmma::store_matrix_sync(cx_cw + w * 512, wcx[0], 16, nvcuda::wmma::mem_row_major);
+        nvcuda::wmma::store_matrix_sync(cx_cw + w * 512 + 256, wcx[1], 16, nvcuda::wmma::mem_row_major);
+        __syncwarp();
+#pragma unroll
+        for (int n = 0; n < 4; ++n)
+#pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const int tl = g + 4 * (i & 2);   // the pair's query row inside the warp's 16
+                c1[n][i] = c1_cw[w * 512 + (n >> 1) * 256 + tl * 16 + 8 * (n & 1) + 2 * tq + (i & 1)];
+                cx[n][i] = cx_cw[w * 512 + (n >> 1) * 256 + tl * 16 + 8 * (n & 1) + 2 * tq + (i & 1)];
+            }
+#elif defined(L32_MLA_VOLTA)
         nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wc1[2], wcx[2];
         nvcuda::wmma::fill_fragment(wc1[0], 0.f); nvcuda::wmma::fill_fragment(wc1[1], 0.f);
         nvcuda::wmma::fill_fragment(wcx[0], 0.f); nvcuda::wmma::fill_fragment(wcx[1], 0.f);
