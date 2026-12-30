@@ -21,7 +21,7 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 >
 > **Third run (current):** run 2 cleared the race but showed a second pre-existing bug. The fork's "plane-scale
 > compensation" (Q ×256, rope ×1/256, output ×256) made every expanded-MLA output wrong, on sm_80+ as well. C8 removes it.
-> Follow **section 14**.
+> The same run also tests a new sm_70 attention kernel that fits two blocks per SM (`9882b1a`). Follow **section 14**.
 
 ## 1. What is on the branch
 
@@ -49,6 +49,7 @@ Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to th
 | `2306468` | E9b | sm_70 separate lo*hi accumulator chains under `STRATA_L32_MLA_SPLITX=1` | identical unset; changes results set |
 | `80ba6b2` | C6 | sm_70 projection: weight fragments once per k-step | identical |
 | `413f7b4` | C8 | remove the fork's Q ×256 / rope ×1/256 / output ×256 (all architectures) | **fixes wrong output** (changes results by design) |
+| `9882b1a` | E10 + C3 + E5 | new sm_70 kernel: scores and O in fragments, Q from global, 43 KB shared memory, two blocks per SM; probe-gated, `STRATA_L32_MLA_FRAG=0` / `-DL32_MLA_FRAG=0` fall back | ULP-level vs the staged kernel |
 
 ## 2. Requirements
 
@@ -523,7 +524,10 @@ Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run2/`, usin
 build was needed. Fill in the README template from section 11 for the steps that were repeated, and add one line each for:
 mid bench ms, SPLITX bench ms, SPLITX max diffs vs default, and the `<4, true>` registers / STACK / LOCAL.
 
-## 14. Third run: after the plane-scale fix (C8)
+## 14. Third run: the plane-scale fix (C8) plus the fragment kernel
+
+Run 3 tests two things in one pass: C8, which should finally make the expanded-MLA output correct, and a new sm_70 attention
+kernel that fits two blocks per SM.
 
 ### What run 2 found
 
@@ -532,17 +536,43 @@ Results are in `docs/bench-results/2026-12-30-v100-claude-fixes-run2/`.
 - **C7 worked:** racecheck shows 0 hazards, and base reproduces its own golden file byte for byte.
 - **All eleven identical commits held:** head matched the base golden file on every case.
 - **Speed:** head 70.0 ms vs mid 72.7 ms vs base 89.6 ms at slab 4,096. Long-scoreboard stalls halved (C4a); `wait` and
-  MIO throttle still lead.
+  MIO throttle still lead. Achieved occupancy is 6.25%: one 4-warp block per SM, limited by 97 KB of shared memory.
 - **The fp32 check still failed by about 1e3 on every case, deterministically, at base and head, with or without SPLITX.**
 
-The cause is fork commit `9a8012e`. It added "plane-scale compensation" (Q ×256, rope ×1/256, output ×256) on the belief that
-the K / V planes carry a 1/256 scale. They do not: the projection's `kUnscale` only undoes the ×256 of the fp16 weights, so the
+That error comes from fork commit `9a8012e`. Its "plane-scale compensation" (Q ×256, rope ×1/256, output ×256) assumed the
+K / V planes carry a 1/256 scale. They do not: the projection's `kUnscale` only undoes the ×256 of the fp16 weights, so the
 planes hold true values (upstream `83cd95f` works at true scale throughout). On sm_70 the nope scores came out 256× too large,
 so softmax collapsed onto one key, and every output was ×256. The rope and output changes are in kernels shared by **every
 architecture**, and sm_80+ uses the expanded form by default for prefill chunks of 1,024+ tokens. So in this fork, Ling32
 prefill on Ampere and newer has been wrong since that commit too.
 
-C8 (`413f7b4`) removes all three; the rope and final kernels are back to upstream's code.
+### What is new since run 2
+
+| Commit | ID | Change | Expected result |
+| --- | --- | --- | --- |
+| `413f7b4` | C8 | remove the fork's Q ×256 / rope ×1/256 / output ×256 (all architectures) | **fixes wrong output**; changes results by design |
+| `9882b1a` | E10 + C3 + E5 | new sm_70 kernel `mla_exp_attn70_kernel`, used by default (below) | ULP-level vs the staged kernel |
+
+The new kernel:
+
+- **E10:** reads the scores straight from the WMMA accumulators.
+- **C3:** keeps O in fragments for the whole slab.
+- **E5:** loads Q from global hi / lo planes made once per call.
+
+That cuts shared memory from 97,280 to 43,264 B per block, so **two blocks (8 warps) fit on an SM**. It is only used when all
+of these hold; otherwise the previous (staged) kernel runs unchanged:
+
+1. it is compiled in (`-DL32_MLA_FRAG=0` leaves it out);
+2. `STRATA_L32_MLA_FRAG` is not `0`;
+3. a one-time device probe confirms the WMMA accumulator layout.
+
+The program prints which kernel it uses, once, on stderr:
+`ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok, 2 blocks / SM)` or a `staged kernel ...`
+line with the reason. **Save that line**; it says which kernel every result below came from.
+
+The new kernel computes each P and O element exactly as the staged one does, but each row sum is added in a different lane
+grouping. So its output differs from the staged kernel's at ULP level, and the byte-identical gate applies to the staged kernel
+(`STRATA_L32_MLA_FRAG=0`). On sm_70 the workspace grows by H × round64(N) × 192 × 4 B (about 50 MB for N = 2,048, H = 32).
 
 ### Trees
 
@@ -550,7 +580,7 @@ The golden file must be remade from a base with C7 **and** C8. Base predates B1,
 as a patch instead:
 
 ```sh
-git -C . pull                                                              # head now includes C8
+git -C . pull                                                              # head now includes C8 and the fragment kernel
 git -C ../strata-base reset -q --hard 9b56e50                              # start base clean (drops run 2's C7 / harness edits)
 git -C ../strata-base cherry-pick --no-commit 8a67f75                      # C7
 git -C ../strata-base apply --ignore-whitespace ../strata/docs/patches/c8-pre-b1.patch   # C8 for trees before B1
@@ -559,30 +589,53 @@ git -C ../strata-base checkout Claude-Fixes -- engine/tests/ling32/ling32_mla_ex
 
 (Adjust `../strata/` to the head tree's directory name.) The mid tree is not needed for run 3.
 
+**If the head build fails** in `mla_exp_attn70_kernel`, `mla_exp_probe70_kernel` or `mla_exp_qsplit_kernel`, send the log, then
+rebuild head with `-DCMAKE_CUDA_FLAGS="-Xptxas -v -DL32_MLA_FRAG=0"` and run everything below except the fragment-kernel steps.
+C8 can still be verified that way.
+
 ### Steps
 
 | Step | Trees | Note |
 | --- | --- | --- |
-| 5. Build + resources | base, head | registers should not move (C8 only removes multiplies) |
-| 6. Golden / recheck / check | base, head | as in section 13 |
-| SPLITX parity | head | now meaningful: compare its bracket numbers with `head-check.txt` |
-| 7. Sanitizers | head: memcheck only | C8 does not touch synchronisation; racecheck was clean in run 2 |
-| 8. Bench | base, head interleaved, median of 3 | real score distributions change how often E2 / E3 fire |
-| 9.2 Nsight Compute | head | one profile, same metrics, for the new baseline |
-| sm_80+ check (optional) | any Ampere or newer GPU | below; confirms C8 repairs the default path there |
+| 5. Build + resources | base, head | head adds `mla_exp_attn70_kernel<false>` / `<true>`: record REG / STACK / LOCAL |
+| 6. Golden / recheck | base | as before |
+| 6. Check, staged kernel | head with `STRATA_L32_MLA_FRAG=0` | byte-identical gate for all eleven identical commits + C8 |
+| 6. Check, fragment kernel | head (default) | tolerance lines must pass; byte-identical lines are expected to FAIL (ULP-level) |
+| SPLITX parity | head (default) | compare its bracket numbers with the fragment check's |
+| 7. Sanitizers | head (default): racecheck, synccheck, memcheck | the new kernel reuses shared memory differently: racecheck is required |
+| 8. Bench | base, head staged, head fragment, interleaved, median of 3 | loop below |
+| 9.2 Nsight Compute | head (default) | kernel name changed: see below |
+| sm_80+ check (optional) | any Ampere or newer GPU | confirms C8 repairs the default path there |
 
 ```sh
-../strata-base/build-ling32/ling32_mla_exp_test golden results/base.bin | tee results/base-parity.txt
-../strata-base/build-ling32/ling32_mla_exp_test check  results/base.bin | tee results/base-recheck.txt
-./build-ling32/ling32_mla_exp_test              check  results/base.bin | tee results/head-check.txt
-STRATA_L32_MLA_SPLITX=1 ./build-ling32/ling32_mla_exp_test            | tee results/head-splitx-parity.txt
+../strata-base/build-ling32/ling32_mla_exp_test golden results/base.bin                  | tee results/base-parity.txt
+../strata-base/build-ling32/ling32_mla_exp_test check  results/base.bin                  | tee results/base-recheck.txt
+STRATA_L32_MLA_FRAG=0 ./build-ling32/ling32_mla_exp_test check results/base.bin 2>&1    | tee results/head-staged-check.txt
+./build-ling32/ling32_mla_exp_test check results/base.bin 2>&1                          | tee results/head-frag-check.txt
+STRATA_L32_MLA_SPLITX=1 ./build-ling32/ling32_mla_exp_test 2>&1                         | tee results/head-frag-splitx-parity.txt
 ```
+
+Bench:
+
+```sh
+for round in 1 2 3; do
+  echo "=== base round $round";          ../strata-base/build-ling32/ling32_mla_exp_test bench-only
+  echo "=== head staged round $round";   STRATA_L32_MLA_FRAG=0 ./build-ling32/ling32_mla_exp_test bench-only
+  echo "=== head fragment round $round"; ./build-ling32/ling32_mla_exp_test bench-only
+done 2>&1 | tee results/bench-run3.txt
+```
+
+Nsight Compute: the fragment kernel is `mla_exp_attn70_kernel`, so use `--kernel-name regex:mla_exp_attn70_kernel` in place of
+`regex:mla_exp_attn_kernel` (same `--launch-skip 4 --launch-count 1`, sections and metrics as section 9.2). Also record
+`launch__occupancy_limit_shared_mem`, `launch__occupancy_limit_registers` and `sm__warps_active.avg.pct_of_peak_sustained_active`.
+The plan expects a shared-memory limit of 2 blocks and achieved occupancy near 12.5% (was 1 and 6.25%).
 
 Optional sm_80+ check. If an Ampere or newer GPU is at hand, build the head tree there with its own architecture (for example
 `-DLING32_CUDA_ARCH=86`) and run `ling32_mla_exp_test` with no arguments. On sm_80+ it also runs the absorbed exact tensor-core
-comparison. Every line should say `ok`. Before C8 the expanded lines there would have failed too.
+comparison. Every line should say `ok`.
 
-Bisect, only if `head-check.txt` has a byte-identical FAIL. Every tree needs C7 and C8:
+Bisect, only if `head-staged-check.txt` has a byte-identical FAIL. Every tree needs C7 and C8; run each with
+`STRATA_L32_MLA_FRAG=0` (only relevant from `9882b1a` on):
 - the six commits before B1 (`ca27bc9 aa1c38e 29ea6a0 3af57b9 fd61704 2f507d8`): cherry-pick `8a67f75`, then
   `git apply --ignore-whitespace` the patch above;
 - `b8c5d04`: cherry-pick `8a67f75`, then `413f7b4`;
@@ -590,15 +643,26 @@ Bisect, only if `head-check.txt` has a byte-identical FAIL. Every tree needs C7 
 
 ### Pass criteria for run 3
 
-1. `base-recheck.txt` and `head-check.txt`: every byte-identical line says `ok`.
-2. `base-parity.txt` and `head-check.txt`: the `expanded vs absorbed fp32 scalar` lines **pass** (2e-5 relative). If they fail
-   by a small amount (about 1e-5 to 1e-3), that is the Volta split's precision: send the numbers together with the SPLITX ones.
-   A failure of about 1e2 or more means something else is still wrong: send everything.
-3. SPLITX bracket numbers: the same as or smaller than the default's.
-4. memcheck: 0 errors.
+1. `base-recheck.txt` and `head-staged-check.txt`: every byte-identical line says `ok`.
+2. `base-parity.txt`, `head-staged-check.txt` and `head-frag-check.txt`: the `expanded vs absorbed fp32 scalar` lines **pass**
+   (2e-5 relative). The fragment kernel's numbers should be within a few ULP of the staged kernel's. If the staged kernel fails
+   by a small amount (about 1e-5 to 1e-3), that is the Volta split's precision: send the numbers with the SPLITX ones. A failure
+   of about 1e2 or more means something else is wrong: send everything.
+3. stderr shows `fragment kernel (accumulator layout probe ok ...)`. If it says the probe FAILED, the layout map is wrong for
+   this device: everything ran on the staged kernel, and the fragment-kernel results are void.
+4. Head racecheck: 0 hazards. Synccheck and memcheck: 0 errors.
+5. Build: STACK 0 and LOCAL 0 for `mla_exp_attn70_kernel<false>` (the `<true>` line is reported, not gated).
+6. Bench: head fragment faster than head staged. In the profile: occupancy limit by shared memory 2, achieved occupancy above
+   6.25%, tensor pipe active above run 2's 25%.
 
 ### What to send back
 
-Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run3/`: the build logs and resources, `base-parity.txt`,
-`base-recheck.txt`, `head-check.txt`, `head-splitx-parity.txt`, `head-memcheck.txt`, the bench, the head `.ncu-rep` with its
-metrics CSV, and the sm_80+ output if run. A short README in the section 11 format is enough.
+Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run3/`:
+
+- build logs and resources;
+- `base-parity.txt`, `base-recheck.txt`, `head-staged-check.txt`, `head-frag-check.txt`, `head-frag-splitx-parity.txt`;
+- the three sanitizer files and `bench-run3.txt`;
+- the head `.ncu-rep` with its metrics CSV;
+- the sm_80+ output, if run.
+
+Add a short README in the section 11 format, including the stderr kernel line.
