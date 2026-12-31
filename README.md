@@ -4,8 +4,8 @@ This fork gives the Ling32 expanded-MLA prefill attention a fast tensor-core pat
 assume sm_75 or newer (cp.async, ldmatrix, `mma` m16n8k16), which Volta does not have. The work is on branch `Claude-Fixes`. Each
 batch was checked and benchmarked on a real V100-SXM2-32GB before the next one was written.
 
-**Result so far:** one 2,048-token prefill chunk at 16k context (32 heads, slab 4,096) went from **89.6 ms to 39.9 ms (2.24x
-faster, 21.6 to about 48.5 tensor TFLOP/s)**. The output now matches the fp32 reference. Before the fixes it was wrong, and differed
+**Result so far:** one 2,048-token prefill chunk at 16k context (32 heads, slab 4,096) went from **89.6 ms to 38.4 ms (2.33x
+faster, 21.6 to about 50 tensor TFLOP/s)**, every output bit unchanged since run 4. The output now matches the fp32 reference. Before the fixes it was wrong, and differed
 from run to run.
 
 - How to build, check and profile a batch: [docs/V100_CLAUDE_FIXES_TESTING.md](docs/V100_CLAUDE_FIXES_TESTING.md) (one section
@@ -42,9 +42,13 @@ session.
 | 10 | branch-free softmax (E25) | 42.0 | -6.0% | 2.14x |
 | 11 | 8-warp shape with K prefetch (kQSM 8, KPREF8) | 39.8 | -5.4% | 2.25x |
 | 12 | 8 warps chosen automatically for large chunks (E28); ten-build sweep | 39.9 | same as control | 2.24x |
+| 12 (sweep) | 8-warp QK interleave off (`ILV8=0`), the default from run 13 | 39.4 | -1.4% | 2.28x |
+| 13 | separate K and V regions with V loads issued late (E30 + E36), the 8-warp default from run 14 | 38.4 | -2.7% | 2.33x |
 
-Run 12's sweep found one more exact gain: turning off the 8-warp QK interleave (`-DL32_MLA_ILV8=0`) gave **39.37 ms (-1.4%,
-2.28x)**. That becomes the default in the next batch.
+Run 13 also measured the base-2 softmax (E34, `-DL32_MLA_EXP2=1`): 38.69 ms on its own (-1.9%), 38.52 ms combined with the other
+switches. It moves output bits by rounding only (at most 3.6e-7 absolute), every shape and switch combination gives the same new
+bits, and a candidate golden file is ready (`docs/bench-results/2026-12-31-v100-claude-fixes-run13/results/frag13-exp2.bin`). It
+stays off until the owner approves the new golden file.
 
 ### What changed and why
 
@@ -77,7 +81,9 @@ keeping the tensor cores fed under those limits.
 | E21, E22 | XOR-swizzled, unpadded K and Q tiles; K fragments loaded by hand (2 x 16-byte loads); a probe checks the fragment maps | Removes the remaining bank conflicts (14x fewer, then 3.5M down to 0.4M per launch) and frees enough shared memory for one more Q k-step. |
 | E24 | per-block copies fully unrolled | All loads go out before the first store. |
 | E25 | branch-free online softmax: one warp-uniform mask branch per tile, unconditional `expf` | The compiler had wrapped every element in a branch (about 9% of stall samples). This gave the biggest single step since run 6 (-6%). |
-| E17, KPREF8, E28 | 8-warp shape: each K/V tile is shared by 128 query rows and K is prefetched through registers. The shape is chosen per call (8 warps when the 128-row blocks cover every SM, else 4 warps) | Halves K/V traffic per row. It only paid off after the earlier changes freed enough registers for the prefetch (-5.4%). Short chunks keep the 4-warp shape's two blocks per SM. `STRATA_L32_MLA_WARPS70=4` or `8` forces a shape. |
+| E17, KPREF8, E28 | 8-warp shape: each K/V tile is shared by 128 query rows and K is prefetched through registers. The shape is chosen per call: 8 warps when the 128-row blocks cover at least half the SMs (run 13; it was all the SMs), else 4 warps | Halves K/V traffic per row. It only paid off after the earlier changes freed enough registers for the prefetch (-5.4%). Short chunks keep the 4-warp shape's two blocks per SM. At 256 tokens 8 warps measured 4.8% faster, hence the half-SM rule; run 13 confirmed the rule picks the faster shape at 128, 256, 384 and 512 tokens. `STRATA_L32_MLA_WARPS70=4` or `8` forces a shape. |
+| ILV8 off | 8 warps: the QK MMAs run in program order instead of interleaved across the two key blocks | The compiler schedules them better on its own (-1.4%, run 12). |
+| E30 + E36 | 8 warps: K and V in separate shared-memory regions (2 barriers per tile instead of 4), with the next V tile's loads issued after the first P·V pass | Barrier stalls halved (5.7% to 2.4% of samples). E30 alone spilled (STACK 44); issuing V late shortens the register live ranges and removes the spill (-2.7%, run 13). |
 
 #### Tried and not kept
 
@@ -86,12 +92,14 @@ All of these stay available as build switches. They are documented in the testin
 | Switch | Idea | Result |
 | --- | --- | --- |
 | E23 `L32_MLA_KEARLY` | issue K(j+1) loads before the end-of-tile barrier | spilled (STACK 136, 35% slower); partial versions spilled or lost |
-| E26 `L32_MLA_KVCG` | K/V loads cached in L2 only | wash on 4 warps; -0.8% on 8 warps (being re-tested) |
+| E26 `L32_MLA_KVCG` | K/V loads cached in L2 only | wash on 4 warps; -1.1% on run 13's head, being re-tested on the new default |
 | E27 `L32_MLA_ILV4` | QK MMA interleave on 4 warps | no change |
 | E29 `L32_MLA_QKUNR` | partial QK unroll | 1% slower |
-| E30 `L32_MLA_KVSEP` | separate K and V regions (2 barriers per tile instead of 4) | halved barrier stalls but spilled; 0.7% slower as built |
 | E31 `L32_MLA_QLDG` | read-only path for the global Q loads | no change |
 | `L32_MLA_PV_TILES=2` | two P·V output tiles per pass | spilled on 8 warps |
+| E33 `L32_MLA_VT` | V tiles stored dim-major, so each V fragment is two 16-byte loads instead of four 8-byte ones | half the V load instructions, same bits, but no faster (the loads were not the bottleneck); spilled with E30 |
+| E35 `L32_MLA_PROLOG` | the block's first global loads issued before the O state is staged | 0.1% slower on 8 warps; spilled on 4 warps |
+| E36 `L32_MLA_KVLATE=2` | K's loads issued late as well as V's | 0.6% slower than V alone |
 | larger slabs | 8,192 or 16,384 keys per slab | flat (within 1%) |
 
 #### Engine fixes outside the attention kernel
@@ -105,15 +113,16 @@ All of these stay available as build switches. They are documented in the testin
 
 ### Next
 
-- The run 12 winner (no 8-warp interleave) becomes the default.
-- Fix the automatic shape choice at 256 tokens, where 8 warps measured 4.8% faster.
-- New switches:
-  - dim-major V tiles, so the V fragments load with half the instructions;
-  - overlapping the per-block prologue loads;
-  - shorter register live ranges for the separate-K/V layout.
-- A faster `exp2` softmax (log2(e) folded into the scale; about 4% fewer instructions). It moves output bits by rounding only, so
-  it ships only after the golden file is re-baselined with the owner's OK.
-- A raw `mma.m8n8k4` rewrite is kept in reserve until the changes above run out.
+- Run 14: separate K/V with late V loads becomes the 8-warp default.
+- **Ping-pong (E37):** run 13's profile shows all 8 warps reaching softmax together, so the tensor cores sit idle there (busy only
+  57% of the time). E37 removes the block barriers from the tile loop. Warps 4-7 do all the K/V loading and hand the tiles to the
+  other four warps through named barriers. The two groups then run half a phase apart, so one group's softmax overlaps the other's
+  matrix work. Same bits.
+- Smaller items: P build without the 8 per-tile shuffles where a lane reads its own value (E38), and L2-only K/V loads on the new
+  default.
+- The `exp2` softmax waits for the owner's OK on the new golden file.
+- A raw `mma.m8n8k4` rewrite: run 13's `mma884` test showed raw m8n8k4 in k order 0-3 reproduces WMMA bit for bit, so it is
+  possible without moving bits. Kept in reserve.
 
 ### Credits
 
