@@ -53,10 +53,15 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 > (`262d58c`; small chunks keep 4 warps). The run is a large sweep of ten builds: separate K/V regions (2 barriers per tile),
 > partial QK unroll, read-only Q loads and more, plus shape-crossover and slab-size benches. See **section 23**.
 >
-> **Thirteenth run (current):** run 12's fastest line (no 8-warp QK interleave) is now the default, and the shape rule picks 8
+> **Thirteenth run:** run 12's fastest line (no 8-warp QK interleave) is now the default, and the shape rule picks 8
 > warps from half the SMs' worth of blocks (`9eb6f89`). Thirteen trees sweep dim-major V (E33), a prologue overlap (E35) and late
 > K/V loads for the separate-region layout (E36). They also measure a base-2 softmax (E34) that moves bits on purpose and write a
-> candidate golden file for it. Follow **section 24**.
+> candidate golden file for it. See **section 24**.
+>
+> **Fourteenth run (current):** run 13's fastest byte-identical line (separate K/V regions with late V loads, 2.7% faster) is the
+> 8-warp default. The main experiment is ping-pong warp groups (E37): no block barriers in the tile loop, so one group's softmax can
+> overlap the other group's matrix work. Fourteen trees, with E34 checked against run 13's candidate golden file. Follow
+> **section 25**.
 
 ## 1. What is on the branch
 
@@ -95,6 +100,8 @@ Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to th
 | `66c16f3` | E26 + E27 + 8-warp kQSM 8 | sweep switches: `-DL32_MLA_KVCG=1` (K/V loads L2 only), `-DL32_MLA_ILV4=1` (4-warp QK interleave); the 8-warp shape keeps 8 Q k-steps in shared memory (unpadded, XOR over 8 chunks); 4-warp default unchanged | identical |
 | `262d58c` | E28-E32 | 8 warps + K prefetch by default for large chunks (automatic shape); sweep switches `-DL32_MLA_KVSEP=1` (separate K/V regions, 2 barriers per tile), `-DL32_MLA_QKUNR=n`, `-DL32_MLA_QLDG=1`, `-DL32_MLA_ILV8=0`; test bench options `n=`, `ctx=`, `slabs=` | identical |
 | `9eb6f89` | E32 default + E28 rule + E33-E36 | no 8-warp QK interleave by default; 8 warps from blocks >= half the SMs; sweep switches `-DL32_MLA_VT=1` (dim-major V, hand-loaded col_major V fragments), `-DL32_MLA_PROLOG=1` (prologue loads overlapped), `-DL32_MLA_KVLATE=1/2` (with E30), `-DL32_MLA_EXP2=1` (base-2 softmax); test `compare <file>` and `mma884` modes | identical; E34 changes results (ULP level) |
+| `76a7332` | E35 8 warps only | the run 13 build list from a local compile check | identical |
+| `a9d04e1` | E30 + E36 default, E37, E38 | separate K/V regions with V loads late by default on 8 warps; sweep switches `-DL32_MLA_PP=1/2` (ping-pong warp groups with named barriers), `-DL32_MLA_PPG=1` (even / odd groups), `-DL32_MLA_NOSELF=1` (no self-shuffles in the P build) | identical |
 
 ## 2. Requirements
 
@@ -1968,3 +1975,231 @@ README in the section 11 format, with these tables:
 - crossover as medians per n for auto, w4 and w8;
 - the small-chunk bench as medians;
 - the E34 compare summary per case (floats differing, max ulp).
+
+## 25. Fourteenth run: separate K/V by default, ping-pong warp groups (E37), self-shuffles (E38)
+
+Fourteen trees plus the control. Every build was compiled here first with the same CUDA 12.8.93 `ptxas` and MSVC 14.44 as the V100
+box, so they should build cleanly and the STACK numbers are known in advance (table below).
+
+### What run 13 found
+
+Results are in `docs/bench-results/2026-12-31-v100-claude-fixes-run13/`.
+
+- **Exact and clean.** Every byte-identical check passed against `frag3.bin`, including `vt`, so dim-major V (E33) kept every bit.
+  Every sanitizer was clean. The 4-warp `prolog`, `exact` and `all` builds are STACK 0 after `76a7332`.
+- **Raw MMA (`mma884`):** raw `mma.m8n8k4` in k order 0-1-2-3 gives all 16,384 elements bit-identical to WMMA 16x16x16 (order
+  3-2-1-0 only 4,626). A raw-MMA rewrite would not need to move bits.
+- **Head** (run 12's winner as the default) matched the control within drift: 39.46 against 39.30 ms at slab 4,096.
+- **Sweep winner: `kvsepl1`** (separate K/V regions, V loads after the first P·V pass): 38.40 ms, 2.7% faster than head,
+  byte-identical, STACK 0. E36 removed E30's spill, and the barrier stalls dropped to 2.4% of samples. `kvsepl2` (K late as well)
+  was 38.62.
+- **No gain:** `vt` 39.46 (half the V load instructions, same time), `prolog` 39.51. `kvsep` alone (STACK 44) 40.17, and the stale
+  `kvsepvt` / `kvsepall` builds (STACK 44 / 52) were slower again.
+- **L2-only K/V loads (`kvcg`):** 39.03, -1.1%.
+- **E34 (base-2 softmax):** 38.69 alone (-1.9%), `all` 38.52. Against `frag3.bin` every case stayed within tolerance: at most
+  3.6e-7 absolute (but up to 1.4M ulp on values near zero). The candidate `frag13-exp2.bin` is written, and `exp2` w8 and `all`
+  w4 and w8 are byte-identical to it.
+- **Shape rule:** `auto` picked the faster shape at n = 128, 256, 384 and 512.
+- **Profile of `kvsepl1`:** tensor pipe active 56.9%. Per warp and tile there are 1,920 HMMA and about 1,270 other instructions.
+  Roughly 45% of samples are in QK, 34% in P·V and about 20% in the softmax and P build, where no HMMA is in flight. All 8
+  warps meet at two block barriers per tile, so they all reach softmax at the same time. With only two warps per scheduler, nothing
+  covers that stretch.
+
+### What is new (commit `a9d04e1`)
+
+**Default (exact, measured in run 13):**
+
+| ID | Change |
+| --- | --- |
+| E30 + E36 | `L32_MLA_KVSEP` defaults to 1 (whenever `L32_MLA_PREG` is on) and `L32_MLA_KVLATE` to 1: run 13's `kvsepl1` is the 8-warp head. The 8-warp kernel now uses 92,160 B of shared memory and keeps 6 Q k-steps in shared memory. `-DL32_MLA_KVSEP=0` restores the old 8-warp layout. The 4-warp kernel is unchanged. |
+
+**Switches:**
+
+| ID | Flag | Change | Bits |
+| --- | --- | --- | --- |
+| E37 | `-DL32_MLA_PP=1` | **ping-pong** (8 warps, with E30). The tile loop has no block barriers. The warps form two groups of four, the leaders (warps 0-3) and the loaders (warps 4-7). They hand over the K and V regions with named barriers (`bar.arrive` by one group, `bar.sync` by the other). Each thread still loads its own K chunks after softmax. The loaders store their half after their P build, and the leaders store theirs after their P·V. The loaders move all of V (twice the chunks per thread), stored after their P·V. No barrier makes the leaders wait on a later phase of the loaders, so the loaders fall behind by up to one P·V phase. Then one group's softmax runs while the other group's MMAs issue. | identical |
+| E37 | `-DL32_MLA_PP=2` | as 1, but the loaders also start their first QK only after the leaders finish theirs, so the groups are out of phase from the first tile | identical |
+| E37 | `-DL32_MLA_PPG=1` | with E37: the groups are the even and odd warps instead of 0-3 / 4-7. E37 assumes each scheduler holds one warp of each group. That holds for 0-3 / 4-7 if warp w runs on scheduler w mod 4, and for even / odd if it runs on scheduler w / 2. The faster of `pp` and `ppodd` shows which mapping is real. | identical |
+| E38 | `-DL32_MLA_NOSELF=1` | the P build's 8 shuffles per tile from a lane to itself become register copies (both shapes) | identical |
+
+### Builds
+
+All but the control are this tip with different flags.
+
+| Build directory | Flags added to `CMAKE_CUDA_FLAGS` | What it measures |
+| --- | --- | --- |
+| `build-ling32` (head) | none | new default (separate K/V, V late) |
+| `../strata-run4/build-ling32` at `76a7332` | `-DL32_MLA_KVSEP=1 -DL32_MLA_KVLATE=1` | control: run 13's winner, the same code path as head |
+| `build-ling32-kvsep0` | `-DL32_MLA_KVSEP=0` | run 13's head layout on this tip |
+| `build-ling32-kvcg` | `-DL32_MLA_KVCG=1` | L2-only K/V loads on the new default |
+| `build-ling32-noself` | `-DL32_MLA_NOSELF=1` | E38 |
+| `build-ling32-exp2` | `-DL32_MLA_EXP2=1` | E34 on the new default |
+| `build-ling32-cgx` | `-DL32_MLA_KVCG=1 -DL32_MLA_EXP2=1` | E26 + E34 |
+| `build-ling32-pp` | `-DL32_MLA_PP=1` | E37 |
+| `build-ling32-pp2` | `-DL32_MLA_PP=2` | E37, out of phase from the first tile |
+| `build-ling32-ppodd` | `-DL32_MLA_PP=1 -DL32_MLA_PPG=1` | E37 with even / odd groups |
+| `build-ling32-ppcg` | `-DL32_MLA_PP=1 -DL32_MLA_KVCG=1` | E37 + E26 |
+| `build-ling32-ppexact` | `-DL32_MLA_PP=1 -DL32_MLA_KVCG=1 -DL32_MLA_NOSELF=1` | every exact switch |
+| `build-ling32-ppx` | `-DL32_MLA_PP=1 -DL32_MLA_EXP2=1` | E37 + E34 |
+| `build-ling32-ppall` | `-DL32_MLA_PP=1 -DL32_MLA_KVCG=1 -DL32_MLA_NOSELF=1 -DL32_MLA_EXP2=1` | everything |
+
+```sh
+git -C . pull
+git -C ../strata-run4 checkout -q 76a7332
+cmake -S ../strata-run4/engine/src/ling32 -B ../strata-run4/build-ling32 -DCMAKE_BUILD_TYPE=Release -DLING32_CUDA=ON \
+      -DLING32_CUDA_ARCH=70 -DCMAKE_CUDA_FLAGS="-Xptxas -v -DL32_MLA_KVSEP=1 -DL32_MLA_KVLATE=1"
+cmake --build ../strata-run4/build-ling32 --target ling32_mla_exp_test -j 2>&1 | tee results/control-build.log
+# head as in section 5, then each sweep tree:
+build() {   # build <name> "<flags>"
+  cmake -S engine/src/ling32 -B build-ling32-$1 -DCMAKE_BUILD_TYPE=Release -DLING32_CUDA=ON -DLING32_CUDA_ARCH=70 \
+        -DCMAKE_CUDA_FLAGS="-Xptxas -v $2"
+  cmake --build build-ling32-$1 --target ling32_mla_exp_test -j 2>&1 | tee results/$1-build.log
+}
+build kvsep0    "-DL32_MLA_KVSEP=0"
+build kvcg      "-DL32_MLA_KVCG=1"
+build noself    "-DL32_MLA_NOSELF=1"
+build exp2      "-DL32_MLA_EXP2=1"
+build cgx       "-DL32_MLA_KVCG=1 -DL32_MLA_EXP2=1"
+build pp        "-DL32_MLA_PP=1"
+build pp2       "-DL32_MLA_PP=2"
+build ppodd     "-DL32_MLA_PP=1 -DL32_MLA_PPG=1"
+build ppcg      "-DL32_MLA_PP=1 -DL32_MLA_KVCG=1"
+build ppexact   "-DL32_MLA_PP=1 -DL32_MLA_KVCG=1 -DL32_MLA_NOSELF=1"
+build ppx       "-DL32_MLA_PP=1 -DL32_MLA_EXP2=1"
+build ppall     "-DL32_MLA_PP=1 -DL32_MLA_KVCG=1 -DL32_MLA_NOSELF=1 -DL32_MLA_EXP2=1"
+```
+
+**Expected STACK** (compiled here):
+
+| Build | `<4, false>` | `<8, false>` |
+| --- | ---: | ---: |
+| head, control, `kvsep0`, `kvcg`, `noself`, `exp2`, `cgx` | 0 | 0 |
+| `pp`, `pp2`, `ppodd`, `ppcg`, `ppexact`, `ppx`, `ppall` | 0 | 0 |
+
+The opt-in SPLITX kernels spill as before (`<8, true>`: 80 B on head, 136 B with E37), which the gate does not cover. `ptxas`
+reports "used 16 barriers" for the E37 kernels, because their barrier ids are registers. That is expected, and it does not limit
+occupancy at one block per SM.
+
+**Spill gate:** as before, run every build anyway, and list each build's STACK numbers in the README.
+
+### Steps
+
+Exactness. Byte-identical builds use `check` against `frag3.bin`. E34 builds use `check` against run 13's candidate
+`frag13-exp2.bin`, which they must match byte for byte. That is the same gate E34 would use if it is approved.
+
+```sh
+G=docs/bench-results/2026-12-30-v100-claude-fixes-run4/results/frag3.bin
+C=docs/bench-results/2026-12-31-v100-claude-fixes-run13/results/frag13-exp2.bin
+W4="env STRATA_L32_MLA_WARPS70=4"; W8="env STRATA_L32_MLA_WARPS70=8"
+./build-ling32/ling32_mla_exp_test     check $G 2>&1 | tee results/head-auto-check.txt
+$W4 ./build-ling32/ling32_mla_exp_test check $G 2>&1 | tee results/head-w4-check.txt
+$W8 ./build-ling32/ling32_mla_exp_test check $G 2>&1 | tee results/head-w8-check.txt
+STRATA_L32_MLA_FRAG=0   ./build-ling32/ling32_mla_exp_test 2>&1 | tee results/head-staged-parity.txt
+STRATA_L32_MLA_SPLITX=1 ./build-ling32/ling32_mla_exp_test 2>&1 | tee results/head-splitx-parity.txt
+STRATA_L32_MLA_SPLITX=1 ./build-ling32-pp/ling32_mla_exp_test 2>&1 | tee results/pp-splitx-parity.txt   # E37 in <8, true>
+for b in kvcg noself; do                                           # these change both shapes
+  $W4 ./build-ling32-$b/ling32_mla_exp_test check $G 2>&1 | tee results/$b-w4-check.txt
+  $W8 ./build-ling32-$b/ling32_mla_exp_test check $G 2>&1 | tee results/$b-w8-check.txt
+done
+for b in kvsep0 pp pp2 ppodd ppcg ppexact; do                      # 8 warps only
+  $W8 ./build-ling32-$b/ling32_mla_exp_test check $G 2>&1 | tee results/$b-w8-check.txt
+done
+for b in exp2 cgx; do
+  $W4 ./build-ling32-$b/ling32_mla_exp_test check $C 2>&1 | tee results/$b-w4-check13.txt
+  $W8 ./build-ling32-$b/ling32_mla_exp_test check $C 2>&1 | tee results/$b-w8-check13.txt
+done
+for b in ppx ppall; do
+  $W8 ./build-ling32-$b/ling32_mla_exp_test check $C 2>&1 | tee results/$b-w8-check13.txt
+done
+$W4 ./build-ling32-ppall/ling32_mla_exp_test check $C 2>&1 | tee results/ppall-w4-check13.txt   # E38 + E26 + E34 on 4 warps
+```
+
+E37 is a new synchronisation scheme, so also run each `pp*` check **three more times** (a race shows up as a run-to-run
+difference). Every repeat must pass:
+
+```sh
+for i in 1 2 3; do
+  for b in pp pp2 ppodd ppexact; do
+    $W8 ./build-ling32-$b/ling32_mla_exp_test check $G 2>&1 | tee results/$b-w8-check-rep$i.txt
+  done
+done
+```
+
+Main bench (N = 2,048; every line runs the automatic shape, which is 8 warps here):
+
+```sh
+for round in 1 2 3; do
+  echo "=== control-w8 round $round"; $W8 ../strata-run4/build-ling32/ling32_mla_exp_test bench-only
+  echo "=== head round $round";       ./build-ling32/ling32_mla_exp_test bench-only
+  echo "=== head-w4 round $round";    $W4 ./build-ling32/ling32_mla_exp_test bench-only
+  for b in kvsep0 kvcg noself exp2 cgx pp pp2 ppodd ppcg ppexact ppx ppall; do
+    echo "=== $b round $round"; ./build-ling32-$b/ling32_mla_exp_test bench-only
+  done
+done 2>&1 | tee results/bench-run14.txt
+```
+
+Shape crossover again: the 8-warp kernel changed, so check the rule still picks the faster shape. Run it for head and for E37,
+whose 8-warp kernel may move the crossover:
+
+```sh
+for round in 1 2; do
+  for n in 128 256 384 512; do
+    for b in head pp; do
+      d=build-ling32; [ $b = head ] || d=build-ling32-$b
+      echo "=== $b n=$n auto round $round"; ./$d/ling32_mla_exp_test bench-only n=$n slabs=4096
+      echo "=== $b n=$n w4 round $round";   $W4 ./$d/ling32_mla_exp_test bench-only n=$n slabs=4096
+      echo "=== $b n=$n w8 round $round";   $W8 ./$d/ling32_mla_exp_test bench-only n=$n slabs=4096
+    done
+  done
+done 2>&1 | tee results/bench-run14-n.txt
+```
+
+(On Windows PowerShell, set `$env:STRATA_L32_MLA_WARPS70` before a forced line and remove it afterwards, as in runs 5 and 11-13.)
+
+Sanitizers (section 7): racecheck, synccheck and memcheck on:
+
+- head with `STRATA_L32_MLA_WARPS70=4` and `=8`. **Required**: the 8-warp default changed;
+- `pp`, `pp2`, `ppodd` and `ppall` with `=8`. **Required**: E37 replaces the block barriers with named barriers. synccheck must
+  report 0 errors, which also covers barrier misuse;
+- `noself` with `=4`.
+
+Name them `<build>-<w4|w8>-<racecheck|synccheck|memcheck>.txt`.
+
+Nsight Compute (kernel `mla_exp_attn70_kernel<8, false>`, launch 5 as before): the metric script as `<line>-metrics.csv`, plus
+`<line>.ncu-rep` and `<line>-source.csv`, for:
+
+- **head**;
+- the **fastest `pp*` line** (the key number is tensor pipe active, 56.9% in run 13);
+- the **fastest line overall**, if it is neither.
+
+### Pass criteria for run 14
+
+1. stderr from head: `... 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape auto)`. Every
+   build except `kvsep0` reads the same. `kvsep0` reads 90112 B for 8 warps.
+2. Every `check` file against `frag3.bin`, including every `pp*` repeat: every line `ok`, including the byte-identical lines.
+3. Every `check13` file against `frag13-exp2.bin`: every line `ok`.
+4. Parity files: staged passes; SPLITX tolerance lines pass for head and `pp`.
+5. Every sanitizer file: racecheck 0 hazards, synccheck and memcheck 0 errors.
+6. STACK as in the expected table (head `<4, false>` and `<8, false>` 0). **If head's `<8, false>` spills, stop and send the
+   build logs.**
+7. Bench: `head` matches `control-w8` within session drift (same code path). The rest is the sweep: nothing has to win.
+8. Crossover: at each n, whether `auto` matches the faster shape, for head and for `pp`.
+
+**If a `pp*` build hangs** (a deadlock would show as the test never finishing), stop it, note which build and which step, and
+carry on with the rest. Synccheck on that build is the most useful file to send back.
+
+### What to send back
+
+Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run14/`:
+
+- every build log and resources file (mark spilled builds, with their STACK numbers);
+- every check, repeat, parity and sanitizer file;
+- `bench-run14.txt` and `bench-run14-n.txt`;
+- the profile files.
+
+README in the section 11 format, with these tables:
+
+- spill gate per build;
+- main bench as medians per line and slab;
+- crossover as medians per n, for auto, w4 and w8 of head and `pp`;
+- the Nsight table (time, tensor pipe active, the stall reasons, as in run 13).
