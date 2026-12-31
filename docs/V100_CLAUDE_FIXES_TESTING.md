@@ -35,8 +35,12 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 > **Seventh run:** run 6 was exact and 17% faster. E20 (`16bddfd`) changes which Q k-steps live in shared memory, and the test
 > gains a WMMA fragment-layout dump for the next batch. See **section 18**.
 >
-> **Eighth run (current):** with run 7's layout maps, E11 builds P in registers and E21 removes shared-memory bank conflicts
-> (`2ebbdff`). Follow **section 19**, which explains the one exactness caveat.
+> **Eighth run:** with run 7's layout maps, E11 builds P in registers and E21 removes shared-memory bank conflicts
+> (`2ebbdff`). See **section 19**.
+>
+> **Ninth run (current):** run 8 was exact and about 6% faster. E22, E23 and E24 (`a065614`) unpad and swizzle the K and Q
+> tiles (one more Q k-step fits in shared memory), move K's global loads ahead of the end-of-tile barrier and batch the
+> per-block copies. All must be byte-identical. Follow **section 20**.
 
 ## 1. What is on the branch
 
@@ -70,6 +74,7 @@ Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to th
 | `75c8f95` | E18 + E19 | Q planes stored as contiguous 16 x 16 tiles; O state staged through shared memory at slab start and end; 4 warps default again (`STRATA_L32_MLA_WARPS70=8` opts in), K prefetch off by default | identical |
 | `16bddfd` | E20 | Q tiles hold k-steps 0 .. 4 (were 7 .. 11), so QK starts with shared-memory MMAs; test `layout` mode dumps the WMMA fragment maps | identical |
 | `2ebbdff` | E11 + E21 | P built in registers by shuffles, O token-major, V stride 144 (conflict-free); Q tile rows 8-15 rotated and loaded by hand; probe checks the matrix_a map; `-DL32_MLA_PREG=0` / `-DL32_MLA_QSWZ=0` fall back | identical expected (E11 swaps MMA operand roles: see section 19) |
+| `a065614` | E22 + E23 + E24 | unpadded XOR-swizzled K and Q tiles, K fragments loaded by hand, 6 Q k-steps in shared memory (49,152 B); K(j + 1) loads issued before the end-of-tile barrier; per-block copies batched; probe checks the matrix_b map; `-DL32_MLA_KSWZ=0` / `-DL32_MLA_KEARLY=0` fall back | identical |
 
 ## 2. Requirements
 
@@ -1189,5 +1194,114 @@ Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run8/`:
 - `bench-run8.txt`;
 - `head-metrics.csv`, `head.ncu-rep` and `head-source.csv`;
 - the `-DL32_MLA_PREG=0` check, if it was needed.
+
+Add a short README in the section 11 format.
+
+## 20. Ninth run: unpadded swizzled tiles (E22), K loads over the barrier (E23), per-block copies (E24)
+
+### What run 8 found
+
+Results are in `docs/bench-results/2026-12-31-v100-claude-fixes-run8/`.
+
+- **Exactness:** E11 + E21 matched the golden file byte for byte (the MMA operand swap moved no bits). Sanitizers clean.
+- **Speed:** 44.53 ms against run 7's 47.14 ms at slab 4,096 (about 5.5% faster; about 2.0x over the original base). Shared-load
+  bank conflicts fell 14x and MIO throttle fell from 13.7% to 5.6%. The tensor pipe was 46.8% active.
+- **Source-level profile (launch 5, slab 1,024):**
+  - 13.4% of stall samples sit between the first two barriers, with no MMAs: the K stores at the top of each key tile wait on
+    their own global loads (about 4.3%, plus 1.6% load-queue throttle). There is nothing to overlap them with.
+  - The per-block copies (Q tiles about 2.9%, O state about 1.2%) also wait on their loads. These shrink at larger slabs.
+  - QK MMAs waiting on the global Q k-steps: about 5%.
+  - The only shared loads that still conflict are 6 of E21's Q-tile loads (2-way). The rotation by 4 chunks wraps around the
+    11-chunk row for chunks 7-9 (k-steps 3 and 4), which puts rows r and r + 8 back in one bank group. That accounts for exactly
+    those 6 instructions (3 chunk positions x 2 planes).
+
+### What is new
+
+| Commit | ID | Change | Expected result |
+| --- | --- | --- | --- |
+| `a065614` | E22 | K tile rows unpadded (384 B) with an XOR swizzle and QK's K fragments loaded by hand. Q tile rows unpadded with an XOR swizzle that has no wrap-around. With E11's corr table gone, the 4-warp block fits a sixth Q k-step in shared memory: 49,152 B, exactly half an SM | byte-identical |
+| `a065614` | E23 | K(j + 1)'s global loads issued right after the last P·V(j) MMAs, before the closing barrier, and stored at the top of the next tile; K(0) loaded with V(0) before the loop | byte-identical |
+| `a065614` | E24 | the per-block Q tile copy and O state loads have all their loads in flight before the stores | byte-identical |
+| `a065614` | - | the probe also checks the matrix_b col_major map (E22 loads K fragments by hand); the stderr line now prints the blocks per SM the runtime grants and the shared-memory size | - |
+
+Switches, to isolate a change:
+
+- `-DL32_MLA_KSWZ=0` restores padded K rows, `load_matrix_sync` for K, and kQSM 5 with E21's rotated Q rows.
+- `-DL32_MLA_KEARLY=0` loads K at the top of each tile, as in runs 2-8.
+- `-DL32_MLA_QSM=5` keeps E22's K layout but stores only 5 Q k-steps (47,104 B).
+
+**Register risk.** E23 holds K(j + 1) in 48 registers per thread across the end of each tile. `<4, false>` was at 255 registers
+in run 8 with no spill. If the build log now shows STACK above 0 for `<4, false>`, E23 is the cause: use the
+`build-ling32-kearly0` build below as the head for the remaining steps, and say so in the README.
+
+**Occupancy risk.** 49,152 B per block leaves exactly 2 blocks on a 96 KB SM only if the runtime reserves nothing per block.
+Volta reserves nothing, so I expect 2. The stderr line now shows the real number. If it says `x 1 block / SM`, stop and rebuild head
+with `-DL32_MLA_QSM=5`, then use that build as the head.
+
+### Trees
+
+| Tree | Contents | Used for |
+| --- | --- | --- |
+| `.` (head) | `Claude-Fixes` tip | everything |
+| `../strata-run4`, moved to `2ebbdff` | run 8's head | bench control (same session) |
+| `build-ling32-kearly0` | head with `-DL32_MLA_KEARLY=0` added to `CMAKE_CUDA_FLAGS` | separates E23's gain from E22's (and the fallback if E23 spills) |
+
+```sh
+git -C . pull
+git -C ../strata-run4 checkout -q 2ebbdff
+```
+
+Build head and the control as in section 5. Build the third tree into its own directory:
+
+```sh
+cmake -S engine/src/ling32 -B build-ling32-kearly0 -DCMAKE_BUILD_TYPE=Release -DLING32_CUDA=ON -DLING32_CUDA_ARCH=70 \
+      -DCMAKE_CUDA_FLAGS="-Xptxas -v -DL32_MLA_KEARLY=0"
+cmake --build build-ling32-kearly0 --target ling32_mla_exp_test -j 2>&1 | tee results/kearly0-build.log
+```
+
+### Steps
+
+```sh
+G=docs/bench-results/2026-12-30-v100-claude-fixes-run4/results/frag3.bin
+./build-ling32/ling32_mla_exp_test                          check $G 2>&1 | tee results/head-w4-check.txt
+STRATA_L32_MLA_WARPS70=8 ./build-ling32/ling32_mla_exp_test check $G 2>&1 | tee results/head-w8-check.txt
+./build-ling32-kearly0/ling32_mla_exp_test                  check $G 2>&1 | tee results/kearly0-check.txt
+STRATA_L32_MLA_FRAG=0    ./build-ling32/ling32_mla_exp_test           2>&1 | tee results/head-staged-parity.txt
+STRATA_L32_MLA_SPLITX=1  ./build-ling32/ling32_mla_exp_test           2>&1 | tee results/head-splitx-parity.txt
+for round in 1 2 3; do
+  echo "=== run8 round $round";    ../strata-run4/build-ling32/ling32_mla_exp_test bench-only
+  echo "=== kearly0 round $round"; ./build-ling32-kearly0/ling32_mla_exp_test bench-only
+  echo "=== head round $round";    ./build-ling32/ling32_mla_exp_test bench-only
+done 2>&1 | tee results/bench-run9.txt
+```
+
+Then:
+
+- racecheck, synccheck and memcheck on head (section 7). Racecheck is required: K(j + 1) now reaches shared memory from
+  registers loaded before the barrier, and the K and Q tile layouts changed;
+- Nsight Compute on head: the metric script as `head-metrics.csv`, plus `head.ncu-rep` and `head-source.csv`.
+
+### Pass criteria for run 9
+
+1. stderr shows `fragment kernel (accumulator layout probe ok, 4 warps x 2 blocks / SM, 49152 B shared)`. If the probe fails, the
+   new matrix_b check failed: send `wmma-layout.txt` from this build (`ling32_mla_exp_test layout`).
+2. `head-w4-check.txt`, `head-w8-check.txt` and `kearly0-check.txt`: every line `ok`, including the byte-identical lines. Any byte
+   difference here is a bug, not rounding.
+3. `head-staged-parity.txt` passes. `head-splitx-parity.txt`: tolerance lines pass.
+4. Racecheck 0 hazards; synccheck and memcheck 0 errors.
+5. Build: `<4, false>` STACK 0 / LOCAL 0 at 49,152 B. `<4, true>` (SPLITX) spilled 80 bytes in run 8 and may spill more: report it, but
+   it does not fail the run.
+6. Bench: head faster than run 8's head at every slab. The kearly0 column shows E22 + E24 alone.
+7. Profile: no shared-load bank conflicts on the Q-tile or K loads; fewer long-scoreboard samples on the K stores at the top of
+   the tile; fewer HMMAs waiting on global Q (one k-step fewer from global memory).
+
+### What to send back
+
+Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run9/`:
+
+- build logs and resources for head, kearly0 and the control;
+- the check, parity and sanitizer files;
+- `bench-run9.txt`;
+- `head-metrics.csv`, `head.ncu-rep` and `head-source.csv`.
 
 Add a short README in the section 11 format.
