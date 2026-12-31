@@ -1187,7 +1187,7 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
         const int pl = u / kQChunks, rem = u - pl * kQChunks, r = rem / kQRowCh, c = rem - r * kQRowCh;
         return (pl ? qtl : qth) + r * kQSLd + 8 * qchunk(r, c);
     };
-    constexpr bool kProlog = L32_MLA_PROLOG != 0;
+    constexpr bool kProlog = WARPS == 8 && L32_MLA_PROLOG != 0;   // 8 warps only: on 4 warps it spilled (STACK 32) and two blocks per SM cover it
     uint4 rq_[kProlog && kQSM > 0 ? kQPer : 1];
     if (kProlog) {   // E35: the block's first global loads all leave before the O staging
         if (kQSM > 0) {

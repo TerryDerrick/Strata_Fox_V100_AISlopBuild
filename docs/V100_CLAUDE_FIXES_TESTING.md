@@ -1715,7 +1715,8 @@ README in the section 11 format. Please include three tables:
 
 ## 24. Thirteenth run: no 8-warp interleave, dim-major V, prologue overlap, base-2 softmax (E33-E36)
 
-This run is large again: thirteen trees, a raw-MMA layout check, and a candidate new golden file.
+This run is large again: thirteen trees, a raw-MMA layout check, and a candidate new golden file. Every build was compiled here
+first (CUDA 12.8.93, MSVC 14.44), so they should build cleanly and the STACK numbers are known in advance.
 
 ### What run 12 found
 
@@ -1754,9 +1755,8 @@ Results are in `docs/bench-results/2026-12-31-v100-claude-fixes-run12/`.
 | --- | --- | --- | --- |
 | E33 | `-DL32_MLA_VT=1` | V dim-major. On the fragment path the projection writes the V planes as `[H][S/32][128 dims][32 keys]`, V sits in shared memory as 128 unpadded rows of 32 keys (XOR swizzle, conflict-free), and P·V's V operand is a `matrix_b` col_major fragment loaded by hand. That is 2 `LDS.128` per fragment instead of 4 `LDS.64`, and 16,384 B of V instead of 18,432. The staged and sm_80+ paths keep the old layout. | expected identical (gate) |
 | E34 | `-DL32_MLA_EXP2=1` | base-2 softmax. log2(e) is folded into the scale, the max is taken on unscaled scores, and m is kept in log2 units (also in `ML` between slabs). `p = ex2.approx.ftz(fma(s, scale·log2e, -m))`: one FFMA and one `MUFU.EX2` per element instead of an FMUL and the ~8-instruction accurate `expf`. | **changes results** (ULP level) |
-| E35 | `-DL32_MLA_PROLOG=1` | the per-block prologue's global loads overlapped: Q tile loads, K(0)'s register chunks and V(0) are issued before the O state is staged, and the Q tiles are stored after the staging barrier | identical |
+| E35 | `-DL32_MLA_PROLOG=1` | 8 warps only: the per-block prologue's global loads overlapped. Q tile loads, K(0)'s register chunks and V(0) are issued before the O state is staged, and the Q tiles are stored after the staging barrier. (On 4 warps it spilled, and two blocks per SM already cover the prologue there.) | identical |
 | E36 | `-DL32_MLA_KVLATE=1` / `2` | with E30 only: V(j+1)'s loads (1), or K(j+1)'s and V(j+1)'s (2), are issued after the first P·V pass instead of after softmax. This shortens their register live range, aiming to remove E30's spill. | identical |
-| - | `-DL32_MLA_KVSEP=1 -DL32_MLA_VT=1` | E30 with E33's smaller V region: 90,112 B, the same as the default 8-warp shape | identical |
 
 **Test:**
 
@@ -1795,10 +1795,10 @@ Thirteen trees. All but the control are this tip with different flags.
 | `build-ling32-kvsep` | `-DL32_MLA_KVSEP=1` | `<8, false>` |
 | `build-ling32-kvsepl1` | `-DL32_MLA_KVSEP=1 -DL32_MLA_KVLATE=1` | `<8, false>` |
 | `build-ling32-kvsepl2` | `-DL32_MLA_KVSEP=1 -DL32_MLA_KVLATE=2` | `<8, false>` |
-| `build-ling32-kvsepvt` | `-DL32_MLA_KVSEP=1 -DL32_MLA_VT=1` | `<8, false>` |
 | `build-ling32-exact` | `-DL32_MLA_VT=1 -DL32_MLA_PROLOG=1 -DL32_MLA_KVCG=1` | `<4, false>` and `<8, false>` |
 | `build-ling32-all` | `-DL32_MLA_VT=1 -DL32_MLA_PROLOG=1 -DL32_MLA_KVCG=1 -DL32_MLA_EXP2=1` | `<4, false>` and `<8, false>` |
-| `build-ling32-kvsepall` | `-DL32_MLA_KVSEP=1 -DL32_MLA_KVLATE=1 -DL32_MLA_VT=1 -DL32_MLA_PROLOG=1 -DL32_MLA_KVCG=1` | `<8, false>` |
+| `build-ling32-kvsepcg` | `-DL32_MLA_KVSEP=1 -DL32_MLA_KVLATE=2 -DL32_MLA_KVCG=1` | `<8, false>` |
+| `build-ling32-kvsepx` | `-DL32_MLA_KVSEP=1 -DL32_MLA_KVLATE=2 -DL32_MLA_KVCG=1 -DL32_MLA_EXP2=1` | `<8, false>` |
 
 ```sh
 git -C . pull
@@ -1819,11 +1819,22 @@ build kvcg      "-DL32_MLA_KVCG=1"
 build kvsep     "-DL32_MLA_KVSEP=1"
 build kvsepl1   "-DL32_MLA_KVSEP=1 -DL32_MLA_KVLATE=1"
 build kvsepl2   "-DL32_MLA_KVSEP=1 -DL32_MLA_KVLATE=2"
-build kvsepvt   "-DL32_MLA_KVSEP=1 -DL32_MLA_VT=1"
 build exact     "-DL32_MLA_VT=1 -DL32_MLA_PROLOG=1 -DL32_MLA_KVCG=1"
 build all       "-DL32_MLA_VT=1 -DL32_MLA_PROLOG=1 -DL32_MLA_KVCG=1 -DL32_MLA_EXP2=1"
-build kvsepall  "-DL32_MLA_KVSEP=1 -DL32_MLA_KVLATE=1 -DL32_MLA_VT=1 -DL32_MLA_PROLOG=1 -DL32_MLA_KVCG=1"
+build kvsepcg   "-DL32_MLA_KVSEP=1 -DL32_MLA_KVLATE=2 -DL32_MLA_KVCG=1"
+build kvsepx    "-DL32_MLA_KVSEP=1 -DL32_MLA_KVLATE=2 -DL32_MLA_KVCG=1 -DL32_MLA_EXP2=1"
 ```
+
+**Expected STACK** (compiled here with the same CUDA 12.8.93 `ptxas` and MSVC 14.44 as the V100 box, so the numbers should
+match):
+
+| Build | `<4, false>` | `<8, false>` |
+| --- | ---: | ---: |
+| head, control, `vt`, `prolog`, `exp2`, `kvcg`, `exact`, `all` | 0 | 0 |
+| `kvsepl1`, `kvsepl2`, `kvsepcg`, `kvsepx` | 0 | 0 |
+| `kvsep` | 0 | **24** (E30 alone still spills; run 12 had 44 with the interleave on) |
+
+Separate K/V together with E33 (24-32) or E35 (48) also spilled here, so those combinations are not in the run.
 
 **Spill gate:** as in run 12, run every build anyway, and list each build's STACK numbers in the README. A spilled line's timing
 still tells us something (run 12's spilled `combo` was second-fastest). If head's `<4, false>` or `<8, false>` spills, stop and
@@ -1851,7 +1862,7 @@ for b in vt prolog kvcg exact; do                                  # these chang
   $W4 ./build-ling32-$b/ling32_mla_exp_test check $G 2>&1 | tee results/$b-w4-check.txt
   $W8 ./build-ling32-$b/ling32_mla_exp_test check $G 2>&1 | tee results/$b-w8-check.txt
 done
-for b in kvsep kvsepl1 kvsepl2 kvsepvt kvsepall; do                # 8 warps only
+for b in kvsep kvsepl1 kvsepl2 kvsepcg; do                         # 8 warps only
   $W8 ./build-ling32-$b/ling32_mla_exp_test check $G 2>&1 | tee results/$b-w8-check.txt
 done
 # E34: distance from frag3.bin (tolerance lines must pass), candidate golden, then the other shapes / switches against it
@@ -1862,6 +1873,7 @@ $W4 ./build-ling32-exp2/ling32_mla_exp_test golden $C  2>&1 | tee results/exp2-w
 $W8 ./build-ling32-exp2/ling32_mla_exp_test check $C   2>&1 | tee results/exp2-w8-check13.txt
 $W4 ./build-ling32-all/ling32_mla_exp_test  check $C   2>&1 | tee results/all-w4-check13.txt
 $W8 ./build-ling32-all/ling32_mla_exp_test  check $C   2>&1 | tee results/all-w8-check13.txt
+$W8 ./build-ling32-kvsepx/ling32_mla_exp_test check $C  2>&1 | tee results/kvsepx-w8-check13.txt
 ```
 
 Main bench (N = 2048; every line runs the automatic shape, which is 8 warps here):
@@ -1871,7 +1883,7 @@ for round in 1 2 3; do
   echo "=== control-w8 round $round"; $W8 ../strata-run4/build-ling32/ling32_mla_exp_test bench-only
   echo "=== head round $round";       ./build-ling32/ling32_mla_exp_test bench-only
   echo "=== head-w4 round $round";    $W4 ./build-ling32/ling32_mla_exp_test bench-only
-  for b in vt prolog exp2 kvcg kvsep kvsepl1 kvsepl2 kvsepvt exact all kvsepall; do
+  for b in vt prolog exp2 kvcg kvsep kvsepl1 kvsepl2 kvsepcg kvsepx exact all; do
     echo "=== $b round $round"; ./build-ling32-$b/ling32_mla_exp_test bench-only
   done
 done 2>&1 | tee results/bench-run13.txt
@@ -1909,7 +1921,7 @@ Sanitizers (section 7): racecheck, synccheck and memcheck on:
 - `vt` with `=4` and `=8`. **Required**: E33 changes the projection's V write-out and the V layout in shared memory;
 - `prolog` with `=4` and `=8`. **Required**: E35 moves the Q tile stores relative to the staging barrier;
 - `kvsepl2` with `=8`;
-- `kvsepvt` with `=8`;
+- `kvsepcg` with `=8`;
 - `all` with `=8`.
 
 Name them `<build>-<w4|w8>-<racecheck|synccheck|memcheck>.txt`.
@@ -1919,23 +1931,23 @@ Nsight Compute (kernel `mla_exp_attn70_kernel<8, false>`, launch 5 as before): t
 
 - the **fastest byte-identical line** at slab 4,096;
 - **`all`** (the fastest E34 line, if `all` is not);
-- the **fastest `kvsep*` line**.
+- the **fastest `kvsep*` line** (if it is not one of the above).
 
 ### Pass criteria for run 13
 
 1. stderr from head: `... 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 90112 B shared; shape auto)`. `vt`,
-   `prolog`, `exp2`, `exact` and `all` read the same. `kvsep`, `kvsepl1` and `kvsepl2` read 92160 B for 8 warps; `kvsepvt` and
-   `kvsepall` read 90112 B.
+   `prolog`, `exp2`, `exact` and `all` read the same. Every `kvsep*` build reads 92160 B for 8 warps.
 2. `mma884.txt`: both small-integer lines `ok`. Report which k order (if either) gives all 16,384 elements bit-identical.
 3. Every `check` file against `frag3.bin`: every line `ok`, including the byte-identical lines. **If `vt` fails only the
    byte-identical lines** (its tolerance lines pass), report it rather than treating it as a bug: then the `.COL` operand mode moves
    bits, and E33 joins E34's re-baseline.
 4. `exp2-*-compare.txt`: every tolerance line `ok`. Report the per-case "floats differ / max |diff| / max ulp" lines.
-5. `exp2-w8-check13.txt`, `all-w4-check13.txt` and `all-w8-check13.txt`: every byte-identical line `ok` against the candidate.
+5. `exp2-w8-check13.txt`, `all-w4-check13.txt`, `all-w8-check13.txt` and `kvsepx-w8-check13.txt`: every byte-identical line `ok`
+   against the candidate.
    If `all` fails here but `vt` passed criterion 3, report it.
 6. Head parity files as before (staged pass; SPLITX tolerance lines pass).
 7. Every sanitizer file: racecheck 0 hazards, synccheck and memcheck 0 errors.
-8. Head `<4, false>` and `<8, false>` STACK 0.
+8. STACK as in the expected table above (head `<4, false>` and `<8, false>` 0).
 9. Bench: `head` matches `control-w8` within session drift (same code path at N = 2048). The rest is the sweep: nothing has to win.
 10. Crossover: at each n, whether `auto` matches the faster shape.
 
