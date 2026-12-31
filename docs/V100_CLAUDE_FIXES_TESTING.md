@@ -42,9 +42,12 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 > tiles (one more Q k-step fits in shared memory), move K's global loads ahead of the end-of-tile barrier and batch the
 > per-block copies. See **section 20**.
 >
-> **Tenth run (current):** run 9's E23 spilled, so the head ran without it. E25 (`1f8e439`) removes the per-element branches
-> from the softmax, and E23b makes the early K load partial, swept over three builds. All must be byte-identical. Follow
-> **section 21**.
+> **Tenth run:** run 9's E23 spilled, so the head ran without it. E25 (`1f8e439`) removes the per-element branches
+> from the softmax, and E23b makes the early K load partial, swept over three builds. See **section 21**.
+>
+> **Eleventh run (current):** run 10 was exact and 6.5% faster. Run 11 is a sweep (`66c16f3`): the 8-warp shape with 8 Q
+> k-steps in shared memory and an optional K prefetch, L2-only K/V loads (E26) and the 4-warp QK interleave (E27). The default
+> 4-warp kernel is unchanged. Follow **section 22**.
 
 ## 1. What is on the branch
 
@@ -80,6 +83,7 @@ Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to th
 | `2ebbdff` | E11 + E21 | P built in registers by shuffles, O token-major, V stride 144 (conflict-free); Q tile rows 8-15 rotated and loaded by hand; probe checks the matrix_a map; `-DL32_MLA_PREG=0` / `-DL32_MLA_QSWZ=0` fall back | identical expected (E11 swaps MMA operand roles: see section 19) |
 | `a065614` | E22 + E23 + E24 | unpadded XOR-swizzled K and Q tiles, K fragments loaded by hand, 6 Q k-steps in shared memory (49,152 B); K(j + 1) loads issued before the end-of-tile barrier; per-block copies batched; probe checks the matrix_b map; `-DL32_MLA_KSWZ=0` / `-DL32_MLA_KEARLY=0` fall back | identical |
 | `1f8e439` | E25 + E23b | branch-free online softmax (one warp-uniform mask branch per tile, unconditional `expf`); `-DL32_MLA_KEARLY=N` loads N of 6 K chunks early (default 0: E23 spilled in run 9) | identical |
+| `66c16f3` | E26 + E27 + 8-warp kQSM 8 | sweep switches: `-DL32_MLA_KVCG=1` (K/V loads L2 only), `-DL32_MLA_ILV4=1` (4-warp QK interleave); the 8-warp shape keeps 8 Q k-steps in shared memory (unpadded, XOR over 8 chunks); 4-warp default unchanged | identical |
 
 ## 2. Requirements
 
@@ -1404,3 +1408,109 @@ Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run10/`:
 - the metrics CSV, `.ncu-rep` and source CSV of the profiled build.
 
 Add a short README in the section 11 format.
+
+## 22. Eleventh run: a sweep of the 8-warp shape (kQSM 8, K prefetch), L2-only K/V loads (E26) and the 4-warp QK interleave (E27)
+
+### What run 10 found
+
+Results are in `docs/bench-results/2026-12-31-v100-claude-fixes-run10/`.
+
+- **E25 (branch-free softmax):** byte-identical, sanitizers clean, 41.95 ms against 44.64 ms at slab 4,096 (about 6.5% faster at
+  every slab). Cumulative: 2.14x over the original 89.7 ms. The tensor pipe reached 52.5% active.
+- **Early K (E23b) does not fit 4 warps:** 2 and 3 chunks spilled, and all 6 with `PV_TILES=2` was 5.8% slower than head. The
+  4-warp kernel has no registers to spare.
+- **What remains:**
+  - The load of each K tile at the top of the loop: 13% of samples, and its stores waiting on their own loads are still the top
+    instruction (5.4%).
+  - QK's MMAs waiting on the 6 Q k-steps that come from global memory: about 4.5%. Each 4-warp block re-reads 24 KB of them
+    every key tile. Two blocks need 48 KB, more than the 32 KB of L1 left beside the shared memory, and K/V stream through the
+    same L1. So Q effectively comes from L2 every tile.
+  - Instruction cache misses (`no_inst`) about 7%: the unrolled loop body is about 3,500 SASS instructions.
+
+### What is new
+
+This run is a sweep. **The default 4-warp kernel is unchanged from run 10**, so head with 4 warps is also the reference.
+
+| Commit | ID | Change | Expected result |
+| --- | --- | --- | --- |
+| `66c16f3` | - | 8-warp shape: 8 of Q's 12 k-steps in shared memory (was 7), unpadded with a conflict-free XOR swizzle; 90,112 B | byte-identical |
+| `66c16f3` | E26 | `-DL32_MLA_KVCG=1`: K/V tile loads go through L2 only (`ld.global.cg`), leaving L1 to the Q k-steps | byte-identical |
+| `66c16f3` | E27 | `-DL32_MLA_ILV4=1`: the 8-warp QK interleave (no two dependent MMAs back to back) on 4 warps; 16 more registers during QK | byte-identical |
+
+The 8-warp shape (`STRATA_L32_MLA_WARPS70=8`) now has two reasons to be faster than in run 5:
+
+- each thread's share of a K/V tile is half the 4-warp share, so the K prefetch (`-DL32_MLA_KPREF8=1`, which spilled 8 bytes in run
+  5) may fit;
+- the loop-top load latency, which nothing overlaps, is paid once per tile for 128 rows instead of 64.
+
+It also has one more Q k-step in shared memory. Against it: one block per SM, so nothing covers a barrier wait (run 5: 1-3% slower).
+
+### Builds
+
+| Build directory | Flags added to `CMAKE_CUDA_FLAGS` | Kernels that must have STACK 0 |
+| --- | --- | --- |
+| `build-ling32` (head) | none | `<4, false>` and `<8, false>` |
+| `build-ling32-kpref8` | `-DL32_MLA_KPREF8=1` | `<8, false>` |
+| `build-ling32-kvcg` | `-DL32_MLA_KVCG=1` | `<4, false>` and `<8, false>` |
+| `build-ling32-ilv4` | `-DL32_MLA_ILV4=1` | `<4, false>` |
+
+Build head as in section 5 and each sweep tree as in section 21. No control tree is needed: head with 4 warps is run 10's code. Its
+`<4, false>` resource line should read 255 / STACK 0, and its bench should match run 10's head to within the usual session drift.
+
+**Spill gate:** drop any bench line below whose kernel shows STACK above 0 in its build, and list it in the README.
+
+### Steps
+
+```sh
+G=docs/bench-results/2026-12-30-v100-claude-fixes-run4/results/frag3.bin
+W8="env STRATA_L32_MLA_WARPS70=8"
+./build-ling32/ling32_mla_exp_test             check $G 2>&1 | tee results/head-w4-check.txt
+$W8 ./build-ling32/ling32_mla_exp_test         check $G 2>&1 | tee results/head-w8-check.txt
+STRATA_L32_MLA_FRAG=0   ./build-ling32/ling32_mla_exp_test 2>&1 | tee results/head-staged-parity.txt
+STRATA_L32_MLA_SPLITX=1 ./build-ling32/ling32_mla_exp_test 2>&1 | tee results/head-splitx-parity.txt
+$W8 ./build-ling32-kpref8/ling32_mla_exp_test  check $G 2>&1 | tee results/kpref8-w8-check.txt
+./build-ling32-kvcg/ling32_mla_exp_test        check $G 2>&1 | tee results/kvcg-w4-check.txt
+$W8 ./build-ling32-kvcg/ling32_mla_exp_test    check $G 2>&1 | tee results/kvcg-w8-check.txt
+./build-ling32-ilv4/ling32_mla_exp_test        check $G 2>&1 | tee results/ilv4-w4-check.txt
+for round in 1 2 3; do
+  echo "=== head-w4 round $round";   ./build-ling32/ling32_mla_exp_test bench-only
+  echo "=== head-w8 round $round";   $W8 ./build-ling32/ling32_mla_exp_test bench-only
+  echo "=== kpref8-w8 round $round"; $W8 ./build-ling32-kpref8/ling32_mla_exp_test bench-only
+  echo "=== kvcg-w4 round $round";   ./build-ling32-kvcg/ling32_mla_exp_test bench-only
+  echo "=== kvcg-w8 round $round";   $W8 ./build-ling32-kvcg/ling32_mla_exp_test bench-only
+  echo "=== ilv4-w4 round $round";   ./build-ling32-ilv4/ling32_mla_exp_test bench-only
+done 2>&1 | tee results/bench-run11.txt
+```
+
+(On Windows PowerShell, set `$env:STRATA_L32_MLA_WARPS70='8'` before each 8-warp line and remove it afterwards, as in run 5.)
+
+If time is short, drop the `ilv4` build and its lines first.
+
+Then:
+
+- racecheck, synccheck and memcheck on head with 4 warps **and with 8 warps** (section 7). The 8-warp Q tiles changed layout. Run
+  racecheck on the fastest sweep build too, if it beats head-w4;
+- Nsight Compute on the **fastest line at slab 4,096** that passed the spill gate (with `STRATA_L32_MLA_WARPS70=8` set when it is an
+  8-warp line; the kernel name is then `mla_exp_attn70_kernel<8, false>`): the metric script as `<line>-metrics.csv`, plus
+  `<line>.ncu-rep` and `<line>-source.csv`.
+
+### Pass criteria for run 11
+
+1. stderr for head with 8 warps shows `8 warps x 1 block / SM, 90112 B shared`; with 4 warps `4 warps x 2 blocks / SM, 49152 B
+   shared`.
+2. Every check file: every line `ok`, including the byte-identical lines.
+3. `head-staged-parity.txt` passes. `head-splitx-parity.txt`: tolerance lines pass.
+4. Racecheck 0 hazards on both shapes; synccheck and memcheck 0 errors.
+5. head `<4, false>` and `<8, false>`: STACK 0.
+6. The bench table: one column per line. Nothing has to win. The point is to find out which, if any, of these beats head-w4.
+
+### What to send back
+
+Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run11/`:
+
+- every build log and resources file (mark anything the spill gate dropped);
+- the check, parity and sanitizer files;
+- `bench-run11.txt`;
+- the metrics CSV, `.ncu-rep` and source CSV of the profiled line.
+
+Add a short README in the section 11 format, with the bench as a table of medians per line and slab.
