@@ -38,9 +38,13 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 > **Eighth run:** with run 7's layout maps, E11 builds P in registers and E21 removes shared-memory bank conflicts
 > (`2ebbdff`). See **section 19**.
 >
-> **Ninth run (current):** run 8 was exact and about 6% faster. E22, E23 and E24 (`a065614`) unpad and swizzle the K and Q
+> **Ninth run:** run 8 was exact and about 6% faster. E22, E23 and E24 (`a065614`) unpad and swizzle the K and Q
 > tiles (one more Q k-step fits in shared memory), move K's global loads ahead of the end-of-tile barrier and batch the
-> per-block copies. All must be byte-identical. Follow **section 20**.
+> per-block copies. See **section 20**.
+>
+> **Tenth run (current):** run 9's E23 spilled, so the head ran without it. E25 (`1f8e439`) removes the per-element branches
+> from the softmax, and E23b makes the early K load partial, swept over three builds. All must be byte-identical. Follow
+> **section 21**.
 
 ## 1. What is on the branch
 
@@ -75,6 +79,7 @@ Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to th
 | `16bddfd` | E20 | Q tiles hold k-steps 0 .. 4 (were 7 .. 11), so QK starts with shared-memory MMAs; test `layout` mode dumps the WMMA fragment maps | identical |
 | `2ebbdff` | E11 + E21 | P built in registers by shuffles, O token-major, V stride 144 (conflict-free); Q tile rows 8-15 rotated and loaded by hand; probe checks the matrix_a map; `-DL32_MLA_PREG=0` / `-DL32_MLA_QSWZ=0` fall back | identical expected (E11 swaps MMA operand roles: see section 19) |
 | `a065614` | E22 + E23 + E24 | unpadded XOR-swizzled K and Q tiles, K fragments loaded by hand, 6 Q k-steps in shared memory (49,152 B); K(j + 1) loads issued before the end-of-tile barrier; per-block copies batched; probe checks the matrix_b map; `-DL32_MLA_KSWZ=0` / `-DL32_MLA_KEARLY=0` fall back | identical |
+| `1f8e439` | E25 + E23b | branch-free online softmax (one warp-uniform mask branch per tile, unconditional `expf`); `-DL32_MLA_KEARLY=N` loads N of 6 K chunks early (default 0: E23 spilled in run 9) | identical |
 
 ## 2. Requirements
 
@@ -1303,5 +1308,99 @@ Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run9/`:
 - the check, parity and sanitizer files;
 - `bench-run9.txt`;
 - `head-metrics.csv`, `head.ncu-rep` and `head-source.csv`.
+
+Add a short README in the section 11 format.
+
+## 21. Tenth run: branch-free softmax (E25) and a sweep of partial early K loads (E23b)
+
+### What run 9 found
+
+Results are in `docs/bench-results/2026-12-31-v100-claude-fixes-run9/`.
+
+- **E23 spilled.** With all of K(j + 1) held in registers, `<4, false>` went to STACK 136 and ran about 35% slower. The
+  `-DL32_MLA_KEARLY=0` build became the head, as section 20 planned.
+- **E22 + E24 (the head):** byte-identical, sanitizers clean, 2 blocks per SM at 49,152 B. Shared-load bank conflicts fell from
+  3.5 million to 0.4 million, and long-scoreboard stalls fell from 13.3% to 9.6%. Speed: 1.4% faster at slab 1,024, level at 2,048,
+  0.4% slower at 4,096 (within session noise).
+- **Why the stall reduction didn't show up as speed.** The per-instruction export shows that the online softmax compiles into a
+  real branch around every score element's `expf`. Run 9's compiler also branched per element on the causal mask. The branch
+  instructions (BSSY, BSYNC, BMOV, BRA and the FSETP feeding them) held about 7% of stall samples, plus 2.3% branch-resolving. The
+  loop-top K stores still wait on their own loads (the top instruction, 3.95%).
+
+### What is new
+
+| Commit | ID | Change | Expected result |
+| --- | --- | --- | --- |
+| `1f8e439` | E25 | softmax without per-element branches: the causal mask is one warp-uniform branch per tile around a select loop, and `expf` runs unconditionally (`expf(-inf)` is +0, which is what the guarded form stored) | byte-identical |
+| `1f8e439` | E23b | `-DL32_MLA_KEARLY=N` loads only the first N of each thread's 6 K chunks per plane early (8 registers each); the rest load at the top of the tile as before. **Default 0**, which is run 9's head | byte-identical at every N |
+
+### Builds
+
+| Build directory | Flags added to `CMAKE_CUDA_FLAGS` | Used for |
+| --- | --- | --- |
+| `build-ling32` (head) | none | E25 alone on top of run 9's head |
+| `build-ling32-kearly2` | `-DL32_MLA_KEARLY=2` | 2 chunks early (16 registers) |
+| `build-ling32-kearly3` | `-DL32_MLA_KEARLY=3` | 3 chunks early (24 registers) |
+| `build-ling32-kearly6pv2` | `-DL32_MLA_KEARLY=6 -DL32_MLA_PV_TILES=2` | all of K early, with half as many P·V accumulators live in the last pass |
+| `../strata-run4/build-ling32` at `a065614` | `-DL32_MLA_KEARLY=0` | control: run 9's head, same session |
+
+```sh
+git -C . pull
+git -C ../strata-run4 checkout -q a065614
+cmake -S ../strata-run4/engine/src/ling32 -B ../strata-run4/build-ling32 -DCMAKE_BUILD_TYPE=Release -DLING32_CUDA=ON \
+      -DLING32_CUDA_ARCH=70 -DCMAKE_CUDA_FLAGS="-Xptxas -v -DL32_MLA_KEARLY=0"
+cmake --build ../strata-run4/build-ling32 --target ling32_mla_exp_test -j 2>&1 | tee results/run9-build.log
+```
+
+Build head as in section 5. Build each sweep tree the same way as the control above, into its own directory, with its flags, and
+tee each log to `results/<name>-build.log`.
+
+**Spill gate.** Read the `<4, false>` line in each sweep build log. **Leave out of every later step any sweep build where
+`<4, false>` shows STACK above 0**, and list them in the README. If all three spill, run the steps below with head and the
+control only.
+
+### Steps
+
+```sh
+G=docs/bench-results/2026-12-30-v100-claude-fixes-run4/results/frag3.bin
+./build-ling32/ling32_mla_exp_test                          check $G 2>&1 | tee results/head-w4-check.txt
+STRATA_L32_MLA_WARPS70=8 ./build-ling32/ling32_mla_exp_test check $G 2>&1 | tee results/head-w8-check.txt
+STRATA_L32_MLA_FRAG=0    ./build-ling32/ling32_mla_exp_test           2>&1 | tee results/head-staged-parity.txt
+STRATA_L32_MLA_SPLITX=1  ./build-ling32/ling32_mla_exp_test           2>&1 | tee results/head-splitx-parity.txt
+# each sweep build that passed the spill gate (NAME = kearly2, kearly3, kearly6pv2):
+./build-ling32-NAME/ling32_mla_exp_test check $G 2>&1 | tee results/NAME-check.txt
+for round in 1 2 3; do
+  echo "=== run9 round $round"; ../strata-run4/build-ling32/ling32_mla_exp_test bench-only
+  echo "=== head round $round"; ./build-ling32/ling32_mla_exp_test bench-only
+  # one line per sweep build that passed the spill gate:
+  echo "=== NAME round $round"; ./build-ling32-NAME/ling32_mla_exp_test bench-only
+done 2>&1 | tee results/bench-run10.txt
+```
+
+Then:
+
+- racecheck, synccheck and memcheck on head (section 7). If a sweep build beats head in the bench, run racecheck on that build too
+  (its K stores come from registers loaded before the barrier);
+- Nsight Compute on the **fastest** build at slab 4,096 that passed the spill gate (head if none beats it): the metric script as
+  `<name>-metrics.csv`, plus `<name>.ncu-rep` and `<name>-source.csv`. Say in the README which build it was.
+
+### Pass criteria for run 10
+
+1. stderr shows `fragment kernel (accumulator layout probe ok, 4 warps x 2 blocks / SM, 49152 B shared)`.
+2. Every check file: every line `ok`, including the byte-identical lines. A byte difference is a bug.
+3. `head-staged-parity.txt` passes. `head-splitx-parity.txt`: tolerance lines pass.
+4. Racecheck 0 hazards; synccheck and memcheck 0 errors.
+5. Head build: `<4, false>` STACK 0.
+6. Bench: head faster than the run 9 control at every slab (E25 alone). The sweep columns show whether any early-K count pays.
+7. Profile: no BSSY / BSYNC blocks around the softmax `expf`s in the source export; fewer `branch_resolving` and `no_inst` samples.
+
+### What to send back
+
+Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run10/`:
+
+- every build log and the resources for each build (mark the ones the spill gate dropped);
+- the check, parity and sanitizer files;
+- `bench-run10.txt`;
+- the metrics CSV, `.ncu-rep` and source CSV of the profiled build.
 
 Add a short README in the section 11 format.
