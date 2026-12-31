@@ -3,7 +3,7 @@
 - GPU (model, VRAM, SXM2 / PCIe): Tesla V100-SXM2-32GB, 32 GB, SXM2 (80 SMs), nothing else running on it
 - Driver / CUDA toolkit / host compiler / Nsight Compute version: 576.57 / 12.8.93 / MSVC 19.44 (VS 2022 BuildTools) / Nsight Compute 2025.1.0.14, compute-sanitizer 12.8.55
 - Clocks locked at: SM 1455 MHz (still locked from run 12's session)
-- Head commit tested (git rev-parse --short HEAD): 9eb6f89 (E33-E36: no 8-warp interleave by default, half-SM shape rule, dim-major V, prologue overlap, base-2 softmax, late K/V)
+- Head commit tested (git rev-parse --short HEAD): 76a733265 — E33-E36 landed at 9eb6f89; 76a733265 arrived mid-session (E35 restricted to 8 warps only: the 4-warp E35 spilled STACK 32/52 and two blocks/SM already cover its prologue). prolog/exact/all were rebuilt at the new tip and their checks and the small-chunk bench re-run; the 8-warp paths the main bench measures were unchanged.
 - Trees: head = `build-ling32`; control = `../strata-run4` at 262d58c with `-DL32_MLA_ILV8=0` (run 12's winner); 11 sweep trees. Golden: `docs/bench-results/2026-12-30-v100-claude-fixes-run4/results/frag3.bin`; candidate golden written: `results/frag13-exp2.bin`.
 
 ## mma884 (raw-MMA layout, criterion 2)
@@ -15,20 +15,21 @@ Both small-integer lines ok (WMMA 16x16x16 exact; raw m8n8k4 maps exact). **k or
 | head | 255 / **STACK 0** (criterion 8 met) | 255 / **STACK 0** |
 | control (262d58c+ILV8=0) | 255 / 0 | 255 / 0 |
 | vt | 255 / 0 | 255 / 0 |
-| prolog | 255 / STACK 36 | 255 / 0 |
+| prolog | 255 / **STACK 0** (76a733265) | 255 / 0 |
 | exp2 | 255 / 0 | 255 / 0 |
 | kvcg | 255 / 0 | 255 / 0 |
 | kvsep | 255 / 0 | 255 / STACK 44 |
 | **kvsepl1** | 255 / 0 | 255 / **STACK 0** (E36 fixed E30's spill) |
 | kvsepl2 | 255 / 0 | 255 / 0 |
 | kvsepvt | 255 / 0 | 255 / STACK 44 |
-| exact | 255 / STACK 52 | 255 / 0 |
-| all | 255 / STACK 36 | 255 / 0 |
+| exact | 255 / **STACK 0** (76a733265) | 255 / 0 |
+| all | 255 / **STACK 0** (76a733265) | 255 / 0 |
 | kvsepall | 255 / 0 | 255 / STACK 52 |
 
 ## Exactness
-- head-auto/w4/w8 + vt, prolog, kvcg, exact (w4+w8) + kvsep, kvsepl1, kvsepl2, kvsepvt, kvsepall (w8): **all PASS (0 failures)** vs frag3.bin — every byte-identical line ok; **vt kept bits**, so E33 needed no re-baseline.
+- head-auto/w4/w8 + vt, prolog, kvcg, exact (w4+w8, re-run on the rebuilt trees) + kvsep, kvsepl1, kvsepl2, kvsepvt, kvsepall (w8): **all PASS (0 failures)** vs frag3.bin — every byte-identical line ok; **vt kept bits**, so E33 needed no re-baseline.
 - head-staged-parity / head-splitx-parity: PASS (0 failures).
+- `all` vs frag3.bin: exactly the 7 byte-identical lines FAIL, tolerance ok — E34's ULP-level change, by design (criterion 5 wording); it passes against the candidate.
 - E34 compare vs frag3.bin: 7 tolerance lines ok, PASS (0 failures); distances below.
 - Candidate golden `frag13-exp2.bin` written (exp2 w4 `golden`); exp2-w8, all-w4, all-w8 check against it: **PASS (0 failures)** — every shape/switch combo gives the same bits.
 
@@ -76,11 +77,11 @@ Head matches control-w8 within drift (criterion 9). Winner: **kvsepl1 — 38.40 
 
 The half-SM rule fixes run 12's n=256 mismatch (criterion 10).
 
-## Small chunks — medians of 2
+## Small chunks — medians of 2 (rebuilt trees, 4-warp shape)
 | Line | n=128 | n=512 |
 | --- | ---: | ---: |
-| exact | 12.20 | 17.14 |
-| all | **12.00** | **16.92** |
+| exact | 12.25 | 17.19 |
+| all | **12.09** | **16.96** |
 
 ## Nsight Compute, launch 5, `<8,false>`
 | Counter | kvsepl1 (fastest byte-identical + fastest kvsep*) | all |
