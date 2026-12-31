@@ -2250,7 +2250,7 @@ instructions, same count, a few dozen reordered). This run re-checks the final b
 | Build directory | Flags added to `CMAKE_CUDA_FLAGS` | What it measures |
 | --- | --- | --- |
 | `build-ling32` (head) | none | **the final default** (E30 + E36 + E38) |
-| `build-ling32-exp2` | `-DL32_MLA_EXP2=1` | the final default plus E34, the candidate default if the new golden file is approved |
+| `build-ling32-exp2` | `-DL32_MLA_EXP2=1` | the final default plus E34, which stays an opt-in switch (the owner's decision): this verifies the switch |
 | `../strata-run4/build-ling32` at `a9d04e1` | none | control: run 14's head |
 
 ```sh

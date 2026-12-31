@@ -46,11 +46,11 @@ session.
 | 13 | separate K and V regions with V loads issued late (E30 + E36), the 8-warp default from run 14 | 38.4 | -2.7% | 2.33x |
 | 14 | E30 + E36 as the default (38.19 ms, same as control); ping-pong warp groups (E37) slower in every variant; no self-shuffles in the P build (E38), the default from run 15 | 38.1 | -0.3% | 2.35x |
 
-**Base-2 softmax (E34, `-DL32_MLA_EXP2=1`), not yet on:** 37.39 ms in run 14 (-2.1% against the 38.19 ms default; 2.40x against
+**Base-2 softmax (E34, `-DL32_MLA_EXP2=1`), an opt-in switch:** 37.39 ms in run 14 (-2.1% against the 38.19 ms default; 2.40x against
 the base). It moves output bits by rounding only (at most 3.6e-7 absolute, inside the 2e-5 tolerance). In runs 13 and 14 every
 shape and switch combination gave the same new bits, byte for byte, as the candidate golden file
-(`docs/bench-results/2026-12-31-v100-claude-fixes-run13/results/frag13-exp2.bin`). It stays off until the owner approves that file
-as the new golden.
+(`docs/bench-results/2026-12-31-v100-claude-fixes-run13/results/frag13-exp2.bin`). The owner chose to keep it as a switch
+(2027-01-01), so the default stays bit-identical to run 4. Builds that turn it on are checked against the candidate file.
 
 ### What changed and why
 
@@ -119,7 +119,7 @@ All of these except E37 stay available as build switches. They are documented in
 
 - **Run 15 is the final build.** It has no sweep: the default (E30 + E36 + E38) and the same build with `exp2` get the full
   check, sanitizer, bench and profile pass. Run 15's numbers become the final figures here.
-- The `exp2` softmax becomes the default only with the owner's OK to make `frag13-exp2.bin` the golden file.
+- The `exp2` softmax stays an opt-in switch (owner's decision); run 15 still gives it the full pass, so the switch is verified.
 - Not planned: a raw `mma.m8n8k4` rewrite. Run 13 showed raw m8n8k4 in k order 0-3 reproduces WMMA bit for bit, so it is
   possible without moving bits, but it is a large rewrite with an uncertain gain.
 
