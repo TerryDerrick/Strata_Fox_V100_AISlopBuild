@@ -903,14 +903,16 @@ constexpr int kOSLd = kVD + 4;
 #ifndef L32_MLA_KSWZ
 #define L32_MLA_KSWZ 1
 #endif
-// E23: the global loads of K(j + 1) are issued right after the last P.V(j) MMAs, before the closing barrier, and stored at the top of
-// tile j + 1 (run 8: the K stores at the loop top waited on their own loads, ~4.3% of stall samples, plus ~1.6% lg throttle, with
-// nothing to overlap them).  Their latency now overlaps the last P.V pass's drain and accumulation and the barrier.  K(0) is loaded
-// with V(0) before the loop.  48 registers per thread at 4 warps, live from the last P.V pass to the next loop top only.
-// -DL32_MLA_KEARLY=0 loads K at the loop top (the C4a order of runs 2-8).
+// E23 (E23b since run 9): the global loads of the first L32_MLA_KEARLY of each thread's K(j + 1) chunks per plane (4 warps: 0..6) are
+// issued right after the last P.V(j) MMAs, before the closing barrier, and stored at the top of tile j + 1 (run 8: the K stores at the
+// loop top waited on their own loads, ~4.3% of stall samples, plus ~1.6% lg throttle, with nothing to overlap them).  The other chunks
+// are loaded at the loop top as before (C4a).  Each early chunk costs 8 registers (hi + lo) from the last P.V pass to the next loop
+// top.  Run 9: all 6 (48 registers) spilled <4, false> (STACK 136, ~35% slower), so the default is 0 (run 9's head) and run 10 sweeps
+// smaller counts.  The early chunks of K(0) are loaded with V(0) before the loop.
 #ifndef L32_MLA_KEARLY
-#define L32_MLA_KEARLY 1
+#define L32_MLA_KEARLY 0
 #endif
+static_assert(L32_MLA_KEARLY >= 0, "L32_MLA_KEARLY counts K chunks per plane per thread (0 = all at the loop top)");
 constexpr bool kPreg70 = L32_MLA_PREG != 0;
 constexpr int kVS70 = kPreg70 ? kVD + 16 : kVS;   // V row stride (halves) in the fragment kernel: 288 B = 72 words, 8 mod 32
 constexpr int kKS70 = L32_MLA_KSWZ ? kQK : kKS;   // K row stride (halves) in the fragment kernel (E22)
@@ -929,8 +931,10 @@ struct Attn70 {
     static constexpr size_t kSmem = kRegionA + kQTileBytes + kCorrBytes;   // 4 warps 49,152 B (E22); 8 warps 86,016 B
     static constexpr int kVPer = kBK * 16 / (32 * WARPS), kKPer = kBK * 24 / (32 * WARPS);   // 16 B chunks per thread per plane
     static constexpr bool kPrefK = WARPS == 8 && L32_MLA_KPREF8 != 0;   // K through registers one tile ahead
-    static constexpr bool kKEarly = !kPrefK && L32_MLA_KEARLY != 0;     // E23: K(j + 1) issued after the last P.V(j) MMAs
-    static constexpr bool kKReg = kPrefK || kKEarly;                    // K goes through rk_ / rl_ (else ld_k at the loop top)
+    // K chunks per plane per thread that reach shared memory through rk_ / rl_ (loaded during the previous tile); the rest are loaded at
+    // the loop top.  kPrefK: all, issued after sts_v.  E23b: L32_MLA_KEARLY of them, issued after the last P.V MMAs.
+    static constexpr int kKE = kPrefK ? kKPer : (L32_MLA_KEARLY < kKPer ? L32_MLA_KEARLY : kKPer);
+    static constexpr bool kKEarly = !kPrefK && kKE > 0;
     static constexpr bool kIlv = WARPS == 8;   // QK: both key tiles' B fragments first, then the MMAs interleaved across accumulators
     static constexpr bool kOStage = kRegionA + kQTileBytes >= static_cast<size_t>(WARPS) * 16 * kOSLd * sizeof(float);   // E19
 };
@@ -1040,8 +1044,8 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
         }
     }   // visible to the warp's loads after the first __syncthreads of the tile loop
 
-    // V through registers one tile ahead; K through registers issued after the previous tile's P.V MMAs (E23, kKEarly), or (8 warps,
-    // kPrefK) one tile ahead like V, or with all loads issued before the stores at the loop top (C4a, -DL32_MLA_KEARLY=0)
+    // V through registers one tile ahead.  K: chunks 0 .. kKE-1 through registers loaded during the previous tile (E23b after its P.V
+    // MMAs, or with kPrefK after sts_v), chunks kKE .. kKPer-1 with all loads issued before the stores at the loop top (C4a)
     uint4 rv_[kVPer], rw_[kVPer];
     auto ldg_v = [&](int j) {
         const size_t b = (static_cast<size_t>(h) * S + kBK * j) * kVD;
@@ -1060,29 +1064,22 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
             *reinterpret_cast<uint4*>(Vl + r * kVS70 + c * 8) = rw_[k];
         }
     };
-    uint4 rk_[C::kKReg ? kKPer : 1], rl_[C::kKReg ? kKPer : 1];   // kPrefK / kKEarly: K(j + 1) in flight across the end of tile j
-    auto ldg_k = [&](int j) {
+    constexpr int kKE = C::kKE;
+    uint4 rk_[kKE > 0 ? kKE : 1], rl_[kKE > 0 ? kKE : 1];   // K(j + 1)'s first kKE chunks, in flight across the end of tile j
+    auto ldg_k = [&](int j) {   // chunks 0 .. kKE-1 into registers
         const size_t b = (static_cast<size_t>(h) * S + kBK * j) * kQK;
 #pragma unroll
-        for (int k = 0; k < (C::kKReg ? kKPer : 0); ++k) {
+        for (int k = 0; k < kKE; ++k) {
             const int u = tid + 32 * WARPS * k, r = u / 24, c = u - r * 24;
             rk_[k] = *reinterpret_cast<const uint4*>(Khi + b + static_cast<size_t>(r) * kQK + c * 8);
             rl_[k] = *reinterpret_cast<const uint4*>(Klo + b + static_cast<size_t>(r) * kQK + c * 8);
         }
     };
-    auto sts_k = [&]() {
-#pragma unroll
-        for (int k = 0; k < (C::kKReg ? kKPer : 0); ++k) {
-            const int u = tid + 32 * WARPS * k, r = u / 24, c = u - r * 24;
-            *reinterpret_cast<uint4*>(Ks + r * kKS70 + 8 * kchunk(r, c)) = rk_[k];
-            *reinterpret_cast<uint4*>(Kl + r * kKS70 + 8 * kchunk(r, c)) = rl_[k];
-        }
-    };
-    auto ld_k = [&](int j) {
+    auto ld_k = [&](int j) {   // loop top: chunks kKE .. kKPer-1 from global (all issued first), then every chunk into shared memory
         const size_t b = (static_cast<size_t>(h) * S + kBK * j) * kQK;
         uint4 kh[kKPer], kl[kKPer];
 #pragma unroll
-        for (int k = 0; k < kKPer; ++k) {
+        for (int k = kKE; k < kKPer; ++k) {
             const int u = tid + 32 * WARPS * k, r = u / 24, c = u - r * 24;
             kh[k] = *reinterpret_cast<const uint4*>(Khi + b + static_cast<size_t>(r) * kQK + c * 8);
             kl[k] = *reinterpret_cast<const uint4*>(Klo + b + static_cast<size_t>(r) * kQK + c * 8);
@@ -1090,8 +1087,8 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
 #pragma unroll
         for (int k = 0; k < kKPer; ++k) {
             const int u = tid + 32 * WARPS * k, r = u / 24, c = u - r * 24;
-            *reinterpret_cast<uint4*>(Ks + r * kKS70 + 8 * kchunk(r, c)) = kh[k];
-            *reinterpret_cast<uint4*>(Kl + r * kKS70 + 8 * kchunk(r, c)) = kl[k];
+            *reinterpret_cast<uint4*>(Ks + r * kKS70 + 8 * kchunk(r, c)) = k < kKE ? rk_[k < kKE ? k : 0] : kh[k];
+            *reinterpret_cast<uint4*>(Kl + r * kKS70 + 8 * kchunk(r, c)) = k < kKE ? rl_[k < kKE ? k : 0] : kl[k];
         }
     };
     // QK's K fragment (matrix_b col_major, rows = 16 dims of k-step ks, cols = keys 16 q .. +15).  E22: by hand, the two swizzled chunks
@@ -1108,12 +1105,11 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
         }
     };
     if (ntiles > 0) {
-        if (C::kKReg) ldg_k(0);
+        if (kKE > 0) ldg_k(0);
         ldg_v(0);
     }
     for (int j = 0; j < ntiles; ++j) {
-        if (C::kKReg) sts_k();           // K(j), loaded into registers during the previous tile (or before the loop)
-        else ld_k(j);
+        ld_k(j);                         // K(j): the rest of its chunks from global, then all of it into shared memory
         __syncthreads();                 // K(j) is in shared memory (and, on the first tile, every warp's Q tiles)
 
         // ---- scores of the warp's 16 rows against 32 keys: Q k-steps 0 .. kQSM-1 from the Q tiles, kQSM .. 11 from global (L1 / L2).
@@ -1178,6 +1174,10 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
         }
 
         // ---- online softmax straight from the accumulators (E10): element t of tile q = (row acc_r(lane, t), key 16 q + acc_c(lane, t))
+        // E25: branch-free.  Run 9's SASS had a BSSY / BRA / BSYNC block around every element's mask and every element's expf (up to
+        // 32 per tile; ~7% of stall samples on the branch instructions plus 2.3% branch_resolving).  The mask is now one warp-uniform
+        // branch per tile around a select loop, and p = expf(s - mn) runs unconditionally: expf(-inf) = +0 is what the guarded form
+        // stored, and a row with nothing visible yet (mn = -inf, so every s = -inf) subtracts 0 instead of -inf.  Same bits.
         float s[2][8];
         float mx_a = neg_inf, mx_b = neg_inf;
         const int key_last = kBK * j + kBK - 1;
@@ -1185,16 +1185,23 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
 #pragma unroll
         for (int q = 0; q < 2; ++q)
 #pragma unroll
-            for (int t = 0; t < 8; ++t) {
-                const bool rb = (t & 2) != 0;
-                float v = (wc1[q].x[t] + wcx[q].x[t] * kInv2048) * scale;
-                if (!all_vis) {
+            for (int t = 0; t < 8; ++t) s[q][t] = (wc1[q].x[t] + wcx[q].x[t] * kInv2048) * scale;
+        if (!all_vis) {
+#pragma unroll
+            for (int q = 0; q < 2; ++q)
+#pragma unroll
+                for (int t = 0; t < 8; ++t) {
+                    const bool rb = (t & 2) != 0;
                     const int key_local = kBK * j + 16 * q + acc_c(lane, t);
                     const bool vis = key_local < nk_valid && k0 + key_local <= (rb ? qb_pos : qa_pos) && (rb ? tb : ta) < N;
-                    if (!vis) v = neg_inf;
+                    s[q][t] = vis ? s[q][t] : neg_inf;
                 }
-                s[q][t] = v;
-                if (rb) mx_b = fmaxf(mx_b, v); else mx_a = fmaxf(mx_a, v);
+        }
+#pragma unroll
+        for (int q = 0; q < 2; ++q)
+#pragma unroll
+            for (int t = 0; t < 8; ++t) {
+                if (t & 2) mx_b = fmaxf(mx_b, s[q][t]); else mx_a = fmaxf(mx_a, s[q][t]);
             }
         mx_a = fmaxf(mx_a, __shfl_xor_sync(0xffffffffu, mx_a, 2));
         mx_a = fmaxf(mx_a, __shfl_xor_sync(0xffffffffu, mx_a, 8));
@@ -1205,12 +1212,12 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
         if (mn_a == neg_inf) corr_a = 1.0f; else corr_a = (m_a == neg_inf) ? 0.0f : expf(m_a - mn_a);
         if (mn_b == neg_inf) corr_b = 1.0f; else corr_b = (m_b == neg_inf) ? 0.0f : expf(m_b - mn_b);
         float ps_a = 0.f, ps_b = 0.f;
+        const float mu_a = (mn_a == neg_inf) ? 0.0f : mn_a, mu_b = (mn_b == neg_inf) ? 0.0f : mn_b;   // E25: per row, not per element
 #pragma unroll
         for (int q = 0; q < 2; ++q)
 #pragma unroll
             for (int t = 0; t < 8; ++t) {
-                const float mn = (t & 2) ? mn_b : mn_a;
-                const float p = (mn == neg_inf || s[q][t] == neg_inf) ? 0.0f : expf(s[q][t] - mn);
+                const float p = expf(s[q][t] - ((t & 2) ? mu_b : mu_a));
                 s[q][t] = p;
                 if (t & 2) ps_b += p; else ps_a += p;
             }
@@ -1341,7 +1348,7 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
                     }
                 }
             }
-            // E23: K(j + 1) leaves for registers once the last pass's MMAs are issued (pa / pq and the V fragments are dead by now); it is
+            // E23b: K(j + 1)'s first kKE chunks leave for registers once the last pass's MMAs are issued (pa / pq and the V fragments are dead by now); they are
             // stored at the top of tile j + 1, after the closing barrier
             if (C::kKEarly && f == 8 / kPVT - 1 && j + 1 < ntiles) ldg_k(j + 1);
 #pragma unroll
