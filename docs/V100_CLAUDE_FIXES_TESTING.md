@@ -45,9 +45,13 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 > **Tenth run:** run 9's E23 spilled, so the head ran without it. E25 (`1f8e439`) removes the per-element branches
 > from the softmax, and E23b makes the early K load partial, swept over three builds. See **section 21**.
 >
-> **Eleventh run (current):** run 10 was exact and 6.5% faster. Run 11 is a sweep (`66c16f3`): the 8-warp shape with 8 Q
+> **Eleventh run:** run 10 was exact and 6.5% faster. Run 11 is a sweep (`66c16f3`): the 8-warp shape with 8 Q
 > k-steps in shared memory and an optional K prefetch, L2-only K/V loads (E26) and the 4-warp QK interleave (E27). The default
-> 4-warp kernel is unchanged. Follow **section 22**.
+> 4-warp kernel is unchanged. See **section 22**.
+>
+> **Twelfth run (current):** run 11's 8-warp shape with the K prefetch won by 5.4%, so it is now the default for large chunks
+> (`262d58c`; small chunks keep 4 warps). The run is a large sweep of ten builds: separate K/V regions (2 barriers per tile),
+> partial QK unroll, read-only Q loads and more, plus shape-crossover and slab-size benches. Follow **section 23**.
 
 ## 1. What is on the branch
 
@@ -84,6 +88,7 @@ Base: `fox-v100` at `cec12b6`. One fix per commit, oldest first. IDs refer to th
 | `a065614` | E22 + E23 + E24 | unpadded XOR-swizzled K and Q tiles, K fragments loaded by hand, 6 Q k-steps in shared memory (49,152 B); K(j + 1) loads issued before the end-of-tile barrier; per-block copies batched; probe checks the matrix_b map; `-DL32_MLA_KSWZ=0` / `-DL32_MLA_KEARLY=0` fall back | identical |
 | `1f8e439` | E25 + E23b | branch-free online softmax (one warp-uniform mask branch per tile, unconditional `expf`); `-DL32_MLA_KEARLY=N` loads N of 6 K chunks early (default 0: E23 spilled in run 9) | identical |
 | `66c16f3` | E26 + E27 + 8-warp kQSM 8 | sweep switches: `-DL32_MLA_KVCG=1` (K/V loads L2 only), `-DL32_MLA_ILV4=1` (4-warp QK interleave); the 8-warp shape keeps 8 Q k-steps in shared memory (unpadded, XOR over 8 chunks); 4-warp default unchanged | identical |
+| `262d58c` | E28-E32 | 8 warps + K prefetch by default for large chunks (automatic shape); sweep switches `-DL32_MLA_KVSEP=1` (separate K/V regions, 2 barriers per tile), `-DL32_MLA_QKUNR=n`, `-DL32_MLA_QLDG=1`, `-DL32_MLA_ILV8=0`; test bench options `n=`, `ctx=`, `slabs=` | identical |
 
 ## 2. Requirements
 
@@ -1514,3 +1519,190 @@ Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run11/`:
 - the metrics CSV, `.ncu-rep` and source CSV of the profiled line.
 
 Add a short README in the section 11 format, with the bench as a table of medians per line and slab.
+
+## 23. Twelfth run: 8 warps by default, and a ten-build sweep (E28-E32)
+
+This run is deliberately large: one session covers what would otherwise take four or five runs.
+
+### What run 11 found
+
+Results are in `docs/bench-results/2026-12-31-v100-claude-fixes-run11/`.
+
+- **The 8-warp shape with the K prefetch won:** 39.75 ms against the 4-warp head's 42.00 ms at slab 4,096 (5.4% faster), and
+  faster at every slab. Exact, sanitizers clean on both shapes. 2.26x over the original 89.7 ms.
+- **Without the prefetch, the 8-warp build spilled** (STACK 16) while the prefetch build did not. L2-only K/V loads (E26) and the 4-warp
+  interleave (E27) changed nothing measurable.
+- **The 8-warp profile:**
+  - long-scoreboard fell to 5.6% and `no_inst` to 3.4% (they were the 4-warp shape's two biggest costs);
+  - **barriers 5.9%**: each tile has 4 barriers because K and V share one region, and with one block per SM nothing covers
+    the waits;
+  - **load-queue throttle 6.3%**: half on the global Q k-steps, half on the 10-load K/V prefetch burst;
+  - the once-per-block prologue (O state, Q tiles) is about 9% at slab 1,024, uncovered for the same reason.
+
+### What is new (commit `262d58c`)
+
+**Defaults:**
+
+| ID | Change |
+| --- | --- |
+| - | `L32_MLA_KPREF8` is now 1 |
+| E28 | the shape is picked per call. 8 warps when the 128-row blocks give every SM at least one block (`(round128(N) / 128) x H >= SM count`), else 4 warps. At the bench's N = 2048, H = 32 that is 512 blocks: 8 warps. `STRATA_L32_MLA_WARPS70=4` or `8` still forces a shape. |
+| - | the stderr line now reports both shapes' occupancy and the mode (`shape auto`, or `4 (forced)` / `8 (forced)`) |
+| - | test: `bench-only` takes `n=<tokens>`, `ctx=<context>` (default 16384) and `slabs=<a,b,...>` |
+
+**Switches for the sweep (all byte-identical):**
+
+| ID | Flag | Change |
+| --- | --- | --- |
+| E30 | `-DL32_MLA_KVSEP=1` | 8 warps: K and V in separate regions. K(j + 1) and V(j + 1) are loaded after the softmax of tile j, fly during P·V, and are stored after the closing barrier: **2 barriers per tile instead of 4**, and nothing prefetched is held through QK. Q keeps 6 k-steps in shared memory instead of 8 (92,160 B). |
+| E29 | `-DL32_MLA_QKUNR=n` | QK's k-step loops unrolled n at a time instead of fully (smaller code, fewer instruction-cache misses) |
+| E31 | `-DL32_MLA_QLDG=1` | the global Q k-steps loaded by hand through the read-only path instead of `load_matrix_sync` |
+| E32 | `-DL32_MLA_ILV8=0` | no QK interleave on 8 warps |
+| E26 | `-DL32_MLA_KVCG=1` | (run 11) L2-only K/V loads, now on the 8-warp shape with the prefetch |
+| - | `-DL32_MLA_QSM8=6` | 8 warps with 6 Q k-steps in shared memory and no KVSEP: separates E30's barrier gain from its Q cost |
+| - | `-DL32_MLA_PV_TILES=2` | P·V with 2 output tiles per pass on 8 warps (more registers free, fewer MMA chains) |
+
+The 4-warp idea E28 from my earlier note ("V loaded later") is dropped. It only freed registers on 4 warps, which now only run
+short chunks.
+
+### Builds
+
+Eleven trees. All but the control are this tip with different flags:
+
+| Build directory | Flags added to `CMAKE_CUDA_FLAGS` | Kernels that must have STACK 0 |
+| --- | --- | --- |
+| `build-ling32` (head) | none | `<4, false>` and `<8, false>` |
+| `../strata-run4/build-ling32` at `66c16f3` | `-DL32_MLA_KPREF8=1` | `<8, false>` (control: run 11's winner) |
+| `build-ling32-kvsep` | `-DL32_MLA_KVSEP=1` | `<8, false>` |
+| `build-ling32-qsm6` | `-DL32_MLA_QSM8=6` | `<8, false>` |
+| `build-ling32-kvcg` | `-DL32_MLA_KVCG=1` | `<8, false>` |
+| `build-ling32-noilv8` | `-DL32_MLA_ILV8=0` | `<8, false>` |
+| `build-ling32-qku2` | `-DL32_MLA_QKUNR=2` | `<4, false>` and `<8, false>` |
+| `build-ling32-qku4` | `-DL32_MLA_QKUNR=4` | `<4, false>` and `<8, false>` |
+| `build-ling32-qldg` | `-DL32_MLA_QLDG=1` | `<4, false>` and `<8, false>` |
+| `build-ling32-pv2` | `-DL32_MLA_PV_TILES=2` | `<8, false>` |
+| `build-ling32-combo` | `-DL32_MLA_KVSEP=1 -DL32_MLA_KVCG=1 -DL32_MLA_QLDG=1` | `<8, false>` |
+
+```sh
+git -C . pull
+git -C ../strata-run4 checkout -q 66c16f3
+cmake -S ../strata-run4/engine/src/ling32 -B ../strata-run4/build-ling32 -DCMAKE_BUILD_TYPE=Release -DLING32_CUDA=ON \
+      -DLING32_CUDA_ARCH=70 -DCMAKE_CUDA_FLAGS="-Xptxas -v -DL32_MLA_KPREF8=1"
+cmake --build ../strata-run4/build-ling32 --target ling32_mla_exp_test -j 2>&1 | tee results/control-build.log
+# head as in section 5, then each sweep tree:
+build() {   # build <name> "<flags>"
+  cmake -S engine/src/ling32 -B build-ling32-$1 -DCMAKE_BUILD_TYPE=Release -DLING32_CUDA=ON -DLING32_CUDA_ARCH=70 \
+        -DCMAKE_CUDA_FLAGS="-Xptxas -v $2"
+  cmake --build build-ling32-$1 --target ling32_mla_exp_test -j 2>&1 | tee results/$1-build.log
+}
+build kvsep  "-DL32_MLA_KVSEP=1"
+build qsm6   "-DL32_MLA_QSM8=6"
+build kvcg   "-DL32_MLA_KVCG=1"
+build noilv8 "-DL32_MLA_ILV8=0"
+build qku2   "-DL32_MLA_QKUNR=2"
+build qku4   "-DL32_MLA_QKUNR=4"
+build qldg   "-DL32_MLA_QLDG=1"
+build pv2    "-DL32_MLA_PV_TILES=2"
+build combo  "-DL32_MLA_KVSEP=1 -DL32_MLA_KVCG=1 -DL32_MLA_QLDG=1"
+```
+
+**Spill gate:** a build whose required kernels show STACK above 0 is left out of every later step. List it in the README with its
+STACK numbers. If head's `<8, false>` spills, stop and send the build logs: the default would then be wrong.
+
+### Steps
+
+Exactness. At the parity cases' sizes the automatic rule picks 4 warps for most cases, so the 8-warp code is checked with the shape
+forced:
+
+```sh
+G=docs/bench-results/2026-12-30-v100-claude-fixes-run4/results/frag3.bin
+W4="env STRATA_L32_MLA_WARPS70=4"; W8="env STRATA_L32_MLA_WARPS70=8"
+./build-ling32/ling32_mla_exp_test     check $G 2>&1 | tee results/head-auto-check.txt
+$W4 ./build-ling32/ling32_mla_exp_test check $G 2>&1 | tee results/head-w4-check.txt
+$W8 ./build-ling32/ling32_mla_exp_test check $G 2>&1 | tee results/head-w8-check.txt
+STRATA_L32_MLA_FRAG=0   ./build-ling32/ling32_mla_exp_test 2>&1 | tee results/head-staged-parity.txt
+STRATA_L32_MLA_SPLITX=1 ./build-ling32/ling32_mla_exp_test 2>&1 | tee results/head-splitx-parity.txt
+for b in kvsep qsm6 kvcg noilv8 qku2 qku4 qldg pv2 combo; do        # skip any build the spill gate dropped
+  $W8 ./build-ling32-$b/ling32_mla_exp_test check $G 2>&1 | tee results/$b-w8-check.txt
+done
+for b in qku2 qku4 qldg; do                                          # these also change the 4-warp kernel
+  $W4 ./build-ling32-$b/ling32_mla_exp_test check $G 2>&1 | tee results/$b-w4-check.txt
+done
+```
+
+Main bench (N = 2048; every sweep line runs the automatic shape, which is 8 warps here):
+
+```sh
+for round in 1 2 3; do
+  echo "=== control-w8 round $round"; $W8 ../strata-run4/build-ling32/ling32_mla_exp_test bench-only
+  echo "=== head round $round";       ./build-ling32/ling32_mla_exp_test bench-only
+  echo "=== head-w4 round $round";    $W4 ./build-ling32/ling32_mla_exp_test bench-only
+  for b in kvsep qsm6 kvcg noilv8 qku2 qku4 qldg pv2 combo; do       # skip dropped builds
+    echo "=== $b round $round"; ./build-ling32-$b/ling32_mla_exp_test bench-only
+  done
+done 2>&1 | tee results/bench-run12.txt
+```
+
+Shape crossover (checks the automatic rule; for H = 32 on 80 SMs it picks 4 warps at n = 128 and 256, and 8 warps at 512 and
+1024):
+
+```sh
+for round in 1 2; do
+  for n in 128 256 512 1024; do
+    echo "=== n=$n w4 round $round"; $W4 ./build-ling32/ling32_mla_exp_test bench-only n=$n slabs=4096
+    echo "=== n=$n w8 round $round"; $W8 ./build-ling32/ling32_mla_exp_test bench-only n=$n slabs=4096
+  done
+done 2>&1 | tee results/bench-run12-n.txt
+```
+
+Slab size (the engine's slab is a setting, `mla_exp_slab`; this shows whether a larger one pays):
+
+```sh
+for round in 1 2; do
+  echo "=== slabs round $round"; ./build-ling32/ling32_mla_exp_test bench-only slabs=2048,4096,8192,16384
+done 2>&1 | tee results/bench-run12-slab.txt
+```
+
+(On Windows PowerShell, set `$env:STRATA_L32_MLA_WARPS70` before a forced line and remove it afterwards, as in runs 5 and 11.)
+
+Sanitizers (section 7): racecheck, synccheck and memcheck on:
+
+- head with `STRATA_L32_MLA_WARPS70=4`;
+- head with `STRATA_L32_MLA_WARPS70=8`;
+- `kvsep` with `STRATA_L32_MLA_WARPS70=8`. **Required**: E30 changes which barriers protect K and V;
+- `combo` with `STRATA_L32_MLA_WARPS70=8`.
+
+Name them `<build>-<w4|w8>-<racecheck|synccheck|memcheck>.txt`.
+
+Nsight Compute (kernel `mla_exp_attn70_kernel<8, false>` for an 8-warp line):
+
+- the **fastest line at slab 4,096**: the metric script as `<line>-metrics.csv`, plus `<line>.ncu-rep` and `<line>-source.csv`;
+- **also `kvsep`, if it is not the fastest**, with the same three files: its barrier counts decide whether E30 is worth
+  developing further.
+
+### Pass criteria for run 12
+
+1. stderr from head: `fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM,
+   90112 B shared; shape auto)`. In `kvsep` and `combo` the 8-warp size reads 92160 B.
+2. Every check file: every line `ok`, including the byte-identical lines.
+3. `head-staged-parity.txt` passes. `head-splitx-parity.txt`: tolerance lines pass.
+4. Every sanitizer file: racecheck 0 hazards, synccheck and memcheck 0 errors.
+5. Head `<4, false>` and `<8, false>` STACK 0.
+6. Bench: `head` matches `control-w8` to within session drift (same code path at N = 2048). The other lines are the sweep: nothing
+   has to win.
+7. Crossover: for each n, which shape is faster, and whether the automatic rule picked it.
+
+### What to send back
+
+Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run12/`:
+
+- every build log and resources file (mark the builds the spill gate dropped);
+- every check, parity and sanitizer file;
+- `bench-run12.txt`, `bench-run12-n.txt`, `bench-run12-slab.txt`;
+- the profile files.
+
+README in the section 11 format. Please include three tables:
+
+- the main bench as medians per line and slab;
+- the crossover as medians per n for w4 and w8;
+- the slab sweep as medians per slab.
