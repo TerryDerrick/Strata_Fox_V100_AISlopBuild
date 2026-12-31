@@ -2328,6 +2328,59 @@ Sanitizers (section 7): racecheck, synccheck and memcheck on head and `exp2`, ea
 Nsight Compute (kernel `mla_exp_attn70_kernel<8, false>`, launch 5 as before): the metric script as `<line>-metrics.csv`, plus
 `<line>.ncu-rep` and `<line>-source.csv`, for head and `exp2`.
 
+### End-to-end model timing
+
+Every number so far times one attention call. This step times the real model: prefill and decode at 2K, 8K and 16K prompt
+tokens, and the GPU time of each prefill split by section (embedding, KDA, MLA projections, **MLA attention**, MoE experts,
+lm_head). That shows what share of a real prefill the MLA attention is, and so how much any further attention work can still gain.
+
+**On a V100 the model does not use the expanded-MLA kernel unless asked.** The runner switches it on by default only on sm_80
+and newer. On sm_70 prefill uses the scalar latent-attention kernel, unless the run passes `--mla-prefill expanded`. The script
+times both, and says how far the outputs move between them (the two forms sum in a different order, so they are not
+bit-identical).
+
+Requirements: the Ling-3.2-Air `.strata` file on the box, and Python 3 (standard library only). Build the runner in both trees
+(the first build of `strata-ling32` compiles the whole engine and takes a while):
+
+```sh
+cmake --build build-ling32      --target strata-ling32 -j 2>&1 | tee results/runner-build.log
+cmake --build build-ling32-exp2 --target strata-ling32 -j 2>&1 | tee results/runner-exp2-build.log
+MODEL=/path/to/Ling-3.2-Air.strata
+python -I engine/tests/ling32/ling32_v100_model_bench.py build-ling32/Release/strata-ling32.exe $MODEL results/model-bench \
+       --alt exp2=build-ling32-exp2/Release/strata-ling32.exe 2>&1 | tee results/model-bench.txt
+```
+
+(The `Release/` directory is MSVC's. A single-config generator puts the runner directly in the build directory.)
+
+What it runs, three legs with two passes each (one model load per pass, six in all):
+
+| Leg | Runner | MLA prefill |
+| --- | --- | --- |
+| `absorbed` | head | the sm_70 default: the scalar latent-attention kernel |
+| `expanded` | head | `--mla-prefill expanded`: the fragment kernel from this work |
+| `exp2` | the `exp2` tree | `--mla-prefill expanded` with the base-2 softmax |
+
+- **Timing pass:** a warm-up prompt, then each length twice (median), each followed by 32 greedy decode steps.
+- **Profile pass:** each length once with `--profile`, with no decode.
+
+Every job dumps its last-position logits, and the script checks them:
+- repeats of a leg must be bit-identical, and the profile pass must match the timing pass;
+- for `expanded` and `exp2` against `absorbed`, it reports the largest logit difference, whether the top token agrees, and how
+  many generated ids agree.
+
+It also checks that the expanded legs printed the fragment-kernel line, so the expanded form really ran.
+
+By default the prompts are pseudo-random token ids, which is fine for timing but routes the experts differently from real text. If
+you have a tokenized text prompt, pass it with `--tokens ids.txt` and it is tiled to each length. If 16K does not fit, use
+`--lens 2048,8192`.
+
+Optional, if Nsight Systems is installed: split the kernel bench's 38 ms by kernel (projection, rope, attention, final merge):
+
+```sh
+nsys profile -o results/bench-nsys --force-overwrite true --stats=true ./build-ling32/ling32_mla_exp_test bench-only slabs=4096 \
+     2>&1 | tee results/bench-nsys.txt
+```
+
 ### Pass criteria for run 15
 
 1. stderr from both builds: `... 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape auto)`.
@@ -2338,6 +2391,9 @@ Nsight Compute (kernel `mla_exp_attn70_kernel<8, false>`, launch 5 as before): t
 6. STACK as in the table (`<4, false>` and `<8, false>` 0). **If either spills, stop and send the build logs.**
 7. Bench: head is at or below the control (expected about 0.25% faster, from E38). `exp2` about 2% below head.
 8. Crossover: at each n, whether `auto` matches the faster shape, for both builds.
+9. Model timing: `summary.md` ends in **PASS** (every leg ran, no NaN, repeats bit-identical, the expanded legs ran the fragment
+   kernel). The top token at each length should agree between `expanded` and `absorbed`. If it does not, report it: it is not a
+   gate, but it matters before the expanded form becomes the sm_70 default.
 
 ### What to send back
 
@@ -2346,7 +2402,10 @@ Put the files in `docs/bench-results/<yyyy-mm-dd>-v100-claude-fixes-run15/`:
 - the three build logs and resources files;
 - every parity, check and sanitizer file;
 - `bench-run15.txt` and `bench-run15-n.txt`;
-- the profile files.
+- the profile files;
+- from `results/model-bench/`: `summary.md`, `summary.json` and the six `*.log` files, plus `model-bench.txt`. **Leave out the
+  per-pass directories**: they hold the logit dumps, about 25 MB;
+- `bench-nsys.txt`, if you ran it.
 
 README in the section 11 format, with these tables:
 
@@ -2354,4 +2413,6 @@ README in the section 11 format, with these tables:
 - the pass criteria, each marked met or not;
 - main bench as medians per line and slab;
 - crossover as medians per n, for auto, w4 and w8 of both builds;
-- the Nsight table (time, tensor pipe active, the stall reasons, as in run 14).
+- the Nsight table (time, tensor pipe active, the stall reasons, as in run 14);
+- the model timing: the prefill / decode table, and the section table for `absorbed` and `expanded` at 16K, copied from
+  `summary.md`.

@@ -119,6 +119,10 @@ All of these except E37 stay available as build switches. They are documented in
 
 - **Run 15 is the final build.** It has no sweep: the default (E30 + E36 + E38) and the same build with `exp2` get the full
   check, sanitizer, bench and profile pass. Run 15's numbers become the final figures here.
+- **First end-to-end timing of the real model** (run 15, `engine/tests/ling32/ling32_v100_model_bench.py`): prefill and decode
+  at 2K / 8K / 16K tokens, with the GPU time of each prefill split by section. On sm_70 the runner uses the expanded-MLA kernel
+  only with `--mla-prefill expanded` (it is the default on sm_80+ only), so the script times the default scalar MLA prefill
+  against the expanded form. Making the expanded form the sm_70 default is a decision for after that run.
 - The `exp2` softmax stays an opt-in switch (owner's decision); run 15 still gives it the full pass, so the switch is verified.
 - Not planned: a raw `mma.m8n8k4` rewrite. Run 13 showed raw m8n8k4 in k order 0-3 reproduces WMMA bit for bit, so it is
   possible without moving bits, but it is a large rewrite with an uncertain gain.
