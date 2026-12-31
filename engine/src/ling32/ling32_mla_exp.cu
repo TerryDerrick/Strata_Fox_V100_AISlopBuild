@@ -1002,38 +1002,15 @@ constexpr int kQKUnroll70 = L32_MLA_QKUNR > 0 ? L32_MLA_QKUNR : 1;
 #ifndef L32_MLA_KVLATE
 #define L32_MLA_KVLATE 1
 #endif
-// E37 (sweep, with E30): ping-pong.  All 8 warps meet at two block barriers per tile, so they run softmax and the P build at the same
-// time and the tensor pipe idles there (run 13, kvsepl1: tensor pipe active 56.9%, ~20% of stall samples in the softmax / P build
-// stretch with no HMMA in flight; two warps per scheduler cannot cover it).  With E37 the block barriers inside the tile loop go.  The
-// warps form two groups of 4, the leaders and the loaders (warps 4-7, or the odd warps with -DL32_MLA_PPG=1), which hand the K and V
-// regions over with named barriers (bar.arrive by one group, bar.sync by the other, 256 threads):
-//   K(j + 1): each thread still loads its own E30 chunks after softmax(j).  The loaders store theirs after their P build, once the
-//     leaders are done reading K(j) (KD0); the leaders store theirs after their P.V(j), once the loaders are done reading K(j) (KD1).
-//     KR0 / KR1: each group's half is stored; the other group waits on it at the top of tile j + 1 (which also shows a group its own
-//     half: the barrier completes only when all of its threads arrive).
-//   V(j + 1): the loaders move all of it (twice the chunks per thread), loaded after their first P.V(j) pass and stored after their
-//     P.V(j), once the leaders are done reading V(j) (VD); the leaders wait on it before P.V(j + 1) (VR).
-// No barrier makes the leaders wait on a later phase of the loaders, and the loaders do a little more per tile, so they fall behind by
-// up to one P.V phase and stay there: one group's softmax runs while the other's MMAs issue.  -DL32_MLA_PP=2 also starts the loaders'
-// first QK only after the leaders' (the lag from the start).  Each scheduler holds warps w and w + 4 (or w and w + 1, which
-// -DL32_MLA_PPG=1 assumes), one from each group.  The arithmetic of every warp is unchanged: same bits.
-#ifndef L32_MLA_PP
-#define L32_MLA_PP 0
-#endif
-#ifndef L32_MLA_PPG
-#define L32_MLA_PPG 0
-#endif
-// E38 (sweep): the P build's shuffles from a lane to itself (x = y = 0: 8 of the 32 SHFL per warp and tile) become register copies of
-// the value the lane would have sent itself.  Same bits.
+// E37 (run 14, removed): ping-pong warp groups handing K / V over with named barriers instead of block barriers.  Every variant was
+// slower than the block-barrier loop (+2.8% to +6.4%), the tensor pipe stayed at 56.6% active, and the PP=2 variant raced (a loader
+// warp could store K(j + 1) while another loader warp still read K(j)).  The code is in commit a9d04e1.
+// E38: the P build's shuffles from a lane to itself (x = y = 0: 8 of the 32 SHFL per warp and tile) become register copies of the
+// value the lane would have sent itself.  Same bits.  Default since run 15 (run 14: -0.26%, every round); -DL32_MLA_NOSELF=0 restores
+// the shuffles.
 #ifndef L32_MLA_NOSELF
-#define L32_MLA_NOSELF 0
+#define L32_MLA_NOSELF 1
 #endif
-__device__ __forceinline__ void bar_sync_n(int id, int n) {   // E37: named barrier, n threads (a multiple of 32)
-    asm volatile("bar.sync %0, %1;" ::"r"(id), "r"(n) : "memory");
-}
-__device__ __forceinline__ void bar_arrive_n(int id, int n) {
-    asm volatile("bar.arrive %0, %1;" ::"r"(id), "r"(n) : "memory");
-}
 __device__ __forceinline__ float ex2_approx(float x) {   // E34: MUFU.EX2; ex2(-inf) = +0, as expf(-inf)
     float y;
     asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(y) : "f"(x));
@@ -1057,7 +1034,6 @@ static_assert(L32_MLA_KVLATE >= 0 && L32_MLA_KVLATE <= 2, "L32_MLA_KVLATE must b
 static_assert(L32_MLA_QSM >= 0 && L32_MLA_QSM <= 6, "L32_MLA_QSM must be 0..6 (6 only with unpadded K and Q tiles, see E22)");
 static_assert(L32_MLA_QSM8 >= 0 && L32_MLA_QSM8 <= 8, "L32_MLA_QSM8 must be 0..8");
 static_assert(L32_MLA_KVSEP == 0 || kPreg70, "E30 (L32_MLA_KVSEP) needs E11 (L32_MLA_PREG=1)");
-static_assert(L32_MLA_PP == 0 || L32_MLA_KVSEP != 0, "E37 (L32_MLA_PP) needs E30 (L32_MLA_KVSEP=1)");
 template <int WARPS>
 struct Attn70 {
     static constexpr int kQSM = WARPS == 8 ? L32_MLA_QSM8 : L32_MLA_QSM;   // k-steps 0 .. kQSM-1 come from shared memory (E20)
@@ -1067,7 +1043,6 @@ struct Attn70 {
     static constexpr size_t kQTileBytes = kQSM > 0 ? static_cast<size_t>(WARPS) * 2 * 16 * kQSLd * sizeof(__half) : 0;
     static constexpr size_t kPVBytes = ((kPreg70 ? 0 : 2 * WARPS * 16 * kBK) + 2 * kVPlane70) * sizeof(__half);   // [P +] V
     static constexpr bool kKVSep = WARPS == 8 && L32_MLA_KVSEP != 0 && kPreg70;   // E30: K and V side by side, 2 barriers per tile
-    static constexpr bool kPP = kKVSep && L32_MLA_PP != 0;                          // E37: ping-pong groups, named barriers
     static constexpr size_t kVBytes70 = 2 * kVPlane70 * sizeof(__half);
     static constexpr size_t kRegionA = kKVSep ? kKRegion70 + kVBytes70 : (kPVBytes > kKRegion70 ? kPVBytes : kKRegion70);
     static constexpr size_t kCorrBytes = kPreg70 ? 0 : WARPS * 16 * sizeof(float);
@@ -1190,35 +1165,6 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
             *reinterpret_cast<uint4*>(Kl + r * kKS70 + 8 * kchunk(r, c)) = k < kKE ? rl_[k < kKE ? k : 0] : kl[k];
         }
     };
-    // E37: the loader group's V copies.  gt = thread index inside the group (16 WARPS threads), twice the chunks per thread of the
-    // block-wide copies; same global and shared offsets.
-    constexpr bool kPP = C::kPP;
-    constexpr bool kPPLag = kPP && L32_MLA_PP >= 2;
-    constexpr int kGT = 16 * WARPS;   // threads per group
-    const bool g1 = L32_MLA_PPG ? (w & 1) != 0 : w >= WARPS / 2;
-    const int gt = L32_MLA_PPG ? (w >> 1) * 32 + lane : tid - kGT;
-    constexpr int kVPer1 = kPP ? 2 * kVPer : 1;
-    uint4 rv1_[kVPer1], rw1_[kVPer1];
-    auto ldg_v1 = [&](int j) {
-        const size_t b = (static_cast<size_t>(h) * S + kBK * j) * kVD;
-#pragma unroll
-        for (int k = 0; k < kVPer1; ++k) {
-            const int u = gt + kGT * k, r = u >> 4, c = u & 15;
-            rv1_[k] = ldg_kv(Vhi + b + static_cast<size_t>(r) * kVD + c * 8);
-            rw1_[k] = ldg_kv(Vlo + b + static_cast<size_t>(r) * kVD + c * 8);
-        }
-    };
-    auto st_v1 = [&]() {
-#pragma unroll
-        for (int k = 0; k < kVPer1; ++k) {
-            const int u = gt + kGT * k;
-            const int o = kVt70 ? (u >> 2) * kBK + 8 * ((u & 3) ^ ((u >> 3) & 1)) : (u >> 4) * kVS70 + (u & 15) * 8;
-            *reinterpret_cast<uint4*>(Vs + o) = rv1_[k];
-            *reinterpret_cast<uint4*>(Vl + o) = rw1_[k];
-        }
-    };
-    constexpr int kBarKD0 = 1, kBarKD1 = 2, kBarKR0 = 3, kBarKR1 = 4, kBarVD = 5, kBarVR = 6;   // E37 (0 is __syncthreads)
-    constexpr int kBlk = 32 * WARPS;
     // QK's K fragment (matrix_b col_major, rows = 16 dims of k-step ks, cols = keys 16 q .. +15).  E22: by hand, the two swizzled chunks
     // of key row 16 q + bcol (same bits as load_matrix_sync on padded rows); else load_matrix_sync.
     using KFrag = nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major>;
@@ -1314,9 +1260,7 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
     }
     for (int j = 0; j < ntiles; ++j) {
         if (!C::kKVSep) ld_k(j);         // K(j): the rest of its chunks from global, then all of it into shared memory
-        if (!kPP || j == 0) __syncthreads();   // K(j) [E30: and V(j)] in shared memory (and, on the first tile, every warp's Q tiles)
-        else bar_sync_n(g1 ? kBarKR1 : kBarKR0, kBlk);   // E37: the other group's half of K(j) (and this group's own) stored
-        if (kPPLag && j == 0 && g1 && ntiles > 1) bar_sync_n(kBarKD0, kBlk);   // E37 (PP=2): the loaders start after the leaders' QK(0)
+        __syncthreads();                 // K(j) [E30: and V(j)] in shared memory (and, on the first tile, every warp's Q tiles)
 
         // ---- scores of the warp's 16 rows against 32 keys: Q k-steps 0 .. kQSM-1 from the Q tiles, kQSM .. 11 from global (L1 / L2).
         // E20: the shared-memory k-steps come first, so the global Q loads (hoisted to the top by the compiler) land while those MMAs
@@ -1394,7 +1338,6 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
 #pragma unroll
                 for (int t = 0; t < 8; ++t) wcx[q].x[t] += wcy[q].x[t];
         }
-        if (kPP && j + 1 < ntiles) bar_arrive_n(g1 ? kBarKD1 : kBarKD0, kBlk);   // E37: this group is done reading K(j)
 
         // ---- online softmax straight from the accumulators (E10): element t of tile q = (row acc_r(lane, t), key 16 q + acc_c(lane, t))
         // E25: branch-free.  Run 9's SASS had a BSSY / BRA / BSYNC block around every element's mask and every element's expf (up to
@@ -1473,8 +1416,8 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
                 if (C::kPrefK) ldg_k(j + 1);    // K(j + 1) flies during P.V(j)
             }
         } else if (j + 1 < ntiles) {   // E30: K(j + 1) and V(j + 1) fly during the P build and P.V(j); stored after the closing barrier
-            if (kKVLate < 2 || kPP) ldg_k(j + 1);   // E36: 2 issues it after the first P.V pass instead (not with E37)
-            if (kKVLate < 1 && !kPP) ldg_v(j + 1);  // E36: 1 or 2 issues it after the first P.V pass instead; E37: the loaders, later
+            if (kKVLate < 2) ldg_k(j + 1);   // E36: 2 issues it after the first P.V pass instead
+            if (kKVLate < 1) ldg_v(j + 1);   // E36: 1 or 2 issues it after the first P.V pass instead
         }
 
         // ---- P (hi / lo).  split2 packs elements t, t+1 (adjacent keys of one row) into one hi and one lo half2.
@@ -1539,12 +1482,6 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
                     *reinterpret_cast<uint32_t*>(Psl + o) = l2;
                 }
         }
-        if (kPP && g1 && j + 1 < ntiles) {   // E37: the loaders' half of K(j + 1) over K(j), once the leaders are done reading it
-            if (!(kPPLag && j == 0)) bar_sync_n(kBarKD0, kBlk);   // (PP=2 waited for it before QK(0))
-            ld_k(j + 1);
-            bar_arrive_n(kBarKR0, kBlk);
-        }
-        if (kPP && j > 0 && !g1) bar_sync_n(kBarVR, kBlk);   // E37: V(j), stored by the loaders after their P.V(j - 1)
         if (!C::kKVSep) __syncthreads();   // V(j) (stored by every thread) [and the warp's P tiles] are visible
         if (!kPreg70) {
 #pragma unroll
@@ -1604,8 +1541,7 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
             // E23b: K(j + 1)'s first kKE chunks leave for registers once the last pass's MMAs are issued (pa / pq and the V fragments are dead by now); they are
             // stored at the top of tile j + 1, after the closing barrier
             if (C::kKEarly && f == 8 / kPVT - 1 && j + 1 < ntiles) ldg_k(j + 1);
-            if (kPP && g1 && f == 0 && j + 1 < ntiles) ldg_v1(j + 1);   // E37: the loader group's V(j + 1), as E36 = 1
-            if (!kPP && kKVLate > 0 && f == 0 && j + 1 < ntiles) {   // E36 (E30 only): after the first pass's MMAs
+            if (kKVLate > 0 && f == 0 && j + 1 < ntiles) {   // E36 (E30 only): after the first pass's MMAs
                 if (kKVLate >= 2) ldg_k(j + 1);
                 ldg_v(j + 1);
             }
@@ -1617,23 +1553,8 @@ __global__ void __launch_bounds__(32 * WARPS, 8 / WARPS) mla_exp_attn70_kernel(c
                     oacc[kPVT * f + e].x[t] += wacc[e].x[t] + kInv2048 * wtmp[e].x[t];
                 }
         }
-        if (kPP) {   // E37: no block barrier
-            if (j + 1 < ntiles) {
-                if (g1) {   // V(j + 1) over V(j), once the leaders are done reading it
-                    bar_sync_n(kBarVD, kBlk);
-                    st_v1();
-                    bar_arrive_n(kBarVR, kBlk);
-                } else {    // done with V(j); the leaders' half of K(j + 1) over K(j), once the loaders are done reading it
-                    bar_arrive_n(kBarVD, kBlk);
-                    bar_sync_n(kBarKD1, kBlk);
-                    ld_k(j + 1);
-                    bar_arrive_n(kBarKR1, kBlk);
-                }
-            }
-        } else {
-            __syncthreads();   // region A (P + V) is free for K(j + 1) [E30: every warp is done with K(j) and V(j)]
-            if (C::kKVSep && j + 1 < ntiles) { ld_k(j + 1); sts_v(); }   // E30: from registers (kKE = all chunks); the loop top's barrier shows them
-        }
+        __syncthreads();   // region A (P + V) is free for K(j + 1) [E30: every warp is done with K(j) and V(j)]
+        if (C::kKVSep && j + 1 < ntiles) { ld_k(j + 1); sts_v(); }   // E30: from registers (kKE = all chunks); the loop top's barrier shows them
     }
 
     // ---- state out: l over the row's four lanes; O element-wise (tokens past N are skipped, so a tail warp needs no special case)
