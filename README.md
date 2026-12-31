@@ -1,23 +1,128 @@
-# Fox V100 (sm_70) — expanded-MLA tensor-core work
+# Fox V100 (sm_70): expanded-MLA tensor-core work
 
-**What this fork does:** this branch gives the Ling32 expanded-MLA attention a real Tesla-V100 (sm_70) tensor-core path.
-Upstream's fast paths all assume sm_75+/sm_80+ (cp.async, ldmatrix, mma m16n8k16), so a V100 fell back to the scalar
-fp32 mode-1 kernel. Here the WMMA 16x16x16 path (fp16 hi/lo split planes, fp32 accumulation) is bit-exact against the
-CPU fp64 reference (bad=0, max diff 3.4e-07), with sm_70 cp_async fallbacks, correct plane-scale compensation
-(Q x256 / rope x1/256 / final x256), and V staged through registers one phase ahead of use (~10% win so far).
-The remaining ceiling is structural and documented: Q(48KB)+stage(43KB) => 1 block/SM under Volta's 96KB carveout; the
-next step is a dim-split/double-buffered block redesign behind the same parity gates.
+This fork gives the Ling32 expanded-MLA prefill attention a fast tensor-core path on the Tesla V100 (sm_70). Upstream's fast paths
+assume sm_75 or newer (cp.async, ldmatrix, `mma` m16n8k16), which Volta does not have. The work is on branch `Claude-Fixes`. Each
+batch was checked and benchmarked on a real V100-SXM2-32GB before the next one was written.
 
-**Code and patterns ported from other projects:**
-- **basalt-main** (sm_80+ mma stack — reviewed, patterns ported selectively): padded row strides (LDH=HD+8 style,
-  conflict-free fragment loads), operand saturation at ±65504 so an Inf operand can never NaN a whole tile,
-  longest-tile-first block ordering, and ex2.approx softmax with log2e folded into scale — each lands as its own
-  separate commit after the structural change so deltas stay attributable.
-- **CUDA 12.8 WMMA headers** (header-only, inlined into our cubin) replace cuBLAS entirely: every GEMM stays engine-owned
-  so hi/lo plane dequant and MLA structure stay fusable; libdevice bitcode (expf) is likewise ours to inspect and replace.
-- Validation discipline (this session): standalone parity harnesses (mla_parity / score_probe / pv_probe) vs CPU fp64,
-  dense all-row fixtures, and a never-assume-fragment-.x-layout law (operands via load_matrix_sync, accumulators via
-  store_matrix_sync read back with explicit staging indices).
+**Result so far:** one 2,048-token prefill chunk at 16k context (32 heads, slab 4,096) went from **89.6 ms to 39.9 ms (2.24x
+faster, 21.6 to about 48.5 tensor TFLOP/s)**. The output now matches the fp32 reference. Before the fixes it was wrong, and differed
+from run to run.
+
+- How to build, check and profile a batch: [docs/V100_CLAUDE_FIXES_TESTING.md](docs/V100_CLAUDE_FIXES_TESTING.md) (one section
+  per run).
+- Raw results of every hardware run: [docs/bench-results/](docs/bench-results/) (`*-v100-claude-fixes-run*`).
+
+### How every change is checked
+
+- **Bit-exactness:** the test's `check <file>` mode compares every parity case byte for byte with a golden file from run 4
+  (`docs/bench-results/2026-12-30-v100-claude-fixes-run4/results/frag3.bin`). Every speed change since run 4 has had to keep every
+  bit of the output. A few changes, listed below as "changes results", moved bits on purpose.
+- **Accuracy:** every case must also stay within 2e-5 relative of an fp32 reference. Errors are currently about 1e-7 to 3e-6.
+- **Memory safety:** compute-sanitizer (racecheck, synccheck, memcheck) must be clean on every new code path.
+- **No spills:** every kernel that ships must build with STACK 0. A build that spills is left out of the run.
+- **Benchmarks:** every new build is timed in the same session as a control build. Timings drift about 3.5% between days with the
+  clocks locked at 1,455 MHz, so the step gains below compare against the control. The running totals mix sessions.
+
+### Speed, run by run
+
+N = 2,048 tokens, 16k context, 32 heads, slab 4,096 keys. "Step" is the gain over that run's control build, measured in the same
+session.
+
+| Run | What changed | ms | Step | vs base |
+| --- | --- | ---: | ---: | ---: |
+| base | upstream fork kernels (`cec12b6`) | 89.6 | | 1.00x |
+| 1-2 | race fix (C7), shared-memory padding and loop clean-ups (C0-C6, E2, E3, E9a) | 70.0 | -22% | 1.28x |
+| 3 | new fragment kernel: scores and O stay in registers, two blocks per SM (E10, C3, E5); output-scale bug fixed (C8) | 66.4 | -5% | 1.35x |
+| 4 | part of Q kept in shared memory (E5b) | 55.8 | -16% | 1.61x |
+| 5 | first 8-warp shape (E17): 1% slower, so it stayed off | 57.8 | +1% | |
+| 6 | Q stored as 16x16 tiles, O state staged through shared memory (E18, E19) | 47.7 | -17% | 1.88x |
+| 7 | Q's first k-steps from shared memory (E20) | 47.1 | -1.3% | 1.90x |
+| 8 | P built in registers, bank conflicts removed (E11, E21) | 44.5 | -5.5% | 2.01x |
+| 9 | unpadded, swizzled K and Q tiles (E22, E24); early K loads (E23) spilled and were turned off | 44.8 | -1.4% at slab 1,024, flat at 4,096 | 2.00x |
+| 10 | branch-free softmax (E25) | 42.0 | -6.0% | 2.14x |
+| 11 | 8-warp shape with K prefetch (kQSM 8, KPREF8) | 39.8 | -5.4% | 2.25x |
+| 12 | 8 warps chosen automatically for large chunks (E28); ten-build sweep | 39.9 | same as control | 2.24x |
+
+Run 12's sweep found one more exact gain: turning off the 8-warp QK interleave (`-DL32_MLA_ILV8=0`) gave **39.37 ms (-1.4%,
+2.28x)**. That becomes the default in the next batch.
+
+### What changed and why
+
+#### Correctness fixes (these change results on purpose)
+
+| ID | Change | Why |
+| --- | --- | --- |
+| C7 | `__syncthreads()` in the sm_70 projection kernel before the accumulator tiles overwrite the operand memory | Run 1 found that one warp could overwrite another warp's operands while they were still being read. Every expanded-MLA K/V was wrong, and different on every run. |
+| C8 | removed the fork's Q x256 / rope x1/256 / output x256 "plane-scale compensation" | It made every expanded-MLA output wrong on every architecture (found by run 2). |
+| B1 | Q values that fp16 would round to Inf are clamped to +-65504 | Stops one huge operand from turning a whole tile into NaN through the hi/lo cross terms. Finite results are unchanged. |
+| E9b | `STRATA_L32_MLA_SPLITX=1`: separate lo x hi accumulator chains (opt-in) | Gives more independent MMA chains. It measured slower on the V100, so it stays off. |
+
+#### Speed changes to the attention kernel (all bit-identical)
+
+The attention splits every fp32 operand into fp16 hi and lo halves and uses three tensor-core products per multiply. A V100 has
+no async copies and no `ldmatrix`, so every operand passes through registers or shared memory. Most of the work below is about
+keeping the tensor cores fed under those limits.
+
+| ID | Change | Why |
+| --- | --- | --- |
+| C0-C2 | `__syncwarp` after the P writes; Q rows padded, scores staged column-major; P fragments loaded once per tile | Removes a latent hazard and the 4-way bank conflicts on score read-back. Stops reloading the same fragments. |
+| E2, E3 | skip the O rescale when no row max moved; mask-free score pass for fully visible tiles | Removes work that does not change the result. |
+| C5 | longest attention blocks dispatched first | Causal blocks differ in length. Starting the long ones first shortens the tail. |
+| C4a, C6 | all K global loads issued before the shared stores; projection weight fragments loaded once per k-step | More loads in flight, fewer redundant loads. |
+| E9a | P·V computes four output tiles per pass | Eight independent accumulator chains instead of four hide the tensor-core latency. |
+| E10, C3, E5 | **new fragment kernel** (`mla_exp_attn70_kernel`): scores, softmax and O stay in WMMA fragments, Q comes from global memory, 43 KB shared memory | The staged kernel needed 97 KB per block, so only one block fit per SM. This kernel fits two. Probe-gated; `STRATA_L32_MLA_FRAG=0` falls back. |
+| E5b, E20 | some Q k-steps live in shared memory (now 6 of 12 on 4 warps, 8 of 12 on 8 warps), and QK starts with them | Q was re-read from DRAM/L2 for every key tile. Starting with the shared-memory k-steps gives the global loads time to land. |
+| E18, E19 | Q planes stored as contiguous 16x16 tiles; O state loaded and stored with 16-byte accesses through shared memory | Whole-line loads instead of scattered ones at every slab start and end (-17% in run 6). |
+| E11 | P built in registers by warp shuffles and fed straight back as the A operand; O kept token-major | Removes the P round trip through shared memory and one barrier per tile. |
+| E21, E22 | XOR-swizzled, unpadded K and Q tiles; K fragments loaded by hand (2 x 16-byte loads); a probe checks the fragment maps | Removes the remaining bank conflicts (14x fewer, then 3.5M down to 0.4M per launch) and frees enough shared memory for one more Q k-step. |
+| E24 | per-block copies fully unrolled | All loads go out before the first store. |
+| E25 | branch-free online softmax: one warp-uniform mask branch per tile, unconditional `expf` | The compiler had wrapped every element in a branch (about 9% of stall samples). This gave the biggest single step since run 6 (-6%). |
+| E17, KPREF8, E28 | 8-warp shape: each K/V tile is shared by 128 query rows and K is prefetched through registers. The shape is chosen per call (8 warps when the 128-row blocks cover every SM, else 4 warps) | Halves K/V traffic per row. It only paid off after the earlier changes freed enough registers for the prefetch (-5.4%). Short chunks keep the 4-warp shape's two blocks per SM. `STRATA_L32_MLA_WARPS70=4` or `8` forces a shape. |
+
+#### Tried and not kept
+
+All of these stay available as build switches. They are documented in the testing guide.
+
+| Switch | Idea | Result |
+| --- | --- | --- |
+| E23 `L32_MLA_KEARLY` | issue K(j+1) loads before the end-of-tile barrier | spilled (STACK 136, 35% slower); partial versions spilled or lost |
+| E26 `L32_MLA_KVCG` | K/V loads cached in L2 only | wash on 4 warps; -0.8% on 8 warps (being re-tested) |
+| E27 `L32_MLA_ILV4` | QK MMA interleave on 4 warps | no change |
+| E29 `L32_MLA_QKUNR` | partial QK unroll | 1% slower |
+| E30 `L32_MLA_KVSEP` | separate K and V regions (2 barriers per tile instead of 4) | halved barrier stalls but spilled; 0.7% slower as built |
+| E31 `L32_MLA_QLDG` | read-only path for the global Q loads | no change |
+| `L32_MLA_PV_TILES=2` | two P·V output tiles per pass | spilled on 8 warps |
+| larger slabs | 8,192 or 16,384 keys per slab | flat (within 1%) |
+
+#### Engine fixes outside the attention kernel
+
+| ID | Change | Why | Checked |
+| --- | --- | --- | --- |
+| F3 | batched GDN state commit under `STRATA_GDN_SPLIT=1` (upstream PR #12091) | one commit for all layers instead of one per layer | bitwise equal to the per-layer commit |
+| F4 | `STRATA_GU_NT512` on by default for compute capability 7.0 | turns the 512-wide gate/up path on for Volta by default (it was opt-in) | not yet run with a model |
+| F5 | router kernels index their registers statically | dynamic indexing pushed arrays to local memory | STACK 0 / LOCAL 0 on all four router kernels |
+| F8 | `prompt_attn_v70_kernel` skips the padding row block when G <= 8 | the block did no useful work | memcheck clean, parity pass |
+
+### Next
+
+- The run 12 winner (no 8-warp interleave) becomes the default.
+- Fix the automatic shape choice at 256 tokens, where 8 warps measured 4.8% faster.
+- New switches:
+  - dim-major V tiles, so the V fragments load with half the instructions;
+  - overlapping the per-block prologue loads;
+  - shorter register live ranges for the separate-K/V layout.
+- A faster `exp2` softmax (log2(e) folded into the scale; about 4% fewer instructions). It moves output bits by rounding only, so
+  it ships only after the golden file is re-baselined with the owner's OK.
+- A raw `mma.m8n8k4` rewrite is kept in reserve until the changes above run out.
+
+### Credits
+
+- **basalt-main** (reviewed; patterns ported, not code):
+  - padded and swizzled row strides for conflict-free fragment loads;
+  - operand saturation at +-65504;
+  - longest-block-first ordering.
+- **CUDA 12.8 WMMA headers** (header-only, inlined): every GEMM stays engine-owned, so the hi/lo planes and the MLA structure stay
+  fusable. No cuBLAS.
 
 ---
 
