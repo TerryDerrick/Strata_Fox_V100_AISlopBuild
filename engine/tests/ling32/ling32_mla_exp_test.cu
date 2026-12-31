@@ -5,6 +5,8 @@
 //     "bench-only": the bench without the parity cases, so a profiler's launch counts start at the bench (docs/V100_CLAUDE_FIXES_TESTING.md)
 //     "golden <file>" / "check <file>": write / compare every parity case's output byte for byte (the exactness gate)
 //     "layout": print the WMMA operand fragment maps of this device (16x16x16 half), then exit
+//     bench options: "n=<tokens>" (default 2048), "ctx=<context>" (default 16384: pos0 = ctx - n), "slabs=<a,b,...>" (default
+//     1024,2048,4096; each a multiple of 64)
 //   Runs on sm_70+ (the Volta WMMA path); the exact tensor-core reference comparison needs sm_80+.
 #include "ling32_kernels.hpp"
 
@@ -241,8 +243,23 @@ int main(int argc, char** argv) {
     if (prop.major < 7) { std::printf("needs sm_70+: skipped\n"); return 0; }
     const bool exact_tc = prop.major >= 8;
     bool bench = false, parity = true;
-    for (int i = 1; i < argc; ++i) {   // [bench | bench-only] [golden <file> | check <file>]
+    int bench_n = 2048, bench_ctx = 16384;
+    std::vector<int> bench_slabs = {1024, 2048, 4096};
+    for (int i = 1; i < argc; ++i) {   // [bench | bench-only] [golden <file> | check <file>] [n=..] [ctx=..] [slabs=..]
         const std::string a = argv[i];
+        if (a.rfind("n=", 0) == 0) { bench_n = std::atoi(a.c_str() + 2); continue; }
+        if (a.rfind("ctx=", 0) == 0) { bench_ctx = std::atoi(a.c_str() + 4); continue; }
+        if (a.rfind("slabs=", 0) == 0) {
+            bench_slabs.clear();
+            const char* c = a.c_str() + 6;
+            while (*c != 0) {
+                const int v = std::atoi(c);
+                if (v > 0 && v % 64 == 0) bench_slabs.push_back(v);
+                while (*c != 0 && *c != ',') ++c;
+                if (*c == ',') ++c;
+            }
+            continue;
+        }
         if (a == "bench") bench = true;
         else if (a == "bench-only") { bench = true; parity = false; }   // profiling: the bench's launches come first (no parity cases before them)
         else if ((a == "golden" || a == "check") && i + 1 < argc) { g_golden_mode = a; g_golden_path = argv[++i]; }
@@ -266,7 +283,8 @@ int main(int argc, char** argv) {
         }
     }
     if (bench) {
-        const int H = 32, N = 2048, pos0 = 14336, W = 576, R = 512, NOPE = 128, ROPE = 64, V = 128;
+        if (bench_n < 1 || bench_ctx < bench_n || bench_slabs.empty()) { std::printf("bad bench options (n=%d ctx=%d)\n", bench_n, bench_ctx); return 1; }
+        const int H = 32, N = bench_n, pos0 = bench_ctx - bench_n, W = 576, R = 512, NOPE = 128, ROPE = 64, V = 128;
         Data d = make_data(H, N, pos0 + N, 3);
         const float scale = 1.0f / std::sqrt(192.0f);
         float *qabs, *ctx, *ref, *out;
@@ -294,7 +312,7 @@ int main(int argc, char** argv) {
         double pairs = 0;
         for (int r = 0; r < N; ++r) pairs += static_cast<double>(pos0 + r + 1);
         pairs *= H;
-        for (int slab : {1024, 2048, 4096}) {
+        for (int slab : bench_slabs) {
             const size_t eb = mla_exp_workspace_bytes(N, H, slab);
             void* ews;
             CK(cudaMalloc(&ews, eb));
