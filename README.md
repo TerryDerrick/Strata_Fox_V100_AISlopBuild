@@ -11,6 +11,8 @@ from run to run.
 - How to build, check and profile a batch: [docs/V100_CLAUDE_FIXES_TESTING.md](docs/V100_CLAUDE_FIXES_TESTING.md) (one section
   per run).
 - Raw results of every hardware run: [docs/bench-results/](docs/bench-results/) (`*-v100-claude-fixes-run*`).
+- Releases: this fork publishes its own signed Windows releases (tag `vX.Y.Z-Fox`): upstream's release plus the fork's changes, with
+  the Windows engines, Control and installer rebuilt and everything else carried from upstream. How: [tools/fork/README.md](tools/fork/README.md).
 
 ### How every change is checked
 
