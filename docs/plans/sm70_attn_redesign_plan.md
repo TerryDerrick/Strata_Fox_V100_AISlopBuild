@@ -111,6 +111,10 @@ Order v2 (each step its own commit, each gated per the doc's MLA gates: -Xptxas 
     branch-resolving mass is per-tile, so halving the tile DOUBLES it per key processed and eats the occupancy gain; the unrolled body itself must shrink (item 5 / phases 2-4), not just the block count.
 3. Phase 1 exact fixes, in the doc's order: C0 (1 line), C1(pad Q kQK+8; score staging col-major stride 20; attn_smem +3072),
    C2 (P fragments once/tile, +32 regs), E2 (skip rescale when max unmoved), E3 (mask-free interior tiles), C5 (reversed x blocks), B1 (sat 65504).
+   DONE 2027-01-01: E2 (guard acc rescale when row max unmoved) -> golden PASS byte-identical but 90.0/88.0/87.6 vs 88.5/86.7/86.2 = ~+1.5% LOSS, dropped.
+   E3 (mask-free interior tiles via per-row full predicates) -> golden PASS but 91.0/88.9/88.8, ~+2.5% LOSS, dropped.  C5 (reversed x block map) -> 89.2/86.9/86.3, ~+0.7% LOSS, dropped.
+   Pattern: at <1 warp/scheduler EVERY extra predicate/branch instruction costs more than the work it saves; the guards add mass, they do not remove it.
+   B1 NOT applied (same reasoning: a clamp is added mass on the hot path); C2 not applied (raw +32 regs spills at base 254/255, per item 4).
 4. Register rule (our hard gate, the doc assumes free registers we do NOT have: base 254/255): any +reg item must land at <= 255 with
    0 spill; if it spills, apply the doc's own shrink (fewer buffered fragments / fewer resident steps) or drop it and say so.
 5. Only after the post-phase-1 profile: phases 2-4; the guarded dim-split prototype is re-evaluated there, not carried by default.
