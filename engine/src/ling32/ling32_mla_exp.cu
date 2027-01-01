@@ -735,13 +735,13 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
 #if defined(L32_MLA_DBG)
         if (blockIdx.y == 26)
             for (int i = 0; i < 16; ++i)
-                for (int j = 0; j < 4; ++j) printf("SLOT c%d_%dp%d k%3d tok%3d j%d t%d v=%.9g\n", ntiles, k0, pos0, i, row0 + w * 16 + g + ((j & 2) ? 8 : 0), j, tq, acc[i][j]);
+                for (int j = 0; j < 4; ++j) printf("SLOT c%d_%dp%dn%d k%3d tok%3d j%d t%d v=%.9g\n", ntiles, k0, pos0, N, i, row0 + w * 16 + g + ((j & 2) ? 8 : 0), j, tq, acc[i][j]);
 #endif
 #pragma unroll
         for (int i = 0; i < 16; ++i) *reinterpret_cast<float2*>(Oacc + ra * kVD + 8 * i + 2 * tq) = make_float2(acc[i][0], acc[i][1]);
 #if defined(L32_MLA_DBG)
-        if (blockIdx.y == 26 && tq == 0) printf("EPI c%d_%dp%d tok%d dg1000 v=%.9g\n", ntiles, k0, pos0, row0 + w * 16 + g, m_a);
-        if (blockIdx.y == 26 && tq == 1) printf("EPI c%d_%dp%d tok%d dg1001 v=%.9g\n", ntiles, k0, pos0, row0 + w * 16 + g, l_a);
+        if (blockIdx.y == 26 && tq == 0) printf("EPI c%d_%dp%dn%d tok%d dg1000 v=%.9g\n", ntiles, k0, pos0, N, row0 + w * 16 + g, m_a);
+        if (blockIdx.y == 26 && tq == 1) printf("EPI c%d_%dp%dn%d tok%d dg1001 v=%.9g\n", ntiles, k0, pos0, N, row0 + w * 16 + g, l_a);
 #endif
         if (tq == 0) { ML[ra * 2] = m_a; ML[ra * 2 + 1] = l_a; }
     }
@@ -1011,13 +1011,13 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn70n_kernel(const fl
 #pragma unroll
             for (int i = 0; i < 4 * kF; ++i)
 #pragma unroll
-                for (int j = 0; j < 4; ++j) printf("SLOT c%d_%dp%d k%3d tok%3d j%d t%d v=%.9g\n", ntiles, k0, pos0, 4 * kF * dsel + i, row0 + gw * 16 + g + ((j & 2) ? 8 : 0), j, tq, acc[i][j]);
+                for (int j = 0; j < 4; ++j) printf("SLOT c%d_%dp%dn%d k%3d tok%3d j%d t%d v=%.9g\n", ntiles, k0, pos0, N, 4 * kF * dsel + i, row0 + gw * 16 + g + ((j & 2) ? 8 : 0), j, tq, acc[i][j]);
 #endif
 #pragma unroll
         for (int i = 0; i < 4 * kF; ++i) *reinterpret_cast<float2*>(Oacc + ra * kVD + 8 * (4 * kF * dsel + i) + 2 * tq) = make_float2(acc[i][0], acc[i][1]);
 #if defined(L32_MLA_DBG)
-        if (blockIdx.y == 26 && tq == 0) printf("EPI c%d_%dp%d tok%d dg1000 v=%.9g\n", ntiles, k0, pos0, row0 + gw * 16 + g, m_a);
-        if (blockIdx.y == 26 && tq == 1) printf("EPI c%d_%dp%d tok%d dg1001 v=%.9g\n", ntiles, k0, pos0, row0 + gw * 16 + g, l_a);
+        if (blockIdx.y == 26 && tq == 0) printf("EPI c%d_%dp%dn%d tok%d dg1000 v=%.9g\n", ntiles, k0, pos0, N, row0 + gw * 16 + g, m_a);
+        if (blockIdx.y == 26 && tq == 1) printf("EPI c%d_%dp%dn%d tok%d dg1001 v=%.9g\n", ntiles, k0, pos0, N, row0 + gw * 16 + g, l_a);
 #endif
         if (tq == 0 && dsel == 0) { ML[ra * 2] = m_a; ML[ra * 2 + 1] = l_a; }
     }
