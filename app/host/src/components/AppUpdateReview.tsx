@@ -112,7 +112,7 @@ export function AppUpdateReview() {
   const review = offer?.review;
   const canStage = !!review?.id && !checking && !scheduled && !sending && !error;
   const release = review?.target && /^v?\d+(?:\.\d+){2,3}(?:[-+][\w.-]+)?$/.test(review.target)
-    ? 'https://github.com/Niko1221/Strata/releases/tag/v' + review.target.replace(/^v/, '') : '';
+    ? 'https://github.com/TerryDerrick/Strata_Fox_V100_AISlopBuild/releases/tag/v' + review.target.replace(/^v/, '') + '-Fox' : '';
   async function schedule(idle: boolean) {
     if (!canStage) return;
     setSending(true);

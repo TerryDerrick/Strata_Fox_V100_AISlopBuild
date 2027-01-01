@@ -1,0 +1,8 @@
+{
+ "_about": "The fork's release identity. tools/fork/apply_identity.py writes these into the places a user's app, Control and installers read their updates from; tools/fork/release_fox.py reads them for the release plan. Re-run apply_identity.py after every merge of upstream main.",
+ "upstream_repo": "Niko1221/Strata",
+ "repo": "TerryDerrick/Strata_Fox_V100_AISlopBuild",
+ "tag_suffix": "-Fox",
+ "tagger": {"name": "TerryDerrick", "email": "TerryDerrick@users.noreply.github.com"},
+ "engine_revision": "1"
+}

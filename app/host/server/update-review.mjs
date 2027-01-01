@@ -26,7 +26,7 @@ export function releaseReview({ verdict, control, app, appVersion, failed }) {
     bytes: Number.isSafeInteger(summary?.bytes) && summary.bytes > 0 ? summary.bytes : (!desktop && control.download_bytes || null),
     changes: lines(summary?.changes).slice(0, 3), issues: lines(summary?.issues).slice(0, 12),
     notes: text(summary?.notes ?? desktop?.notes ?? (!desktop ? control.notes : app.notes)),
-    releaseUrl: target ? 'https://github.com/Niko1221/Strata/releases/tag/v' + target.replace(/^v/, '') : null,
+    releaseUrl: target ? 'https://github.com/TerryDerrick/Strata_Fox_V100_AISlopBuild/releases/tag/v' + target.replace(/^v/, '') + '-Fox' : null,
   };
 }
 

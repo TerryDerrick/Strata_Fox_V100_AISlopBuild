@@ -45,6 +45,7 @@ env:
 
 jobs:
   plan:
+    if: ${{ github.repository == 'Niko1221/Strata' }}   # the images are ghcr.io/niko1221/strata: not a fork's
     runs-on: ubuntu-24.04
     outputs:
       flavors: ${{ steps.list.outputs.flavors }}

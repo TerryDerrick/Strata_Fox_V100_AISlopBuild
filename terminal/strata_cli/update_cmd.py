@@ -31,9 +31,11 @@ import sys
 import threading
 from pathlib import Path
 
-#: Where the feed is read when nothing else is set: the files of the latest GitHub release of Niko1221/Strata (the same folder the
+#: Where the feed is read when nothing else is set: the files of the latest GitHub release of TerryDerrick/Strata_Fox_V100_AISlopBuild (the same folder the
 #: one-line installers use). Only a feed signed with a key in update_keys.json (or STRATA_UPDATE_TRUSTED_KEYS) is accepted.
-DEFAULT_FEED = "https://github.com/Niko1221/Strata/releases/latest/download/strata-feed.json"
+DEFAULT_FEED = "https://github.com/TerryDerrick/Strata_Fox_V100_AISlopBuild/releases/latest/download/strata-feed.json"
+#: fork: upstream's feeds; a remembered one is replaced by DEFAULT_FEED (tools/fork/apply_identity.py)
+UPSTREAM_FEEDS = ("https://github.com/Niko1221/Strata/releases/latest/download/strata-feed.json", "https://github.com/Niko1221/Strata/releases/latest/download/strata-feed-linux-aarch64.json")
 ENV_FEED = "STRATA_UPDATE_FEED"
 ENV_MIRROR = "STRATA_UPDATE_MIRROR"
 
@@ -161,6 +163,8 @@ def feed_plan(a, root: Path, *, home=None, env=None) -> tuple[str, tuple[str, ..
     from tools import download_source as ds
     e = os.environ if env is None else env
     remembered = (updater.State(root).data.get("feed") or {}).get("source")
+    if remembered in UPSTREAM_FEEDS:                  # fork: a feed remembered from upstream's releases moves to this fork's
+        remembered = DEFAULT_FEED
     if remembered == DEFAULT_FEED:                    # the common feed remembered from before: a Linux ARM64 machine reads its own file
         remembered = default_feed()
     elif not _may_be_remembered(remembered):
