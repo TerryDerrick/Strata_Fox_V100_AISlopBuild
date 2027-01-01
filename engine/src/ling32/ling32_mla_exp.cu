@@ -296,6 +296,11 @@ __device__ unsigned long long g_mla_phase[4];   // [0] K-load+sync  [1] score mm
 #define MLA_PT_INIT()
 #define MLA_PT(i)
 #endif
+#if defined(L32_MLA_MUFU)   // probe: softmax exps as single ex2.approx MUFU ops (2-ulp rel), not the multi-instruction accurate expf
+#define MLA_EXP(x) __expf(x)
+#else
+#define MLA_EXP(x) expf(x)
+#endif
 template <int WARPS>
 __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float* __restrict__ q, const __half* __restrict__ Khi, const __half* __restrict__ Klo, const __half* __restrict__ Vhi,
                                                                      const __half* __restrict__ Vlo, float* __restrict__ Oacc, float* __restrict__ ML, int N, int H, int pos0, int k0, int S,
@@ -612,15 +617,15 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
         mx_b = fmaxf(mx_b, __shfl_xor_sync(0xffffffffu, mx_b, 2));
         const float mn_a = fmaxf(m_a, mx_a), mn_b = fmaxf(m_b, mx_b);
         float corr_a, corr_b;
-        if (mn_a == neg_inf) corr_a = 1.0f; else corr_a = (m_a == neg_inf) ? 0.0f : expf(m_a - mn_a);
-        if (mn_b == neg_inf) corr_b = 1.0f; else corr_b = (m_b == neg_inf) ? 0.0f : expf(m_b - mn_b);
+        if (mn_a == neg_inf) corr_a = 1.0f; else corr_a = (m_a == neg_inf) ? 0.0f : MLA_EXP(m_a - mn_a);
+        if (mn_b == neg_inf) corr_b = 1.0f; else corr_b = (m_b == neg_inf) ? 0.0f : MLA_EXP(m_b - mn_b);
         float ps_a = 0.f, ps_b = 0.f;
 #pragma unroll
         for (int n = 0; n < kBK / 8; ++n)   // proj is dim-side: never shrinks with kBK
 #pragma unroll
             for (int i = 0; i < 4; ++i) {
                 const float mn = (i & 2) ? mn_b : mn_a;
-                const float p = (mn == neg_inf || s[n][i] == neg_inf) ? 0.0f : expf(s[n][i] - mn);
+                const float p = (mn == neg_inf || s[n][i] == neg_inf) ? 0.0f : MLA_EXP(s[n][i] - mn);
                 s[n][i] = p;
                 if (i & 2) ps_b += p; else ps_a += p;
             }
