@@ -125,11 +125,10 @@ switch exact against its own golden file, all sanitizers clean, STACK 0, the sha
 Open items:
 
 - **The model on sm_70 does not use this kernel by default.** The runner turns the expanded-MLA prefill on by itself only on
-  sm_75 and newer; on a V100 it needs `--mla-prefill expanded`, and otherwise prefill uses the scalar latent-attention kernel.
-- **End-to-end model timing has not run**: the V100 box has no Ling-3.2-Air `.strata` file. The script is ready
-  (`engine/tests/ling32/ling32_v100_model_bench.py`, testing guide section 26). It times prefill and decode with the default
-  and the expanded MLA prefill, splits each prefill's GPU time by section, and compares the outputs. Whether the expanded form
-  becomes the sm_70 default should wait for that run.
+  sm_75 and newer. On a V100 it stays opt-in with `--mla-prefill expanded`; otherwise prefill uses the scalar latent-attention
+  kernel. The kernel is checked against the fp32 reference, but it has never run inside the full model on sm_70.
+- **End-to-end model timing will not be run** (no Ling-3.2-Air `.strata` file on the V100 box). The script stays in the repo
+  for anyone who has the file: `engine/tests/ling32/ling32_v100_model_bench.py` (testing guide section 26).
 - The `exp2` softmax stays an opt-in switch (owner's decision, 2027-01-01).
 - Not planned: a raw `mma.m8n8k4` rewrite. Run 13 showed raw m8n8k4 in k order 0-3 reproduces WMMA bit for bit, so it is
   possible without moving bits, but it is a large rewrite with an uncertain gain.
