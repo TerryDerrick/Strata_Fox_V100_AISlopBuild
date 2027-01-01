@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Version 0.2.48, engine 0.1.100. Shipped public model families (in priority order)
+Version 0.2.48, engine 0.1.100.1. Shipped public model families (in priority order)
 are **Qwen4-35B-A3B** (`q4_lite`), **Mistral 5 NemoChonk-Nano-95B-A7B** (`nemochonk`),
 **Qwen3.8-Flash-Next** (carried `strata-engine`), **Tencent Hy4.1-Flash** (`hy4`, dual-target
 `strata-hy4` + `strata-hy4-gguf`), **DeepSeek-V4.1-Flash-1214** (`dsv41`),
