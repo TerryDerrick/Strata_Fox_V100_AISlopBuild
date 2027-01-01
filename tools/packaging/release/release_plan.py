@@ -20,7 +20,8 @@ REPO = Path(__file__).resolve().parents[3]          # the checkout this script l
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 VER = re.compile(r"^\d+\.\d+(?:\.\d+){0,2}$")
-TAG = re.compile(r"^v\d+\.\d+(?:\.\d+){0,2}$")
+TAG = re.compile(r"^v\d+\.\d+(?:\.\d+){0,2}(?:-[A-Za-z][A-Za-z0-9.]*)?$")   # a fork's tag may carry a suffix (v0.2.48-Fox); versions stay numeric
+SUFFIX = re.compile(r"^(?:-[A-Za-z][A-Za-z0-9.]*)?$")
 
 #: the plan fields every script may rely on (name -> what it is); a plan without one is refused
 REQUIRED = {
@@ -59,8 +60,14 @@ def load_plan(path, manifest=None) -> dict:
     _need(HEX40.match(str(plan["commit"])), "plan commit must be 40 lowercase hex")
     _need(HEX64.match(str(plan["tree_hash"])), "plan tree_hash must be 64 lowercase hex")
     _need(re.match(r"^[\w.-]+/[\w.-]+$", str(plan["repo"])), "plan repo must be owner/name")
-    plan.setdefault("tag", "v" + plan["app_version"])
-    _need(plan["tag"] == "v" + plan["app_version"], "plan tag %s is not v%s" % (plan["tag"], plan["app_version"]))
+    # tag_suffix: a fork's tag is v<app_version><suffix> (e.g. -Fox).  Only the tag carries it: Control, the updaters and the package names compare numeric versions.
+    plan.setdefault("tag_suffix", "")
+    _need(isinstance(plan["tag_suffix"], str) and SUFFIX.match(plan["tag_suffix"]), "plan tag_suffix %r must be empty or like -Fox" % (plan["tag_suffix"],))
+    plan.setdefault("tag", "v" + plan["app_version"] + plan["tag_suffix"])
+    _need(plan["tag"] == "v" + plan["app_version"] + plan["tag_suffix"], "plan tag %s is not v%s%s" % (plan["tag"], plan["app_version"], plan["tag_suffix"]))
+    # tagger: who the annotated release tag names (publish_github.py); upstream's by default
+    plan.setdefault("tagger", {"name": "Niko1221", "email": "Niko1221@users.noreply.github.com"})
+    _need(isinstance(plan["tagger"], dict) and plan["tagger"].get("name") and plan["tagger"].get("email"), "plan tagger needs name and email")
     prev = plan["previous"]
     _need(isinstance(prev, dict) and TAG.match(str(prev.get("tag", ""))) and prev.get("feeds_dir"), "plan previous needs a tag (v1.2.3) and feeds_dir")
     seq = plan["feed_sequence_min"]
@@ -71,6 +78,8 @@ def load_plan(path, manifest=None) -> dict:
     for c in carried:
         _need(isinstance(c, dict) and c.get("prefix") and TAG.match(str(c.get("tag", ""))) and VER.match(str(c.get("version", ""))),
               "every carried rule needs prefix, tag (v1.2.3) and version: %r" % (c,))
+        # repo (optional): the repository whose release holds the carried file when it is not the plan's (a fork carrying upstream's packages)
+        _need(c.get("repo") is None or re.match(r"^[\w.-]+/[\w.-]+$", str(c["repo"])), "carried rule repo must be owner/name: %r" % (c,))
     for key in ("required_packages", "planned_families", "forbidden_name_parts", "body_forbidden_words"):
         plan.setdefault(key, [])
         _need(isinstance(plan[key], list) and all(isinstance(x, str) for x in plan[key]), "plan %s must be a list of strings" % key)

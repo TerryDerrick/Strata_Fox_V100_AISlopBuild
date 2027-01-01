@@ -206,7 +206,7 @@ def check(up: Path, plan: dict, pub=None, heads=False, src=None, win_folder=None
                 nm = e.url.rsplit("/", 1)[-1]
                 rule = carried_rule(plan, nm)
                 lv = live_by_name.get(nm)
-                ok_rule = rule is not None and e.url == "https://github.com/%s/releases/download/%s/%s" % (plan["repo"], rule["tag"], nm) and e.version == rule["version"]
+                ok_rule = rule is not None and e.url == "https://github.com/%s/releases/download/%s/%s" % (rule.get("repo") or plan["repo"], rule["tag"], nm) and e.version == rule["version"]
                 if not ok_rule:
                     bad.append("%s: carried %s is not covered by a rule of the plan's carried table (wrong release in the url, wrong version, or no rule)" % (fname, nm))
                 if lv is None or (lv["sha256"], lv["size"], lv["manifest_sha256"]) != (e.sha256, e.size, e.manifest_sha256):

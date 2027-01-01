@@ -179,7 +179,7 @@ def check(manifest, families=()):
             problems.append("docs/data/release.json has no %r" % key)
     if problems:
         return problems
-    if manifest["tag"] != "v" + manifest["product_version"]:
+    if manifest["tag"] != "v" + manifest["product_version"] + manifest.get("tag_suffix", ""):   # tag_suffix: a fork's release tag (v0.2.48-Fox)
         problems.append("tag %s does not match product_version %s" % (manifest["tag"], manifest["product_version"]))
     for where, (found, key) in code_versions().items():
         want = manifest.get(key, manifest["product_version"]) if key == "terminal_version" else manifest[key]
