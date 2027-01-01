@@ -1,0 +1,120 @@
+=== control round 1 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape auto)
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 39.97 ms  48.4 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 38.39 ms  50.4 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 38.14 ms  50.7 tensor TFLOP/s
+PASS (0 failures)
+=== head round 1 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape auto)
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 44.57 ms  43.4 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 59.49 ms  32.5 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 61.14 ms  31.6 tensor TFLOP/s
+PASS (0 failures)
+=== head-w4 round 1 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape 4 (forced))
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 70.83 ms  27.3 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 78.26 ms  24.7 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 71.93 ms  26.9 tensor TFLOP/s
+PASS (0 failures)
+=== exp2 round 1 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape auto)
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 87.51 ms  22.1 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 82.45 ms  23.4 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 83.64 ms  23.1 tensor TFLOP/s
+PASS (0 failures)
+=== exp2-w4 round 1 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape 4 (forced))
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 93.77 ms  20.6 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 91.87 ms  21.0 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 91.98 ms  21.0 tensor TFLOP/s
+PASS (0 failures)
+=== control round 2 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape auto)
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 39.87 ms  48.5 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 38.32 ms  50.4 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 38.24 ms  50.5 tensor TFLOP/s
+PASS (0 failures)
+=== head round 2 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape auto)
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 40.03 ms  48.3 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 38.36 ms  50.4 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 38.13 ms  50.7 tensor TFLOP/s
+PASS (0 failures)
+=== head-w4 round 2 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape 4 (forced))
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 42.19 ms  45.8 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 41.25 ms  46.9 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 41.53 ms  46.5 tensor TFLOP/s
+PASS (0 failures)
+=== exp2 round 2 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape auto)
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 39.21 ms  49.3 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 37.57 ms  51.4 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 37.31 ms  51.8 tensor TFLOP/s
+PASS (0 failures)
+=== exp2-w4 round 2 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape 4 (forced))
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 41.58 ms  46.5 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 40.55 ms  47.7 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 40.99 ms  47.1 tensor TFLOP/s
+PASS (0 failures)
+=== control round 3 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape auto)
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 40.08 ms  48.2 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 38.43 ms  50.3 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 38.17 ms  50.6 tensor TFLOP/s
+PASS (0 failures)
+=== head round 3 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape auto)
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 39.97 ms  48.4 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 38.36 ms  50.4 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 38.13 ms  50.7 tensor TFLOP/s
+PASS (0 failures)
+=== head-w4 round 3 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape 4 (forced))
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 42.25 ms  45.7 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 41.25 ms  46.9 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 41.57 ms  46.5 tensor TFLOP/s
+PASS (0 failures)
+=== exp2 round 3 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape auto)
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 39.24 ms  49.3 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 37.59 ms  51.4 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 37.41 ms  51.7 tensor TFLOP/s
+PASS (0 failures)
+=== exp2-w4 round 3 ===
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 92160 B shared; shape 4 (forced))
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 121 MB): 41.63 ms  46.4 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 161 MB): 40.66 ms  47.5 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 241 MB): 40.99 ms  47.2 tensor TFLOP/s
+PASS (0 failures)
