@@ -104,7 +104,8 @@ def apply(check: bool) -> list[str]:
 
     def load(rel):
         if rel not in texts:
-            raw = (REPO / rel).read_text(encoding="utf-8")
+            with open(REPO / rel, encoding="utf-8", newline="") as fh:     # newline="": keep the file's own line endings
+                raw = fh.read()
             texts[rel] = [raw, raw.replace("\r\n", "\n"), "\r\n" if "\r\n" in raw else "\n"]
         return texts[rel]
 
