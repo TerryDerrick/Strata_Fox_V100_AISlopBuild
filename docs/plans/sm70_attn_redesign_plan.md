@@ -145,3 +145,35 @@ Order v2 (each step its own commit, each gated per the doc's MLA gates: -Xptxas 
 - PTX tensor-core instruction matrix (mma m16n8k8 vs k16, ldmatrix sm_75+): https://github.com/JakeFlasher/NVIDIA_Manuals/blob/main/.claude/knowledge/ptx/ptx-isa-tensor-cores.md
 - Volta whitepaper (8 tensor cores/SM, 512 FMA/clk/SM -> warp-count need): https://images.nvidia.com/content/volta-architecture/pdf/volta-architecture-whitepaper.pdf
 - mma.sync tile/fragment breakdown: https://tvm.apache.org/docs/tirx/tile_ops/mma_sync.html and https://yencal.github.io/gpu-hgemm-mma/
+BR L00: 0 1 32 33 4 5 36 37
+BR L01: 16 17 48 49 20 21 52 53
+BR L02: 2 3 34 35 6 7 38 39
+BR L03: 18 19 50 51 22 23 54 55
+BR L04: 128 129 160 161 132 133 164 165
+BR L05: 144 145 176 177 148 149 180 181
+BR L06: 130 131 162 163 134 135 166 167
+BR L07: 146 147 178 179 150 151 182 183
+BR L08: 8 9 40 41 12 13 44 45
+BR L09: 24 25 56 57 28 29 60 61
+BR L10: 10 11 42 43 14 15 46 47
+BR L11: 26 27 58 59 30 31 62 63
+BR L12: 136 137 168 169 140 141 172 173
+BR L13: 152 153 184 185 156 157 188 189
+BR L14: 138 139 170 171 142 143 174 175
+BR L15: 154 155 186 187 158 159 190 191
+BR L16: 64 65 96 97 68 69 100 101
+BR L17: 80 81 112 113 84 85 116 117
+BR L18: 66 67 98 99 70 71 102 103
+BR L19: 82 83 114 115 86 87 118 119
+BR L20: 192 193 224 225 196 197 228 229
+BR L21: 208 209 240 241 212 213 244 245
+BR L22: 194 195 226 227 198 199 230 231
+BR L23: 210 211 242 243 214 215 246 247
+BR L24: 72 73 104 105 76 77 108 109
+BR L25: 88 89 120 121 92 93 124 125
+BR L26: 74 75 106 107 78 79 110 111
+BR L27: 90 91 122 123 94 95 126 127
+BR L28: 200 201 232 233 204 205 236 237
+BR L29: 216 217 248 249 220 221 252 253
+BR L30: 202 203 234 235 206 207 238 239
+BR L31: 218 219 250 251 222 223 254 255
