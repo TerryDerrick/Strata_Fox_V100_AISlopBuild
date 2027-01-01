@@ -807,6 +807,11 @@ void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const u
             mla_exp_attn_kernel<8><<<dim3((N + 127) / 128, H), 256, attn_smem, s>>>(q, Khi, Klo, Vhi, Vlo, Oacc, ML, N, H, pos0, k0, slab, nvalid, k0 == 0 ? 1 : 0, scale);
         check_cuda(cudaGetLastError(), "mla_exp slab launch");
     }
+#if defined(L32_MLA_PHASE_TIMERS)
+    cudaStreamSynchronize(s);
+    { unsigned long long ph[4]; cudaMemcpyFromSymbol(ph, g_mla_phase, sizeof ph);
+      std::fprintf(stderr, "PHASE_CYCLES kload=%llu score=%llu softmax=%llu pv=%llu\n", ph[0], ph[1], ph[2], ph[3]); }
+#endif
     mla_exp_final_kernel<<<dim3(N, H), kVD, 0, s>>>(Oacc, ML, gate, out, H);
     check_cuda(cudaGetLastError(), "mla_exp_final_kernel launch");
 }
