@@ -63,9 +63,10 @@ Sections 2-9 are the core run. Section 10 covers the engine fixes; section 11 li
 > overlap the other group's matrix work. Fourteen trees, with E34 checked against run 13's candidate golden file. See
 > **section 25**.
 >
-> **Fifteenth run (current, final):** ping-pong (E37) was slower in every variant and is removed. The P build without
+> **Fifteenth run (final, done):** ping-pong (E37) was slower in every variant and is removed. The P build without
 > self-shuffles (E38) is the default. One default build and the same build with the base-2 softmax get the full check, sanitizer,
-> bench and profile pass, with no sweep. Follow **section 26**.
+> bench and profile pass, with no sweep. See **section 26**. Every criterion was met except the end-to-end model timing, which
+> needs the Ling-3.2-Air `.strata` file on the box: run that step of section 26 on its own once the file is there.
 
 ## 1. What is on the branch
 

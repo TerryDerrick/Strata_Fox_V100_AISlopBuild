@@ -4,8 +4,8 @@ This fork gives the Ling32 expanded-MLA prefill attention a fast tensor-core pat
 assume sm_75 or newer (cp.async, ldmatrix, `mma` m16n8k16), which Volta does not have. The work is on branch `Claude-Fixes`. Each
 batch was checked and benchmarked on a real V100-SXM2-32GB before the next one was written.
 
-**Result so far:** one 2,048-token prefill chunk at 16k context (32 heads, slab 4,096) went from **89.6 ms to 38.1 ms (2.35x
-faster, 21.6 to about 50.7 tensor TFLOP/s)**, every output bit unchanged since run 4. The output now matches the fp32 reference. Before the fixes it was wrong, and differed
+**Result (final build, run 15):** one 2,048-token prefill chunk at 16k context (32 heads, slab 4,096) went from **89.6 ms to
+38.1 ms (2.35x faster, 21.6 to about 50.7 tensor TFLOP/s)**, every output bit unchanged since run 4. The output now matches the fp32 reference. Before the fixes it was wrong, and differed
 from run to run.
 
 - How to build, check and profile a batch: [docs/V100_CLAUDE_FIXES_TESTING.md](docs/V100_CLAUDE_FIXES_TESTING.md) (one section
@@ -45,9 +45,10 @@ session.
 | 12 (sweep) | 8-warp QK interleave off (`ILV8=0`), the default from run 13 | 39.4 | -1.4% | 2.28x |
 | 13 | separate K and V regions with V loads issued late (E30 + E36), the 8-warp default from run 14 | 38.4 | -2.7% | 2.33x |
 | 14 | E30 + E36 as the default (38.19 ms, same as control); ping-pong warp groups (E37) slower in every variant; no self-shuffles in the P build (E38), the default from run 15 | 38.1 | -0.3% | 2.35x |
+| 15 | **final build**: E38 as the default, E37 removed; every check, all 12 sanitizer runs and the STACK gate passed | 38.13 | -0.1% | 2.35x |
 
-**Base-2 softmax (E34, `-DL32_MLA_EXP2=1`), an opt-in switch:** 37.39 ms in run 14 (-2.1% against the 38.19 ms default; 2.40x against
-the base). It moves output bits by rounding only (at most 3.6e-7 absolute, inside the 2e-5 tolerance). In runs 13 and 14 every
+**Base-2 softmax (E34, `-DL32_MLA_EXP2=1`), an opt-in switch:** 37.41 ms in run 15 (-1.9% against the 38.13 ms default; 2.40x
+against the base). It moves output bits by rounding only (at most 3.6e-7 absolute, inside the 2e-5 tolerance). In runs 13 to 15 every
 shape and switch combination gave the same new bits, byte for byte, as the candidate golden file
 (`docs/bench-results/2026-12-31-v100-claude-fixes-run13/results/frag13-exp2.bin`). The owner chose to keep it as a switch
 (2027-01-01), so the default stays bit-identical to run 4. Builds that turn it on are checked against the candidate file.
@@ -86,7 +87,7 @@ keeping the tensor cores fed under those limits.
 | E17, KPREF8, E28 | 8-warp shape: each K/V tile is shared by 128 query rows and K is prefetched through registers. The shape is chosen per call: 8 warps when the 128-row blocks cover at least half the SMs (run 13; it was all the SMs), else 4 warps | Halves K/V traffic per row. It only paid off after the earlier changes freed enough registers for the prefetch (-5.4%). Short chunks keep the 4-warp shape's two blocks per SM. At 256 tokens 8 warps measured 4.8% faster, hence the half-SM rule; run 13 confirmed the rule picks the faster shape at 128, 256, 384 and 512 tokens. `STRATA_L32_MLA_WARPS70=4` or `8` forces a shape. |
 | ILV8 off | 8 warps: the QK MMAs run in program order instead of interleaved across the two key blocks | The compiler schedules them better on its own (-1.4%, run 12). |
 | E30 + E36 | 8 warps: K and V in separate shared-memory regions (2 barriers per tile instead of 4), with the next V tile's loads issued after the first P·V pass | Barrier stalls halved (5.7% to 2.4% of samples). E30 alone spilled (STACK 44); issuing V late shortens the register live ranges and removes the spill (-2.7%, run 13). |
-| E38 | the P build copies the 8 values per tile that a lane would shuffle to itself instead of shuffling them | Small but consistent (-0.26% in every round of run 14). |
+| E38 | the P build copies the 8 values per tile that a lane would shuffle to itself instead of shuffling them | Small but consistent (-0.26% in every round of run 14, -0.1% against run 14's head in run 15). |
 
 #### Tried and not kept
 
@@ -115,15 +116,21 @@ All of these except E37 stay available as build switches. They are documented in
 | F5 | router kernels index their registers statically | dynamic indexing pushed arrays to local memory | STACK 0 / LOCAL 0 on all four router kernels |
 | F8 | `prompt_attn_v70_kernel` skips the padding row block when G <= 8 | the block did no useful work | memcheck clean, parity pass |
 
-### Next
+### Status
 
-- **Run 15 is the final build.** It has no sweep: the default (E30 + E36 + E38) and the same build with `exp2` get the full
-  check, sanitizer, bench and profile pass. Run 15's numbers become the final figures here.
-- **First end-to-end timing of the real model** (run 15, `engine/tests/ling32/ling32_v100_model_bench.py`): prefill and decode
-  at 2K / 8K / 16K tokens, with the GPU time of each prefill split by section. On sm_70 the runner uses the expanded-MLA kernel
-  only with `--mla-prefill expanded` (it is the default on sm_80+ only), so the script times the default scalar MLA prefill
-  against the expanded form. Making the expanded form the sm_70 default is a decision for after that run.
-- The `exp2` softmax stays an opt-in switch (owner's decision); run 15 still gives it the full pass, so the switch is verified.
+The attention work is finished: run 15 verified the final build (every criterion met: exact against `frag3.bin`, the `exp2`
+switch exact against its own golden file, all sanitizers clean, STACK 0, the shape rule right at every size). Results:
+`docs/bench-results/2027-01-01-v100-claude-fixes-run15/`.
+
+Open items:
+
+- **The model on sm_70 does not use this kernel by default.** The runner turns the expanded-MLA prefill on by itself only on
+  sm_75 and newer; on a V100 it needs `--mla-prefill expanded`, and otherwise prefill uses the scalar latent-attention kernel.
+- **End-to-end model timing has not run**: the V100 box has no Ling-3.2-Air `.strata` file. The script is ready
+  (`engine/tests/ling32/ling32_v100_model_bench.py`, testing guide section 26). It times prefill and decode with the default
+  and the expanded MLA prefill, splits each prefill's GPU time by section, and compares the outputs. Whether the expanded form
+  becomes the sm_70 default should wait for that run.
+- The `exp2` softmax stays an opt-in switch (owner's decision, 2027-01-01).
 - Not planned: a raw `mma.m8n8k4` rewrite. Run 13 showed raw m8n8k4 in k order 0-3 reproduces WMMA bit for bit, so it is
   possible without moving bits, but it is a large rewrite with an uncertain gain.
 
