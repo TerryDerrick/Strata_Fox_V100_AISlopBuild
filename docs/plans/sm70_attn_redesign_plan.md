@@ -97,6 +97,7 @@ vis test L565) confirmed as described.
 Order v2 (each step its own commit, each gated per the doc's MLA gates: -Xptxas -v no-spill + golden/fp64 parity + racecheck/synccheck + bench):
 1. T0: lower the sm_80 gate in engine/tests ling32_mla_exp_test to sm_70, add golden/check mode, commit mla_parity/score_probe/pv_probe.
 2. T1: locked-clock (1530) bench + one ncu profile (WarpStateStats/SchedulerStats/MemoryWorkloadAnalysis) -> which limit dominates.
+2a. Wide-block occupancy variant DONE 2027-01-01 (L32_MLA_WIDE: kEWarps=8, FULL 32-key tiles so per-key mass is unchanged; Q(C1) 52 KB + stage 43 KB fits one block/SM): structurally DEAD. Score staging c1+cx is per-warp (2 x WARPS x 16 x kBK x 4B = 32 KB at 8 warps) but it aliases the FIXED 17.4 KB V region -> 15 KB overrun -> illegal memory access at runtime (not just slow, cannot fit). Occupancy is out as a lever in BOTH directions: small tiles (2b) double the per-tile mass, wide blocks blow the smem budget. Whatever wins must shrink the unrolled per-key body at the SAME occupancy (4 warps, 1 block/SM).
    T1 DONE 2026-12-30 (ncu 2025.1.0.14 standalone at C:\cuda-check\ncu; clocks locked 1530 via UAC; report C:\cuda-check\attn_profile.ncu-rep):
    bench at locked 1530, N=2048 H=32 pos0=14336 (context 16384), stable across 2 runs: absorbed exact 291.2 ms vs expanded 89.2/87.3/86.7 ms
    for slab 1024/2048/4096 (x3.27/3.34/3.36).  mla_exp_attn_kernel<4> profile: 0.99 active warps/scheduler (4-warp block, 1 block/SM);
