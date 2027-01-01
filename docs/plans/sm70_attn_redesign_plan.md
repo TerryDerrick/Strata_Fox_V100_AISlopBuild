@@ -119,6 +119,7 @@ Order v2 (each step its own commit, each gated per the doc's MLA gates: -Xptxas 
 4. Register rule (our hard gate, the doc assumes free registers we do NOT have: base 254/255): any +reg item must land at <= 255 with
    0 spill; if it spills, apply the doc's own shrink (fewer buffered fragments / fewer resident steps) or drop it and say so.
 5. Only after the post-phase-1 profile: phases 2-4; the guarded dim-split prototype is re-evaluated there, not carried by default.
+   NOTE 2027-01-01: the remaining flow lever (register-prefetch K(j+1) during j's compute) is DOA by item 4: the K tile is already ~48 live regs (kh/kl); making them live across compute adds ~+48 over base 254/255 -> spills. V is already register-prefetched (ldg_v pre-loop); K cannot be without doubling its footprint. At 4 warps / 1 block / 254 regs the barrier stall (1.05, #1) cannot be hidden by software pipelining either. The only lever that survives all four dead-ends (2b small-tile, 2a wide-block, 3 guard-trims, 5 pipeline) is a STRUCTURAL body rewrite at the same occupancy that cuts per-key instructions without new registers (e.g. mma m16n8k16 in-place over fewer resident steps) - an open-ended design choice, not a checklist item.
 
 ## Reference material
 
