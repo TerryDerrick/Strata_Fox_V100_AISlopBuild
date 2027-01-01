@@ -46,7 +46,8 @@ def link_or_copy(src, dst):
 
 
 def absolute_url(plan, rule, name):
-    return "https://github.com/%s/releases/download/%s/%s" % (plan["repo"], rule["tag"], name)
+    """The download url of a carried file: in the rule's own repo when it names one (a fork carrying upstream's packages), else in the plan's."""
+    return "https://github.com/%s/releases/download/%s/%s" % (rule.get("repo") or plan["repo"], rule["tag"], name)
 
 
 def carry_entries(plan, live_feed, rebuilt):

@@ -1,0 +1,1595 @@
+MSBuild version 17.14.60+43b635718 for .NET Framework
+
+  1>Checking Build System
+  Building Custom Rule C:/Users/Fox/Documents/Strata/Workspace/strata-run4/engine/src/ling32/CMakeLists.txt
+  debug.c
+  entropy_common.c
+  error_private.c
+  fse_decompress.c
+  xxhash.c
+  zstd_common.c
+  huf_decompress.c
+  zstd_ddict.c
+  zstd_decompress.c
+  zstd_decompress_block.c
+  Generating Code...
+  strata_zstd_dec.vcxproj -> C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\strata_zstd_dec.lib
+  Building Custom Rule C:/Users/Fox/Documents/Strata/Workspace/strata-run4/engine/src/ling32/CMakeLists.txt
+  strata_reader.cpp
+  sk_codecs.cpp
+  direct_file.cpp
+  ling32_file.cpp
+  ling32_selfcheck.cpp
+  ling32_cpu_expert.cpp
+  ling32_vision.cpp
+  Generating Code...
+  ling32_core.vcxproj -> C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_core.lib
+  Building Custom Rule C:/Users/Fox/Documents/Strata/Workspace/strata-run4/engine/src/ling32/CMakeLists.txt
+  Compiling CUDA source file ..\engine\src\ling32\ling32_kernels.cu...
+  Compiling CUDA source file ..\engine\src\ling32\ling32_moe_tc.cu...
+  Compiling CUDA source file ..\engine\src\ling32\ling32_layers.cu...
+  
+  C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\nvcc.exe"  --use-local-env -ccbin "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64" -x cu   -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\include" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\common" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\decompress" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include"     --keep-dir ling32_gpu\x64\Release  -maxrregcount=0    --machine 64 --compile -cudart shared -forward-unknown-to-host-compiler -Xptxas -v -std=c++17 --generate-code=arch=compute_70,code=[compute_70,sm_70] --expt-relaxed-constexpr -lineinfo -Xcompiler=-Ob2   -DL32_MLA_KPREF8=1 -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -D_MBCS -DWIN32 -D_WINDOWS -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -Xcompiler "/EHsc /W1 /nologo /O2 /FS   /MD " -Xcompiler "/FdC:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_gpu.pdb" -o ling32_gpu.dir\Release\ling32_kernels.obj "C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_kernels.cu" 
+  
+  C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\nvcc.exe"  --use-local-env -ccbin "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64" -x cu   -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\include" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\common" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\decompress" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include"     --keep-dir ling32_gpu\x64\Release  -maxrregcount=0    --machine 64 --compile -cudart shared -forward-unknown-to-host-compiler -Xptxas -v -std=c++17 --generate-code=arch=compute_70,code=[compute_70,sm_70] --expt-relaxed-constexpr -lineinfo -Xcompiler=-Ob2   -DL32_MLA_KPREF8=1 -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -D_MBCS -DWIN32 -D_WINDOWS -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -Xcompiler "/EHsc /W1 /nologo /O2 /FS   /MD " -Xcompiler "/FdC:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_gpu.pdb" -o ling32_gpu.dir\Release\ling32_moe_tc.obj "C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_moe_tc.cu" 
+  
+  C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\nvcc.exe"  --use-local-env -ccbin "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64" -x cu   -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\include" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\common" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\decompress" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include"     --keep-dir ling32_gpu\x64\Release  -maxrregcount=0    --machine 64 --compile -cudart shared -forward-unknown-to-host-compiler -Xptxas -v -std=c++17 --generate-code=arch=compute_70,code=[compute_70,sm_70] --expt-relaxed-constexpr -lineinfo -Xcompiler=-Ob2   -DL32_MLA_KPREF8=1 -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -D_MBCS -DWIN32 -D_WINDOWS -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -Xcompiler "/EHsc /W1 /nologo /O2 /FS   /MD " -Xcompiler "/FdC:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_gpu.pdb" -o ling32_gpu.dir\Release\ling32_layers.obj "C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_layers.cu" 
+  Compiling CUDA source file ..\engine\src\ling32\ling32_mla_exp_hip.cu...
+  Compiling CUDA source file ..\engine\src\ling32\ling32_engine.cu...
+  Compiling CUDA source file ..\engine\src\ling32\ling32_tier_store.cu...
+  Compiling CUDA source file ..\engine\src\ling32\ling32_spec.cu...
+  Compiling CUDA source file ..\engine\src\ling32\ling32_model.cu...
+  
+  C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\nvcc.exe"  --use-local-env -ccbin "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64" -x cu   -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\include" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\common" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\decompress" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include"     --keep-dir ling32_gpu\x64\Release  -maxrregcount=0    --machine 64 --compile -cudart shared -forward-unknown-to-host-compiler -Xptxas -v -std=c++17 --generate-code=arch=compute_70,code=[compute_70,sm_70] --expt-relaxed-constexpr -lineinfo -Xcompiler=-Ob2   -DL32_MLA_KPREF8=1 -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -D_MBCS -DWIN32 -D_WINDOWS -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -Xcompiler "/EHsc /W1 /nologo /O2 /FS   /MD " -Xcompiler "/FdC:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_gpu.pdb" -o ling32_gpu.dir\Release\ling32_tier_store.obj "C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_tier_store.cu" 
+  
+  C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\nvcc.exe"  --use-local-env -ccbin "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64" -x cu   -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\include" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\common" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\decompress" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include"     --keep-dir ling32_gpu\x64\Release  -maxrregcount=0    --machine 64 --compile -cudart shared -forward-unknown-to-host-compiler -Xptxas -v -std=c++17 --generate-code=arch=compute_70,code=[compute_70,sm_70] --expt-relaxed-constexpr -lineinfo -Xcompiler=-Ob2   -DL32_MLA_KPREF8=1 -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -D_MBCS -DWIN32 -D_WINDOWS -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -Xcompiler "/EHsc /W1 /nologo /O2 /FS   /MD " -Xcompiler "/FdC:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_gpu.pdb" -o ling32_gpu.dir\Release\ling32_engine.obj "C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_engine.cu" 
+  
+  C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\nvcc.exe"  --use-local-env -ccbin "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64" -x cu   -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\include" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\common" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\decompress" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include"     --keep-dir ling32_gpu\x64\Release  -maxrregcount=0    --machine 64 --compile -cudart shared -forward-unknown-to-host-compiler -Xptxas -v -std=c++17 --generate-code=arch=compute_70,code=[compute_70,sm_70] --expt-relaxed-constexpr -lineinfo -Xcompiler=-Ob2   -DL32_MLA_KPREF8=1 -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -D_MBCS -DWIN32 -D_WINDOWS -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -Xcompiler "/EHsc /W1 /nologo /O2 /FS   /MD " -Xcompiler "/FdC:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_gpu.pdb" -o ling32_gpu.dir\Release\ling32_mla_exp_hip.obj "C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_mla_exp_hip.cu" 
+  
+  C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\nvcc.exe"  --use-local-env -ccbin "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64" -x cu   -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\include" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\common" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\decompress" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include"     --keep-dir ling32_gpu\x64\Release  -maxrregcount=0    --machine 64 --compile -cudart shared -forward-unknown-to-host-compiler -Xptxas -v -std=c++17 --generate-code=arch=compute_70,code=[compute_70,sm_70] --expt-relaxed-constexpr -lineinfo -Xcompiler=-Ob2   -DL32_MLA_KPREF8=1 -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -D_MBCS -DWIN32 -D_WINDOWS -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -Xcompiler "/EHsc /W1 /nologo /O2 /FS   /MD " -Xcompiler "/FdC:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_gpu.pdb" -o ling32_gpu.dir\Release\ling32_model.obj "C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_model.cu" 
+  
+  C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\nvcc.exe"  --use-local-env -ccbin "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64" -x cu   -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\include" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\common" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\decompress" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include"     --keep-dir ling32_gpu\x64\Release  -maxrregcount=0    --machine 64 --compile -cudart shared -forward-unknown-to-host-compiler -Xptxas -v -std=c++17 --generate-code=arch=compute_70,code=[compute_70,sm_70] --expt-relaxed-constexpr -lineinfo -Xcompiler=-Ob2   -DL32_MLA_KPREF8=1 -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -D_MBCS -DWIN32 -D_WINDOWS -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -Xcompiler "/EHsc /W1 /nologo /O2 /FS   /MD " -Xcompiler "/FdC:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_gpu.pdb" -o ling32_gpu.dir\Release\ling32_spec.obj "C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_spec.cu" 
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_layers.cu(1215): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+                if (bi == i0) v0 = -((float)(1e+300)); else if (bi == i1) v1 = -((float)(1e+300));
+                                     ^
+  
+  Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_layers.cu(1215): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+                if (bi == i0) v0 = -((float)(1e+300)); else if (bi == i1) v1 = -((float)(1e+300));
+                                                                                 ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_layers.cu(1224): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+            float v = -((float)(1e+300));
+                        ^
+  
+C:/Users/Fox/Documents/Strata/Workspace/strata-run4/engine/include\strata/ling32/ling32_sk.hpp(46): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+        else if (e == 31) v = m ? std::nanf("") : ((float)(1e+300));
+                                                   ^
+  
+  Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+  
+  ptxas info    : 0 bytes gmem
+CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning). [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+  ling32_mla_exp_hip.cu
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_layers.cu(1215): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+                if (bi == i0) v0 = -((float)(1e+300)); else if (bi == i1) v1 = -((float)(1e+300));
+                                     ^
+  
+  Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_layers.cu(1215): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+                if (bi == i0) v0 = -((float)(1e+300)); else if (bi == i1) v1 = -((float)(1e+300));
+                                                                                 ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_layers.cu(1224): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+            float v = -((float)(1e+300));
+                        ^
+  
+  tmpxft_00004618_00000000-7_ling32_mla_exp_hip.cudafe1.cpp
+  Compiling CUDA source file ..\engine\src\ling32\ling32_vision_gpu.cu...
+  
+  C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\nvcc.exe"  --use-local-env -ccbin "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64" -x cu   -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\include" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\common" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\decompress" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include"     --keep-dir ling32_gpu\x64\Release  -maxrregcount=0    --machine 64 --compile -cudart shared -forward-unknown-to-host-compiler -Xptxas -v -std=c++17 --generate-code=arch=compute_70,code=[compute_70,sm_70] --expt-relaxed-constexpr -lineinfo -Xcompiler=-Ob2   -DL32_MLA_KPREF8=1 -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -D_MBCS -DWIN32 -D_WINDOWS -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -Xcompiler "/EHsc /W1 /nologo /O2 /FS   /MD " -Xcompiler "/FdC:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_gpu.pdb" -o ling32_gpu.dir\Release\ling32_vision_gpu.obj "C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_vision_gpu.cu" 
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_engine.cu(1642): warning #177-D: variable "c" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+        const Cfg& c = m_->cfg;
+                   ^
+  
+  Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_spec.cu(32): warning #177-D: variable "strata::ling32::<unnamed>::kMaxD" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+    constexpr int kMaxD = 4096;   
+                  ^
+  
+  Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_spec.cu(62): warning #177-D: function "strata::ling32::<unnamed>::block_max" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+    __declspec(__device__) float block_max(float v, float* sm) {
+                                 ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_spec.cu(72): warning #177-D: function "strata::ling32::<unnamed>::sigmoidf_" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+    __declspec(__device__) __forceinline float sigmoidf_(float x) { return 1.0f / (1.0f + expf(-x)); }
+                                               ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_moe_tc.cu(28): warning #177-D: variable "strata::ling32::gpu::<unnamed>::kMoeSmem" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+    constexpr size_t kMoeSmem = 2 * Stage<8>::kBytes + (kTm + 3 * kTn) * kLd * 2 + 16 * 4;   
+                     ^
+  
+  Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+  
+  ptxas info    : 0 bytes gmem
+CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning). [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+  ling32_engine.cu
+C:/Users/Fox/Documents/Strata/Workspace/strata-run4/engine/include\strata/ling32/ling32_sk.hpp(46): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+        else if (e == 31) v = m ? std::nanf("") : ((float)(1e+300));
+                                                   ^
+  
+  Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_vision_gpu.cu(164): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+        float o[3] = {0.f, 0.f, 0.f}, m = -((float)(1e+300)), l = 0.f;
+                                            ^
+  
+  Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_vision_gpu.cu(182): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+                s0 = (j0 + lane < S) ? s0 * scale : -((float)(1e+300));
+                                                      ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_vision_gpu.cu(183): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+                s1 = (j0 + lane + 32 < S) ? s1 * scale : -((float)(1e+300));
+                                                           ^
+  
+  ptxas info    : 0 bytes gmem
+  ptxas info    : 0 bytes gmem
+  ptxas info    : Compiling entry function '_ZN6strata6ling3247_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5113k_reset_stateEPNS0_12SpecDevStateE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling3247_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5113k_reset_stateEPNS0_12SpecDevStateE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 6 registers, used 0 barriers, 360 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling3247_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5110k_set_naccEPNS0_12SpecDevStateEiii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling3247_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5110k_set_naccEPNS0_12SpecDevStateEiii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 10 registers, used 0 barriers, 372 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling3247_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb516k_pickEPKNS0_10SpecCfgDevEPNS0_12SpecDevStateEiPKfPKiSA_PKhiS8_PiSD_PfSD_i' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling3247_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb516k_pickEPKNS0_10SpecCfgDevEPNS0_12SpecDevStateEiPKfPKiSA_PKhiS8_PiSD_PfSD_i
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 1 barriers, 1280 bytes smem, 460 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling3247_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5111topk_kernelEPKfiliPfPi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling3247_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5111topk_kernelEPKfiliPfPi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 1 barriers, 5644 bytes smem, 392 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5110k_mtp_pickEPKNS0_10SpecCfgDevEPNS0_12SpecDevStateEiPKfPKiPiSC_PfSC_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5110k_mtp_pickEPKNS0_10SpecCfgDevEPNS0_12SpecDevStateEiPKfPKiPiSC_PfSC_
+      256 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 256 bytes cumulative stack size, 424 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5110k_mtp_setkEPNS0_12SpecDevStateEi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5110k_mtp_setkEPNS0_12SpecDevStateEi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 8 registers, used 0 barriers, 364 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5112k_mtp_gatherEPKfPKNS0_12SpecDevStateEiiPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5112k_mtp_gatherEPKfPKNS0_12SpecDevStateEiiPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 12 registers, used 0 barriers, 384 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb519k_mtp_posEPKiiPi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb519k_mtp_posEPKiiPi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb519k_mtp_nxtEPKNS0_12SpecDevStateEPKiiPi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb519k_mtp_nxtEPKNS0_12SpecDevStateEPKiiPi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 12 registers, used 0 barriers, 384 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb519k_mtp_catEPKfS4_S4_S4_S4_fPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb519k_mtp_catEPKfS4_S4_S4_S4_fPfi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 31 registers, used 1 barriers, 128 bytes smem, 412 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5112k_unit_probsEPKfiffPfPi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5112k_unit_probsEPKfiffPfPi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 31 registers, used 0 barriers, 392 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5114k_count_uniqueEPKiiiPi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5114k_count_uniqueEPKiiiPi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 24 registers, used 1 barriers, 128 bytes smem, 376 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5113k_pos_advanceEPiPKNS0_12SpecDevStateE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5113k_pos_advanceEPiPKNS0_12SpecDevStateE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 10 registers, used 0 barriers, 368 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5114k_kda_rollbackEPfPKfS3_S5_iyiiiiPKNS0_12SpecDevStateE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb5114k_kda_rollbackEPfPKfS3_S5_iyiiiiPKNS0_12SpecDevStateE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 424 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb517k_firstEPKNS0_10SpecCfgDevEPNS0_12SpecDevStateEPKfPKiiPi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb517k_firstEPKNS0_10SpecCfgDevEPNS0_12SpecDevStateEPKfPKiiPi
+      256 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 31 registers, used 0 barriers, 256 bytes cumulative stack size, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb518k_acceptEPKNS0_10SpecCfgDevEPNS0_12SpecDevStateEPKfPKiiiPiSB_S9_SB_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu47_GLOBAL__N__40d7e47f_14_ling32_spec_cu_e9eceb518k_acceptEPKNS0_10SpecCfgDevEPNS0_12SpecDevStateEPKfPKiiiPiSB_S9_SB_
+      512 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 62 registers, used 0 barriers, 512 bytes cumulative stack size, 424 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning). [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+  ling32_tier_store.cu
+CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning). [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+  ling32_spec.cu
+  ptxas info    : 0 bytes gmem
+CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning). [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+  ling32_model.cu
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_vision_gpu.cu(164): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+        float o[3] = {0.f, 0.f, 0.f}, m = -((float)(1e+300)), l = 0.f;
+                                            ^
+  
+  Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_vision_gpu.cu(182): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+                s0 = (j0 + lane < S) ? s0 * scale : -((float)(1e+300));
+                                                      ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_vision_gpu.cu(183): warning #221-D: floating-point value does not fit in required floating-point type [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+                s1 = (j0 + lane + 32 < S) ? s1 * scale : -((float)(1e+300));
+                                                           ^
+  
+  tmpxft_00000764_00000000-7_ling32_engine.cudafe1.cpp
+  Compiling CUDA source file ..\engine\src\ling32\ling32_mla_exp.cu...
+  tmpxft_00001754_00000000-7_ling32_spec.cudafe1.cpp
+  
+  C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\nvcc.exe"  --use-local-env -ccbin "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64" -x cu   -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\include" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\common" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\decompress" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include"     --keep-dir ling32_gpu\x64\Release  -maxrregcount=0    --machine 64 --compile -cudart shared -forward-unknown-to-host-compiler -Xptxas -v -std=c++17 --generate-code=arch=compute_70,code=[compute_70,sm_70] --expt-relaxed-constexpr -lineinfo -Xcompiler=-Ob2   -DL32_MLA_KPREF8=1 -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -D_MBCS -DWIN32 -D_WINDOWS -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -Xcompiler "/EHsc /W1 /nologo /O2 /FS   /MD " -Xcompiler "/FdC:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_gpu.pdb" -o ling32_gpu.dir\Release\ling32_mla_exp.obj "C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_mla_exp.cu" 
+  Compiling CUDA source file ..\engine\src\kernels\cuda\mla_latent_attn.cu...
+  
+  C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\nvcc.exe"  --use-local-env -ccbin "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64" -x cu   -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\include" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\common" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\decompress" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include"     --keep-dir ling32_gpu\x64\Release  -maxrregcount=0    --machine 64 --compile -cudart shared -forward-unknown-to-host-compiler -Xptxas -v -std=c++17 --generate-code=arch=compute_70,code=[compute_70,sm_70] --expt-relaxed-constexpr -lineinfo -Xcompiler=-Ob2   -DL32_MLA_KPREF8=1 -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -D_MBCS -DWIN32 -D_WINDOWS -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -Xcompiler "/EHsc /W1 /nologo /O2 /FS   /MD " -Xcompiler "/FdC:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_gpu.pdb" -o ling32_gpu.dir\Release\mla_latent_attn.obj "C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\kernels\cuda\mla_latent_attn.cu" 
+  ptxas info    : 24 bytes gmem, 8 bytes cmem[4]
+  ptxas info    : Compiling entry function '_ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91516attention_kernelEPKfPfiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91516attention_kernelEPKfPfiiif
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 50 registers, used 1 barriers, 41472 bytes smem, 384 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91511rope_kernelEPfPKiS4_iii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91511rope_kernelEPfPKiS4_iii
+      32 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 38 registers, used 0 barriers, 32 bytes cumulative stack size, 388 bytes cmem[0], 160 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Function properties for __internal_accurate_pow
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Compiling entry function '_ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91516pos_embed_kernelEPfPKtiiiii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91516pos_embed_kernelEPfPKtiiiii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 388 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91515gelu_erf_kernelEPfy' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91515gelu_erf_kernelEPfy
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 15 registers, used 0 barriers, 368 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91516gelu_tanh_kernelEPfy' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91516gelu_tanh_kernelEPfy
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 17 registers, used 0 barriers, 368 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91516layernorm_kernelEPKfS3_S3_Pfiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91516layernorm_kernelEPKfS3_S3_Pfiif
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 396 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91512sgemm_kernelILb0EEEviiiPKfiPKviS4_Pfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91512sgemm_kernelILb0EEEviiiPKfiPKviS4_Pfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 1 barriers, 8704 bytes smem, 424 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91512sgemm_kernelILb1EEEviiiPKfiPKviS4_Pfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling3253_GLOBAL__N__558bb48e_20_ling32_vision_gpu_cu_bf07f91512sgemm_kernelILb1EEEviiiPKfiPKviS4_Pfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 1 barriers, 8704 bytes smem, 424 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning). [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+  ling32_vision_gpu.cu
+  tmpxft_00003078_00000000-7_ling32_vision_gpu.cudafe1.cpp
+  tmpxft_00004450_00000000-7_ling32_model.cudafe1.cpp
+  tmpxft_00000778_00000000-7_ling32_tier_store.cudafe1.cpp
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\kernels\cuda\mla_latent_attn.cu(97): warning #177-D: function "strata::kernels::<unnamed>::unit_any" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+    __declspec(__device__) __forceinline bool unit_any(const DevArgs& a, int t, int nkv, int qpos, int u0, int end_idx, int lane) {
+                                              ^
+  
+  Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_mla_exp.cu(403): warning #177-D: variable "Vl" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+            __half* Vl = Vs + kBK * kVS;
+                    ^
+            detected during instantiation of "void strata::ling32::gpu::<unnamed>::mla_exp_attn_kernel<WARPS,SPLITX>(const float *, const __half *, const __half *, const __half *, const __half *, float *, float *, int, int, int, int, int, int, int, float) [with WARPS=4, SPLITX=true]" at line 1596
+  
+  Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_mla_exp.cu(403): warning #177-D: variable "Vl" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+            __half* Vl = Vs + kBK * kVS;
+                    ^
+            detected during instantiation of "void strata::ling32::gpu::<unnamed>::mla_exp_attn_kernel<WARPS,SPLITX>(const float *, const __half *, const __half *, const __half *, const __half *, float *, float *, int, int, int, int, int, int, int, float) [with WARPS=4, SPLITX=false]" at line 1597
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_mla_exp.cu(403): warning #177-D: variable "Vl" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+            __half* Vl = Vs + kBK * kVS;
+                    ^
+            detected during instantiation of "void strata::ling32::gpu::<unnamed>::mla_exp_attn_kernel<WARPS,SPLITX>(const float *, const __half *, const __half *, const __half *, const __half *, float *, float *, int, int, int, int, int, int, int, float) [with WARPS=8, SPLITX=false]" at line 1598
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_mla_exp.cu(76): warning #177-D: function "strata::ling32::gpu::<unnamed>::mma16816" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+    __declspec(__device__) __forceinline void mma16816(float (&c)[4], const uint32_t (&a)[4], uint32_t b0, uint32_t b1) {
+                                              ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_mla_exp.cu(91): warning #177-D: function "strata::ling32::gpu::<unnamed>::smem_u32" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+    __declspec(__device__) __forceinline uint32_t smem_u32(const void* p) { return static_cast<uint32_t>(__cvta_generic_to_shared(p)); }
+                                                  ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_mla_exp.cu(93): warning #177-D: function "strata::ling32::gpu::<unnamed>::ldsm4" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+    __declspec(__device__) __forceinline void ldsm4(uint32_t (&r)[4], const void* p) {
+                                              ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_mla_exp.cu(99): warning #177-D: function "strata::ling32::gpu::<unnamed>::ldsm4t" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+    __declspec(__device__) __forceinline void ldsm4t(uint32_t (&r)[4], const void* p) {
+                                              ^
+  
+C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32\ling32_mla_exp.cu(105): warning #177-D: function "strata::ling32::gpu::<unnamed>::cp_async16" was declared but never referenced [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+    __declspec(__device__) __forceinline void cp_async16(void* smem, const void* gmem) {
+                                              ^
+  
+  ptxas info    : 0 bytes gmem
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi4ELb1EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi4ELb1EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif
+      40 bytes stack frame, 64 bytes spill stores, 48 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 40 bytes cumulative stack size, 456 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi8ELb1EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi8ELb1EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif
+      32 bytes stack frame, 52 bytes spill stores, 48 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 32 bytes cumulative stack size, 456 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_attn_kernelILi8ELb0EEEvPKfPK6__halfS8_S8_S8_PfS9_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_attn_kernelILi8ELb0EEEvPKfPK6__halfS8_S8_S8_PfS9_iiiiiiif
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 243 registers, used 1 barriers, 440 bytes cmem[0], 384 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_attn_kernelILi4ELb0EEEvPKfPK6__halfS8_S8_S8_PfS9_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_attn_kernelILi4ELb0EEEvPKfPK6__halfS8_S8_S8_PfS9_iiiiiiif
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 440 bytes cmem[0], 384 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_attn_kernelILi4ELb1EEEvPKfPK6__halfS8_S8_S8_PfS9_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_attn_kernelILi4ELb1EEEvPKfPK6__halfS8_S8_S8_PfS9_iiiiiiif
+      32 bytes stack frame, 56 bytes spill stores, 36 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 32 bytes cumulative stack size, 440 bytes cmem[0], 384 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi4ELb0EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi4ELb0EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 456 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi8ELb0EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_attn70_kernelILi8ELb0EEEvPK6__halfS6_iS6_S6_S6_S6_PfS7_iiiiiiif
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 456 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9220mla_exp_final_kernelEPKfS4_S4_Pfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9220mla_exp_final_kernelEPKfS4_S4_Pfi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 17 registers, used 0 barriers, 388 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_qsplit_kernelEPKfP6__halfS6_iii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9221mla_exp_qsplit_kernelEPKfP6__halfS6_iii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 16 registers, used 0 barriers, 388 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9222mla_exp_probe70_kernelEPi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9222mla_exp_probe70_kernelEPi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 39 registers, used 0 barriers, 3584 bytes smem, 360 bytes cmem[0], 24 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_rope_kernelEPKfiP6__halfS6_iii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_rope_kernelEPKfiP6__halfS6_iii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 28 registers, used 0 barriers, 396 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_proj_kernelEPKfiPKtS6_P6__halfS8_S8_S8_iii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9219mla_exp_proj_kernelEPKfiPKtS6_P6__halfS8_S8_S8_iii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 188 registers, used 1 barriers, 428 bytes cmem[0], 248 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9218mla_exp_cvt_kernelEPKtPty' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__034e3c71_17_ling32_mla_exp_cu_9cc1ae9218mla_exp_cvt_kernelEPKtPty
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning). [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+  ling32_mla_exp.cu
+  tmpxft_000045fc_00000000-7_ling32_mla_exp.cudafe1.cpp
+  ptxas info    : 64 bytes gmem, 8 bytes cmem[4]
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d818mla_generic_kernelILi32EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d818mla_generic_kernelILi32EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 104 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d818mla_generic_kernelILi16EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d818mla_generic_kernelILi16EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 115 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d818mla_generic_kernelILi8EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d818mla_generic_kernelILi8EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 64 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d818mla_generic_kernelILi4EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d818mla_generic_kernelILi4EEEvNS1_7DevArgsE
+      8 bytes stack frame, 8 bytes spill stores, 8 bytes spill loads
+  ptxas info    : Used 64 registers, used 1 barriers, 8 bytes cumulative stack size, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi2ELb0ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi2ELb0ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi2ELb0ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi2ELb0ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi2ELb1ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi2ELb1ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi2ELb1ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi2ELb1ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi6ELb0ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi6ELb0ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi6ELb0ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi6ELb0ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi6ELb1ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi6ELb1ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi6ELb1ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi6ELb1ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi5ELb0ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi5ELb0ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi5ELb0ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi5ELb0ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi5ELb1ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi5ELb1ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi5ELb1ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi5ELb1ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi4ELb0ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi4ELb0ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi4ELb0ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi4ELb0ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi4ELb1ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi4ELb1ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi4ELb1ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi4ELb1ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi1ELb0ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi1ELb0ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi1ELb0ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi1ELb0ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi1ELb1ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi1ELb1ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi1ELb1ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi1ELb1ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi0ELb0ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi0ELb0ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi0ELb0ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi0ELb0ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi0ELb1ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi0ELb1ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi0ELb1ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d813mla_tc_kernelILi0ELb1ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi8ELi4ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi8ELi4ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 120 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi8ELi4ELi6EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi8ELi4ELi6EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 126 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi8ELi4ELi5EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi8ELi4ELi5EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 120 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi8ELi4ELi4EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi8ELi4ELi4EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 126 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi8ELi4ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi8ELi4ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi8ELi4ELi0EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi8ELi4ELi0EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 190 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi16ELi8ELi2EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi16ELi8ELi2EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 208 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi16ELi8ELi6EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi16ELi8ELi6EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 168 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi16ELi8ELi5EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi16ELi8ELi5EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 174 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi16ELi8ELi4EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi16ELi8ELi4EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 168 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi16ELi8ELi1EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi16ELi8ELi1EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 200 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi16ELi8ELi0EEEvNS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_fast_kernelILi16ELi8ELi0EEEvNS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 208 registers, used 1 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d816mla_merge_kernelENS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d816mla_merge_kernelENS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 34 registers, used 1 barriers, 2048 bytes smem, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_wmma_kernelENS1_7DevArgsE' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata7kernels51_GLOBAL__N__17ee71ef_18_mla_latent_attn_cu_9bc397d815mla_wmma_kernelENS1_7DevArgsE
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 4 registers, used 0 barriers, 672 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning). [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+  mla_latent_attn.cu
+  tmpxft_00003e34_00000000-7_mla_latent_attn.cudafe1.cpp
+  ptxas info    : 0 bytes gmem
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi16ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi16ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 64 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi16ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi16ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 55 registers, used 0 barriers, 400 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi8ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi8ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi8ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi8ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi4ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi4ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi4ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi4ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi1ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi1ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi1ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi8ELi1ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 39 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi16ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi16ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 64 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi16ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi16ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 64 registers, used 0 barriers, 400 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi8ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi8ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 56 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi8ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi8ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 56 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi4ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi4ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi4ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi4ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 0 barriers, 400 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi1ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi1ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi1ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi6ELi1ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 400 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi16ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi16ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 64 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi16ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi16ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 64 registers, used 0 barriers, 400 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi8ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi8ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 56 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi8ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi8ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 56 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi4ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi4ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi4ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi4ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 0 barriers, 400 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi1ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi1ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi1ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi5ELi1ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 400 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi16ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi16ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 64 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi16ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi16ELb1EEEvPKhiiPKviPfii
+      8 bytes stack frame, 8 bytes spill stores, 8 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 8 bytes cumulative stack size, 400 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi8ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi8ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi8ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi8ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi4ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi4ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi4ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi4ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi1ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi1ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi1ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi4ELi1ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 30 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi16ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi16ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 64 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi16ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi16ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 64 registers, used 0 barriers, 400 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi8ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi8ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 56 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi8ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi8ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi4ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi4ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi4ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi4ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 0 barriers, 400 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi1ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi1ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi1ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi3ELi1ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 400 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi16ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi16ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 64 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi16ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi16ELb1EEEvPKhiiPKviPfii
+      8 bytes stack frame, 8 bytes spill stores, 8 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 8 bytes cumulative stack size, 400 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi8ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi8ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi8ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi8ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi4ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi4ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi4ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi4ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi1ELb0EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi1ELb0EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi1ELb1EEEvPKhiiPKviPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414gemv_sk_kernelILi2ELi1ELb1EEEvPKhiiPKviPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 39 registers, used 0 barriers, 400 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi0ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi0ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 256 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi0ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi0ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 256 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi3ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi3ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 384 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi3ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi3ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 384 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi2ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi2ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 256 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi2ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi2ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 256 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi1ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi1ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 384 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi1ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi8ELi1ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 384 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi0ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi0ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 264 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi0ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi0ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 264 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi3ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi3ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 164 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 392 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi3ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi3ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 164 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 392 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi2ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi2ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 264 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi2ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi2ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 264 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi1ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi1ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 164 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 392 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi1ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi6ELi1ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 164 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 392 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi0ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi0ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 264 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi0ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi0ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 264 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi3ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi3ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 164 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 392 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi3ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi3ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 164 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 392 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi2ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi2ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 264 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi2ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi2ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 264 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi1ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi1ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 164 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 392 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi1ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi5ELi1ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 164 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 392 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi0ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi0ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 264 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi0ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi0ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 264 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi3ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi3ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 164 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 392 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi3ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi3ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 164 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 392 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi2ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi2ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 264 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi2ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi2ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 264 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi1ELb1EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi1ELb1EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 164 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 392 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi1ELb0EEEvPKhiiPKfiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3417gemm_sk_tc_kernelILi4ELi1ELb0EEEvPKhiiPKfiPfii
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 164 registers, used 1 barriers, 16 bytes cumulative stack size, 400 bytes cmem[0], 392 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415gemv_f32_kernelILi8EEEvPKfiiS5_iPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415gemv_f32_kernelILi8EEEvPKfiiS5_iPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 0 barriers, 392 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3420gemv_f32_rows_kernelILi8ELi4EEEvPKfiiS5_iPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3420gemv_f32_rows_kernelILi8ELi4EEEvPKfiiS5_iPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 80 registers, used 0 barriers, 392 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415gemv_f32_kernelILi4EEEvPKfiiS5_iPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415gemv_f32_kernelILi4EEEvPKfiiS5_iPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 38 registers, used 0 barriers, 392 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415gemv_f32_kernelILi1EEEvPKfiiS5_iPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415gemv_f32_kernelILi1EEEvPKfiiS5_iPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 0 barriers, 392 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415gemv_s8p_kernelILi4EEEvPKaPKfiiS7_iPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415gemv_s8p_kernelILi4EEEvPKaPKfiiS7_iPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 56 registers, used 0 barriers, 408 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415gemv_s8p_kernelILi1EEEvPKaPKfiiS7_iPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415gemv_s8p_kernelILi1EEEvPKaPKfiiS7_iPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 408 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415quant_q8_kernelILb0EEEvPKfPNS1_5Q8BlkEi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415quant_q8_kernelILb0EEEvPKfPNS1_5Q8BlkEi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 21 registers, used 0 barriers, 372 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415quant_q8_kernelILb1EEEvPKfPNS1_5Q8BlkEi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3415quant_q8_kernelILb1EEEvPKfPNS1_5Q8BlkEi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 21 registers, used 0 barriers, 372 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3416gemv_s8p1_kernelEPKaPKfiiS6_Pfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3416gemv_s8p1_kernelEPKaPKfiiS6_Pfi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 0 barriers, 396 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3416repack_s8_kernelEPKhiiPaPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3416repack_s8_kernelEPKhiiPaPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 0 barriers, 384 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3416embed_s8k_kernelEPKhiPKiPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3416embed_s8k_kernelEPKhiPKiPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 22 registers, used 0 barriers, 384 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414rmsnorm_kernelEPKfS4_fPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414rmsnorm_kernelEPKfS4_fPfi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 17 registers, used 1 barriers, 128 bytes smem, 388 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414fwht128_kernelEPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu50_GLOBAL__N__d906fcef_17_ling32_kernels_cu_c3fd9a3414fwht128_kernelEPKfPfi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 21 registers, used 0 barriers, 372 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning). [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+  ling32_kernels.cu
+  tmpxft_00001068_00000000-7_ling32_kernels.cudafe1.cpp
+  ptxas info    : 0 bytes gmem
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi0ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi0ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 416 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi0ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi0ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 432 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi0ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi0ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 800 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi0ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi0ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 816 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi0ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi0ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 236 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1568 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi0ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi0ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 241 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1584 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi3ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi3ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 608 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi3ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi3ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 624 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi3ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi3ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1184 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi3ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi3ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1200 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi3ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi3ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 249 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 2336 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi3ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi3ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 252 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 2352 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi2ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi2ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 416 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi2ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi2ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 432 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi2ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi2ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 800 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi2ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi2ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 162 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 816 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi2ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi2ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 236 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1568 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi2ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi2ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 241 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1584 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi1ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi1ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 608 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi1ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi1ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 624 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi1ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi1ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1184 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi1ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi1ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1200 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi1ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi1ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 249 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 2336 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi1ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb1ELi1ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 252 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 2352 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi0ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi0ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 416 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi0ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi0ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 432 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi0ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi0ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 800 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi0ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi0ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 816 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi0ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi0ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 237 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1568 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi0ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi0ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 236 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1584 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi3ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi3ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 127 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 608 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi3ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi3ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 624 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi3ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi3ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1184 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi3ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi3ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1200 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi3ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi3ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 249 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 2336 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi3ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi3ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 249 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 2352 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi2ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi2ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 416 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi2ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi2ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 432 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi2ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi2ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 800 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi2ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi2ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 816 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi2ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi2ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 237 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1568 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi2ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi2ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 236 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1584 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi1ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi1ELi16ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 127 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 608 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi1ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi1ELi16ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 624 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi1ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi1ELi32ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1184 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi1ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi1ELi32ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 163 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 1200 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi1ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi1ELi64ELb1EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 249 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 2336 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi1ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0213moe_tc_kernelILb0ELi1ELi64ELb0EEEvPKhPKNS0_10ExpertDescEiPKS5_PKiSC_SC_SC_SC_SC_iiiPKfPfi
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 249 registers, used 1 barriers, 16 bytes cumulative stack size, 468 bytes cmem[0], 2352 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0216moe_route_kernelEPKiiiPiS5_S5_S5_S5_S5_i' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__80cdc72e_16_ling32_moe_tc_cu_10f2ef0216moe_route_kernelEPKiiiPiS5_S5_S5_S5_S5_i
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 24 registers, used 1 barriers, 16384 bytes smem, 420 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning). [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+  ling32_moe_tc.cu
+  tmpxft_00004564_00000000-7_ling32_moe_tc.cudafe1.cpp
+  ptxas info    : 24 bytes gmem, 8 bytes cmem[4]
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615moe_gemv_kernelILb1ELb0EEEvPKhPKNS0_10ExpertDescEiPKiiiiiPKvPfPKS5_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615moe_gemv_kernelILb1ELb0EEEvPKhPKNS0_10ExpertDescEiPKiiiiiPKvPfPKS5_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 424 bytes cmem[0], 12 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615moe_gemv_kernelILb1ELb1EEEvPKhPKNS0_10ExpertDescEiPKiiiiiPKvPfPKS5_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615moe_gemv_kernelILb1ELb1EEEvPKhPKNS0_10ExpertDescEiPKiiiiiPKvPfPKS5_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 424 bytes cmem[0], 12 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2614moe_act_kernelILb0EEEvPKhPKNS0_10ExpertDescEiPKiPKfifiPvPKS5_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2614moe_act_kernelILb0EEEvPKhPKNS0_10ExpertDescEiPKiPKfifiPvPKS5_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 28 registers, used 0 barriers, 424 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2614moe_act_kernelILb1EEEvPKhPKNS0_10ExpertDescEiPKiPKfifiPvPKS5_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2614moe_act_kernelILb1EEEvPKhPKNS0_10ExpertDescEiPKiPKfifiPvPKS5_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 27 registers, used 0 barriers, 424 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615moe_gemv_kernelILb0ELb0EEEvPKhPKNS0_10ExpertDescEiPKiiiiiPKvPfPKS5_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615moe_gemv_kernelILb0ELb0EEEvPKhPKNS0_10ExpertDescEiPKiiiiiPKvPfPKS5_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 424 bytes cmem[0], 12 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615moe_gemv_kernelILb0ELb1EEEvPKhPKNS0_10ExpertDescEiPKiiiiiPKvPfPKS5_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615moe_gemv_kernelILb0ELb1EEEvPKhPKNS0_10ExpertDescEiPKiiiiiPKvPfPKS5_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 424 bytes cmem[0], 12 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2619gemv2_swiglu_kernelILi8EEEvPKhS5_iiPKfifiPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2619gemv2_swiglu_kernelILi8EEEvPKhS5_iiPKfifiPfi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 64 registers, used 0 barriers, 412 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2619gemv2_swiglu_kernelILi4EEEvPKhS5_iiPKfifiPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2619gemv2_swiglu_kernelILi4EEEvPKhS5_iiPKfifiPfi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 0 barriers, 412 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2619gemv2_swiglu_kernelILi1EEEvPKhS5_iiPKfifiPfi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2619gemv2_swiglu_kernelILi1EEEvPKhS5_iiPKfifiPfi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 412 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615kda_step_kernelILi64EEEvPfPKfS6_S6_S6_iS6_iS6_S6_S6_S6_ffS4_iiS4_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615kda_step_kernelILi64EEEvPfPKfS6_S6_S6_iS6_iS6_S6_S6_S6_ffS4_iiS4_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 178 registers, used 1 barriers, 928 bytes smem, 480 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615kda_step_kernelILi128EEEvPfPKfS6_S6_S6_iS6_iS6_S6_S6_S6_ffS4_iiS4_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615kda_step_kernelILi128EEEvPfPKfS6_S6_S6_iS6_iS6_S6_S6_S6_ffS4_iiS4_
+      216 bytes stack frame, 208 bytes spill stores, 212 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 216 bytes cumulative stack size, 1696 bytes smem, 480 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2616kda_chunk_kernelILi64ELi16EEEvPfPKfS6_S6_S6_iS6_iS6_S6_S6_S6_ffS4_ii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2616kda_chunk_kernelILi64ELi16EEEvPfPKfS6_S6_S6_iS6_iS6_S6_S6_S6_ffS4_ii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 138 registers, used 1 barriers, 160 bytes smem, 472 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2616kda_chunk_kernelILi64ELi32EEEvPfPKfS6_S6_S6_iS6_iS6_S6_S6_S6_ffS4_ii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2616kda_chunk_kernelILi64ELi32EEEvPfPKfS6_S6_S6_iS6_iS6_S6_S6_S6_ffS4_ii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 202 registers, used 1 barriers, 160 bytes smem, 472 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2616kda_chunk_kernelILi128ELi16EEEvPfPKfS6_S6_S6_iS6_iS6_S6_S6_S6_ffS4_ii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2616kda_chunk_kernelILi128ELi16EEEvPfPKfS6_S6_S6_iS6_iS6_S6_S6_S6_ffS4_ii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 223 registers, used 1 barriers, 160 bytes smem, 472 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2616kda_chunk_kernelILi128ELi32EEEvPfPKfS6_S6_S6_iS6_iS6_S6_S6_S6_ffS4_ii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2616kda_chunk_kernelILi128ELi32EEEvPfPKfS6_S6_S6_iS6_iS6_S6_S6_S6_ffS4_ii
+      16 bytes stack frame, 20 bytes spill stores, 144 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 16 bytes cumulative stack size, 160 bytes smem, 472 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_seq_kernelILi64ELi16EEEvPfPKfS6_iS6_fS4_iiS6_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_seq_kernelILi64ELi16EEEvPfPKfS6_iS6_fS4_iiS6_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 151 registers, used 1 barriers, 192 bytes smem, 424 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_pre_kernelILi64ELi16EEEvPKfS5_S5_iS5_S5_S5_fiiPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_pre_kernelILi64ELi16EEEvPKfS5_S5_iS5_S5_S5_fiiPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 1 barriers, 432 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_seq_kernelILi64ELi8EEEvPfPKfS6_iS6_fS4_iiS6_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_seq_kernelILi64ELi8EEEvPfPKfS6_iS6_fS4_iiS6_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 137 registers, used 1 barriers, 96 bytes smem, 424 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_pre_kernelILi64ELi8EEEvPKfS5_S5_iS5_S5_S5_fiiPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_pre_kernelILi64ELi8EEEvPKfS5_S5_iS5_S5_S5_fiiPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 1 barriers, 432 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_seq_kernelILi64ELi32EEEvPfPKfS6_iS6_fS4_iiS6_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_seq_kernelILi64ELi32EEEvPfPKfS6_iS6_fS4_iiS6_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 208 registers, used 1 barriers, 384 bytes smem, 424 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_pre_kernelILi64ELi32EEEvPKfS5_S5_iS5_S5_S5_fiiPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_pre_kernelILi64ELi32EEEvPKfS5_S5_iS5_S5_S5_fiiPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 1 barriers, 432 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_seq_kernelILi128ELi16EEEvPfPKfS6_iS6_fS4_iiS6_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_seq_kernelILi128ELi16EEEvPfPKfS6_iS6_fS4_iiS6_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 253 registers, used 1 barriers, 320 bytes smem, 424 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_pre_kernelILi128ELi16EEEvPKfS5_S5_iS5_S5_S5_fiiPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_pre_kernelILi128ELi16EEEvPKfS5_S5_iS5_S5_S5_fiiPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 1 barriers, 432 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_seq_kernelILi128ELi8EEEvPfPKfS6_iS6_fS4_iiS6_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_seq_kernelILi128ELi8EEEvPfPKfS6_iS6_fS4_iiS6_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 177 registers, used 1 barriers, 160 bytes smem, 424 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_seq_kernelILi128ELi32EEEvPfPKfS6_iS6_fS4_iiS6_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_seq_kernelILi128ELi32EEEvPfPKfS6_iS6_fS4_iiS6_
+      272 bytes stack frame, 332 bytes spill stores, 752 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 272 bytes cumulative stack size, 640 bytes smem, 424 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_pre_kernelILi128ELi32EEEvPKfS5_S5_iS5_S5_S5_fiiPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_pre_kernelILi128ELi32EEEvPKfS5_S5_iS5_S5_S5_fiiPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 1 barriers, 432 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2621kda_chunk_seq2_kernelILi128ELi8EEEvPfPKfS6_iS6_fS4_iiS6_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2621kda_chunk_seq2_kernelILi128ELi8EEEvPfPKfS6_iS6_fS4_iiS6_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 160 bytes smem, 424 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_pre_kernelILi128ELi8EEEvPKfS5_S5_iS5_S5_S5_fiiPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2620kda_chunk_pre_kernelILi128ELi8EEEvPKfS5_S5_iS5_S5_S5_fiiPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 1 barriers, 432 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2621kda_step_fused_kernelILi64EEEvPfPKfiS6_S6_S6_S4_S6_S6_S6_S6_ffS4_iiS4_S4_iS6_S6_i' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2621kda_step_fused_kernelILi64EEEvPfPKfiS6_S6_S6_S4_S6_S6_S6_S6_ffS4_iiS4_S4_iS6_S6_i
+      16 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 254 registers, used 1 barriers, 16 bytes cumulative stack size, 944 bytes smem, 508 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2621kda_step_fused_kernelILi128EEEvPfPKfiS6_S6_S6_S4_S6_S6_S6_S6_ffS4_iiS4_S4_iS6_S6_i' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2621kda_step_fused_kernelILi128EEEvPfPKfiS6_S6_S6_S4_S6_S6_S6_S6_ffS4_iiS4_S4_iS6_S6_i
+      232 bytes stack frame, 504 bytes spill stores, 520 bytes spill loads
+  ptxas info    : Used 255 registers, used 1 barriers, 232 bytes cumulative stack size, 1712 bytes smem, 508 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2613argmax_kernelEPKfiPi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2613argmax_kernelEPKfiPi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 15 registers, used 1 barriers, 256 bytes smem, 376 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2618moe_combine_kernelEPfPKfS5_iiS5_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2618moe_combine_kernelEPfPKfS5_iiS5_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 392 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2623moe_combine_norm_kernelEPfPKfS5_iiS5_S5_fS3_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2623moe_combine_norm_kernelEPfPKfS5_iiS5_S5_fS3_
+      64 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 1 barriers, 64 bytes cumulative stack size, 128 bytes smem, 416 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2624moe_experts_fused_kernelEPKhPKNS0_10ExpertDescEiPKiiiiPKffiPfSC_PiPKS4_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2624moe_experts_fused_kernelEPKhPKNS0_10ExpertDescEiPKiiiiPKffiPfSC_PiPKS4_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 71 registers, used 1 barriers, 3088 bytes smem, 448 bytes cmem[0], 48 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2613swiglu_kernelEPKfiS4_ifiPfii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2613swiglu_kernelEPKfiS4_ifiPfii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 19 registers, used 0 barriers, 408 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2612alflb_kernelEPKfS4_S4_iiiifiPiPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2612alflb_kernelEPKfS4_S4_iiiifiPiPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 28 registers, used 0 barriers, 384 bytes smem, 416 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2619router_fused_kernelEPKfS4_fPfS4_S4_S5_PjifPiS5_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2619router_fused_kernelEPKfS4_fPfS4_S4_S5_PjifPiS5_
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 128 registers, used 1 barriers, 15056 bytes smem, 440 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2616alflb_par_kernelEPKfS4_S4_iiiifiPiPf' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2616alflb_par_kernelEPKfS4_S4_iiiifiPiPf
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 28 registers, used 1 barriers, 448 bytes smem, 416 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2614mla_out_kernelEPKfPKtS4_Pfiii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2614mla_out_kernelEPKfPKtS4_Pfiii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 39 registers, used 1 barriers, 396 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615mla_attn_kernelEPKfS4_PKvPKiPfiiiifi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615mla_attn_kernelEPKfS4_PKvPKiPfiiiifi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 56 registers, used 1 barriers, 160 bytes smem, 416 bytes cmem[0], 8 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615mla_qabs_kernelEPKfPKtPfiiii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615mla_qabs_kernelEPKfPKtPfiiii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 1 barriers, 392 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615mla_prep_kernelEPfPKfiS5_PvPKiiiiidfiiiiiS8_S8_' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615mla_prep_kernelEPfPKfiS5_PvPKiiiiidfiiiiiS8_S8_
+      32 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 48 registers, used 1 barriers, 32 bytes cumulative stack size, 2272 bytes smem, 464 bytes cmem[0], 192 bytes cmem[2]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Function properties for __internal_accurate_pow
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615kda_hist_kernelEPKfiPfiiS5_i' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615kda_hist_kernelEPKfiPfiiS5_i
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 396 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615kda_prep_kernelEPKfiS4_S4_S4_S4_PfS5_S5_ii' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu49_GLOBAL__N__58fab111_16_ling32_layers_cu_adb90b2615kda_prep_kernelEPKfiS4_S4_S4_S4_PfS5_S5_ii
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 1 barriers, 160 bytes smem, 432 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu20prune_experts_kernelEPiPfiif' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu20prune_experts_kernelEPiPfiif
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 32 registers, used 0 barriers, 380 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+  ptxas info    : Compiling entry function '_ZN6strata6ling323gpu21embed_override_kernelEPfPKfPKhi' for 'sm_70'
+  ptxas info    : Function properties for _ZN6strata6ling323gpu21embed_override_kernelEPfPKfPKhi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 12 registers, used 0 barriers, 380 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning). [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_gpu.vcxproj]
+  ling32_layers.cu
+  tmpxft_00000ab8_00000000-7_ling32_layers.cudafe1.cpp
+  ling32_gpu.vcxproj -> C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_gpu.lib
+  Building Custom Rule C:/Users/Fox/Documents/Strata/Workspace/strata-run4/engine/src/ling32/CMakeLists.txt
+  Compiling CUDA source file ..\engine\tests\ling32\ling32_mla_exp_test.cu...
+  
+  C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\nvcc.exe"  --use-local-env -ccbin "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64" -x cu   -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\include" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\src\ling32" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\common" -I"C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\third_party\zstd-dec\decompress" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\include"     --keep-dir ling32_m.5EADDE15\x64\Release  -maxrregcount=0    --machine 64 --compile -cudart shared -forward-unknown-to-host-compiler -Xptxas -v -std=c++17 --generate-code=arch=compute_70,code=[compute_70,sm_70] -Xcompiler=-Ob2   -DL32_MLA_KPREF8=1 -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -D_MBCS -DWIN32 -D_WINDOWS -DNDEBUG -D"CMAKE_INTDIR=\"Release\"" -Xcompiler "/EHsc /W1 /nologo /O2 /FS   /MD " -Xcompiler "/Fdling32_mla_exp_test.dir\Release\vc143.pdb" -o ling32_mla_exp_test.dir\Release\ling32_mla_exp_test.obj "C:\Users\Fox\Documents\Strata\Workspace\strata-run4\engine\tests\ling32\ling32_mla_exp_test.cu" 
+  ptxas info    : 0 bytes gmem
+  ptxas info    : Compiling entry function '_ZN51_GLOBAL__N__cc7bb5fc_22_ling32_mla_exp_test_cu_main18wmma_layout_kernelEPi' for 'sm_70'
+  ptxas info    : Function properties for _ZN51_GLOBAL__N__cc7bb5fc_22_ling32_mla_exp_test_cu_main18wmma_layout_kernelEPi
+      0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+  ptxas info    : Used 40 registers, used 0 barriers, 1536 bytes smem, 360 bytes cmem[0]
+  ptxas info    : Compile time = 0.000 ms
+CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning). [C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\ling32_mla_exp_test.vcxproj]
+  ling32_mla_exp_test.cu
+  tmpxft_00004420_00000000-7_ling32_mla_exp_test.cudafe1.cpp
+  ling32_mla_exp_test.vcxproj -> C:\Users\Fox\Documents\Strata\Workspace\strata-run4\build-ling32\Release\ling32_mla_exp_test.exe

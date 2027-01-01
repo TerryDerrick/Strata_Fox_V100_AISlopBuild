@@ -102,7 +102,7 @@ class DocumentedLines(unittest.TestCase):
         text = (ROOT.parent / "README.md").read_text(encoding="utf-8")
         self.assertIn("curl -fsSL --connect-timeout 15 --max-time 120 https://github.com/Niko1221/Strata/releases/latest/download/install.sh "
                       "-o install.sh && sh install.sh", text)
-        self.assertIn("irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex", text)
+        self.assertIn("irm -TimeoutSec 120 https://github.com/TerryDerrick/Strata_Fox_V100_AISlopBuild/releases/latest/download/install.ps1 | iex", text)
 
 
 class InstallPs1Text(unittest.TestCase):

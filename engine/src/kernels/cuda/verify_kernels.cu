@@ -2323,18 +2323,12 @@ void gdn_commit_slots(GdnGroups groups, int64_t stride, int64_t offset, const fl
 bool gdn_commit_layers(float* state, int64_t state_stride, int64_t conv_off, const float* qkv, int64_t qkv_stride,
                        const float* h, int64_t h_stride, const float* gate, const float* beta, int64_t gb_stride,
                        int conv_channels, int h_k, int h_v, int n_max, int n_layers, const int32_t* n_keep, void* stream) {
-    // #12091 (q4_lite): STRATA_GDN_SPLIT's state replay computes the exact state of the batched commit kernel bit for bit.
+    // STRATA_GDN_SPLIT does not matter here: the split's state replay (gdn_state_replay_kernel) computes the state of the kernel batched
+    // here bit for bit (gdn_parity section 6, also run with STRATA_GDN_SPLIT=1).  These two ask for the per-layer calls themselves:
     static const bool per_layer = [] {
-#if !defined(STRATA_Q4_LITE)
-        const char* sp = std::getenv("STRATA_GDN_SPLIT");
-#endif
         const char* cs = std::getenv("STRATA_GDN_COMMIT_SPLIT");
         const char* dbg = std::getenv("STRATA_DBG_GDN");
-#if defined(STRATA_Q4_LITE)
         return (cs && cs[0] == '0') || (dbg && dbg[0] == '1');
-#else
-        return (sp && std::atoi(sp) == 1) || (cs && cs[0] == '0') || (dbg && dbg[0] == '1');
-#endif
     }();
     // n_max: the window's rows (kVerifyLongT with --lookup-max-t; both kernels loop over the kept rows, no per-row arrays)
     if (per_layer || n_layers <= 0 || n_layers > 65535 || n_max < 1 || n_max > kVerifyLongT || n_keep == nullptr ||

@@ -8,7 +8,7 @@
 Stages, in order:
   check     read-only: the upload folder against ASSETS.txt and UPLOAD-ORDER.txt (sizes, strata-feed.json last), origin/main, the tag, the release,
             the worktree HEAD = the plan's commit, an `expected_main` commit of the plan is an ancestor of it (the push is a fast-forward)
-  git       WRITES: push the release commit to main (fast-forward only), annotated tag <tag> on it (tagger Niko1221, no trailers), push the tag
+  git       WRITES: push the release commit to main (fast-forward only), annotated tag <tag> on it (tagger: the plan's, Niko1221 by default; no trailers), push the tag
   draft     WRITES: gh release create <tag> --draft with the release body (invisible to users and to releases/latest)
   upload    WRITES: all assets into the draft in UPLOAD-ORDER.txt order (archives 4 in parallel, then the tail files strictly one by one, strata-feed.json LAST);
             then every asset size is compared with ASSETS.txt
@@ -237,7 +237,8 @@ class Publisher:
             self.sh(["git", "-C", str(self.src), "push", self.remote, "%s:refs/heads/main" % self.commit], "git push main (fast-forward)")
         have = subprocess.run(["git", "-C", str(self.src), "rev-parse", "-q", "--verify", "refs/tags/%s" % self.tag], capture_output=True, text=True)
         if have.returncode != 0:
-            self.sh(["git", "-C", str(self.src), "-c", "user.name=Niko1221", "-c", "user.email=Niko1221@users.noreply.github.com",
+            tg = self.plan.get("tagger") or {"name": "Niko1221", "email": "Niko1221@users.noreply.github.com"}
+            self.sh(["git", "-C", str(self.src), "-c", "user.name=" + tg["name"], "-c", "user.email=" + tg["email"],
                      "tag", "-a", self.tag, self.commit, "-m", "Strata %s" % self.plan["app_version"]], "create annotated tag " + self.tag)
         tagged = self.sh(["git", "-C", str(self.src), "rev-parse", "%s^{commit}" % self.tag], "tag target").strip()
         if tagged != self.commit:

@@ -1,0 +1,151 @@
+WARNING: CPU context switches trace requires administrative privileges, disabling.
+WARNING: CPU sampling requires administrative privileges, disabling.
+Collecting data...
+Generating 'C:\Users\Fox\AppData\Local\Temp\nsys-report-e5be.qdstrm'
+
+[1/8] [0%                          ] head-nsys.nsys-rep
+[1/8] [0%                          ] head-nsys.nsys-rep
+[1/8] [=================72%        ] head-nsys.nsys-rep
+[1/8] [=================73%        ] head-nsys.nsys-rep
+[1/8] [========================100%] head-nsys.nsys-rep
+[1/8] [========================100%] head-nsys.nsys-rep
+
+[2/8] [0%                          ] head-nsys.sqlite
+[2/8] [1%                          ] head-nsys.sqlite
+[2/8] [2%                          ] head-nsys.sqlite
+[2/8] [3%                          ] head-nsys.sqlite
+[2/8] [4%                          ] head-nsys.sqlite
+[2/8] [5%                          ] head-nsys.sqlite
+[2/8] [6%                          ] head-nsys.sqlite
+[2/8] [7%                          ] head-nsys.sqlite
+[2/8] [8%                          ] head-nsys.sqlite
+[2/8] [9%                          ] head-nsys.sqlite
+[2/8] [10%                         ] head-nsys.sqlite
+[2/8] [11%                         ] head-nsys.sqlite
+[2/8] [12%                         ] head-nsys.sqlite
+[2/8] [13%                         ] head-nsys.sqlite
+[2/8] [14%                         ] head-nsys.sqlite
+[2/8] [=15%                        ] head-nsys.sqlite
+[2/8] [=16%                        ] head-nsys.sqlite
+[2/8] [=17%                        ] head-nsys.sqlite
+[2/8] [==18%                       ] head-nsys.sqlite
+[2/8] [==19%                       ] head-nsys.sqlite
+[2/8] [==20%                       ] head-nsys.sqlite
+[2/8] [==21%                       ] head-nsys.sqlite
+[2/8] [===22%                      ] head-nsys.sqlite
+[2/8] [===23%                      ] head-nsys.sqlite
+[2/8] [===24%                      ] head-nsys.sqlite
+[2/8] [====25%                     ] head-nsys.sqlite
+[2/8] [====26%                     ] head-nsys.sqlite
+[2/8] [====27%                     ] head-nsys.sqlite
+[2/8] [====28%                     ] head-nsys.sqlite
+[2/8] [=====29%                    ] head-nsys.sqlite
+[2/8] [=====30%                    ] head-nsys.sqlite
+[2/8] [=====31%                    ] head-nsys.sqlite
+[2/8] [=====32%                    ] head-nsys.sqlite
+[2/8] [======33%                   ] head-nsys.sqlite
+[2/8] [======34%                   ] head-nsys.sqlite
+[2/8] [======35%                   ] head-nsys.sqlite
+[2/8] [=======36%                  ] head-nsys.sqlite
+[2/8] [=======37%                  ] head-nsys.sqlite
+[2/8] [=======38%                  ] head-nsys.sqlite
+[2/8] [=======39%                  ] head-nsys.sqlite
+[2/8] [========40%                 ] head-nsys.sqlite
+[2/8] [========41%                 ] head-nsys.sqlite
+[2/8] [========42%                 ] head-nsys.sqlite
+[2/8] [=========43%                ] head-nsys.sqlite
+[2/8] [=========44%                ] head-nsys.sqlite
+[2/8] [=========45%                ] head-nsys.sqlite
+[2/8] [=========46%                ] head-nsys.sqlite
+[2/8] [==========47%               ] head-nsys.sqlite
+[2/8] [==========48%               ] head-nsys.sqlite
+[2/8] [==========49%               ] head-nsys.sqlite
+[2/8] [===========50%              ] head-nsys.sqlite
+[2/8] [===========51%              ] head-nsys.sqlite
+[2/8] [===========52%              ] head-nsys.sqlite
+[2/8] [===========53%              ] head-nsys.sqlite
+[2/8] [============54%             ] head-nsys.sqlite
+[2/8] [============55%             ] head-nsys.sqlite
+[2/8] [============56%             ] head-nsys.sqlite
+[2/8] [============57%             ] head-nsys.sqlite
+[2/8] [=============58%            ] head-nsys.sqlite
+[2/8] [=============59%            ] head-nsys.sqlite
+[2/8] [=============60%            ] head-nsys.sqlite
+[2/8] [==============61%           ] head-nsys.sqlite
+[2/8] [==============62%           ] head-nsys.sqlite
+[2/8] [==============63%           ] head-nsys.sqlite
+[2/8] [==============64%           ] head-nsys.sqlite
+[2/8] [===============65%          ] head-nsys.sqlite
+[2/8] [===============66%          ] head-nsys.sqlite
+[2/8] [===============67%          ] head-nsys.sqlite
+[2/8] [================68%         ] head-nsys.sqlite
+[2/8] [================69%         ] head-nsys.sqlite
+[2/8] [================70%         ] head-nsys.sqlite
+[2/8] [================71%         ] head-nsys.sqlite
+[2/8] [=================72%        ] head-nsys.sqlite
+[2/8] [=================73%        ] head-nsys.sqlite
+[2/8] [=================74%        ] head-nsys.sqlite
+[2/8] [==================75%       ] head-nsys.sqlite
+[2/8] [==================76%       ] head-nsys.sqlite
+[2/8] [==================77%       ] head-nsys.sqlite
+[2/8] [==================78%       ] head-nsys.sqlite
+[2/8] [===================79%      ] head-nsys.sqlite
+[2/8] [===================80%      ] head-nsys.sqlite
+[2/8] [===================81%      ] head-nsys.sqlite
+[2/8] [===================82%      ] head-nsys.sqlite
+[2/8] [====================83%     ] head-nsys.sqlite
+[2/8] [====================84%     ] head-nsys.sqlite
+[2/8] [====================85%     ] head-nsys.sqlite
+[2/8] [=====================86%    ] head-nsys.sqlite
+[2/8] [=====================87%    ] head-nsys.sqlite
+[2/8] [=====================88%    ] head-nsys.sqlite
+[2/8] [=====================89%    ] head-nsys.sqlite
+[2/8] [======================90%   ] head-nsys.sqlite
+[2/8] [======================91%   ] head-nsys.sqlite
+[2/8] [======================92%   ] head-nsys.sqlite
+[2/8] [=======================93%  ] head-nsys.sqlite
+[2/8] [=======================94%  ] head-nsys.sqlite
+[2/8] [=======================95%  ] head-nsys.sqlite
+[2/8] [=======================96%  ] head-nsys.sqlite
+[2/8] [========================97% ] head-nsys.sqlite
+[2/8] [========================98% ] head-nsys.sqlite
+[2/8] [========================99% ] head-nsys.sqlite
+[2/8] [========================100%] head-nsys.sqlite
+[2/8] [========================100%] head-nsys.sqlite
+SKIPPED: C:\Users\Fox\Documents\Strata\Workspace\strata\results\run2\head-nsys.sqlite does not contain NV Tools Extension (NVTX) data.
+SKIPPED: No data available.
+[libprotobuf ERROR C:\dvs\p4\build\sw\devtools\Agora\Rel\CUDA12.8\Imports\Source\ProtoBuf\protobuf-3_21_1\src\google\protobuf\wire_format_lite.cc:618] String field 'Agent.StatsReportExecutionInfo.output' contains invalid UTF-8 data when parsing a protocol buffer. Use the 'bytes' type if you intend to send raw bytes. 
+[3/8] Executing 'nvtx_sum' stats report
+[4/8] Executing 'osrt_sum' stats report
+[5/8] Executing 'cuda_api_sum' stats report
+
+ Time (%)  Total Time (ns)  Num Calls   Avg (ns)     Med (ns)    Min (ns)   Max (ns)   StdDev (ns)                Name               
+ --------  ---------------  ---------  -----------  -----------  ---------  ---------  -----------  ---------------------------------
+     60.7        425497321          3  141832440.3  141222898.0  139938669  144335754    2261027.5  cudaEventSynchronize             
+     30.4        212816685          4   53204171.3   70333481.0      23944   72125779   35464621.8  cudaDeviceSynchronize            
+      6.7         46723046         16    2920190.4     109088.0       5292   45052070   11235222.5  cudaMalloc                       
+      1.8         12346705          6    2057784.2     557600.5      12161    6220886    2746432.6  cudaMemcpy                       
+      0.3          2399330        263       9122.9       3727.0       3231    1284766      78995.5  cudaLaunchKernel                 
+      0.1           606522          3     202174.0     205856.0     177222     223444      23329.9  cudaFree                         
+      0.0           192000          1     192000.0     192000.0     192000     192000          0.0  cudaGetDeviceProperties_v2_v12000
+      0.0            43409          6       7234.8       5958.0       3715      14154       3974.7  cudaEventRecord                  
+      0.0            24037          6       4006.2       2638.0        771       9554       3637.7  cudaEventCreate                  
+      0.0             8166          1       8166.0       8166.0       8166       8166          0.0  cuCtxSynchronize                 
+      0.0             4306          1       4306.0       4306.0       4306       4306          0.0  cuModuleGetLoadingMode           
+
+[6/8] Executing 'cuda_gpu_kern_sum' stats report
+[7/8] Executing 'cuda_gpu_mem_time_sum' stats report
+
+ Time (%)  Total Time (ns)  Count  Avg (ns)   Med (ns)  Min (ns)  Max (ns)  StdDev (ns)           Operation          
+ --------  ---------------  -----  ---------  --------  --------  --------  -----------  ----------------------------
+    100.0         11831367      6  1971894.5  459564.5       960   6134929    2732057.9  [CUDA memcpy Host-to-Device]
+
+[8/8] Executing 'cuda_gpu_mem_size_sum' stats report
+
+ Total (MB)  Count  Avg (MB)  Med (MB)  Min (MB)  Max (MB)  StdDev (MB)           Operation          
+ ----------  -----  --------  --------  --------  --------  -----------  ----------------------------
+     96.731      6    16.122     4.194     0.000    50.332       22.064  [CUDA memcpy Host-to-Device]
+
+Generated:
+    C:\Users\Fox\Documents\Strata\Workspace\strata\results\run2\head-nsys.nsys-rep
+    C:\Users\Fox\Documents\Strata\Workspace\strata\results\run2\head-nsys.sqlite

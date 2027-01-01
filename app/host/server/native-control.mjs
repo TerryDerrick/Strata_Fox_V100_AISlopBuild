@@ -2307,7 +2307,7 @@ export function createNativeControl({directory,requests=()=>[],changed=()=>{},sp
    const status=await execute('git',['status','--porcelain'],folder);
    if(status.trim())throw new Error('This Strata checkout has local edits. Save or commit them before updating.');
    const remote=await execute('git',['remote','get-url','origin'],folder);
-   if(!/^https:\/\/github\.com\/Niko1221\/Strata(?:\.git)?\s*$/.test(remote))throw new Error('The native installation must use the official Strata repository to update here.');
+   if(!/^https:\/\/github\.com\/TerryDerrick\/Strata_Fox_V100_AISlopBuild(?:\.git)?\s*$/.test(remote))throw new Error('The native installation must use the official Strata repository to update here.');
    job.step='downloading';job.summary='Downloading update…';emit();
    await execute('git',['fetch','origin'],folder);
    job.step='applying';job.summary='Pausing model and applying update…';emit();

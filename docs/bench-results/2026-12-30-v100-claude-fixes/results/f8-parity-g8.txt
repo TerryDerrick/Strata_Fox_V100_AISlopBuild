@@ -1,0 +1,23 @@
+NEWHASH 3cd2fd2e6b33aae5
+IMMAHASH 3cd2fd2e6b33aae5
+PASS int8 IMMA ctx 32768, 2048 queries: vs FP64 3.13e-06 (v2 3.13e-06, FP32 2.13e-06); IMMA vs v2 0 (0 of scale); v2 20.840 -> IMMA 20.852 ms per chunk (1.00x)
+PASS int8 ctx 32768, 2048 queries: vs FP64 old 2.13e-06 new 3.13e-06 (output scale 3.76); new vs old 5.69e-06 (1.5e-06 of scale); 37.714 -> 20.861 ms per chunk (1.81x); new output checksum 3cd2fd2e6b33aae5
+NEWHASH 17ba7bab6db6f55f
+PASS fp16 ctx 32768, 2048 queries: vs FP64 old 1.61e-06 new 3.63e-06 (output scale 2.57); new vs old 4.77e-06 (1.2e-06 of scale); 33.682 -> 22.002 ms per chunk (1.53x); new output checksum 17ba7bab6db6f55f
+NEWHASH dbc6d2dac35db02d
+PASS fp16 ctx 1500, 1500 queries: vs FP64 old 2.07e-06 new 2.83e-06 (output scale 3.58); new vs old 5.48e-06 (1.4e-06 of scale); 10.401 -> 5.771 ms per chunk (1.80x); new output checksum dbc6d2dac35db02d
+PASS fp16 edges (w=0,1,15,16,17,31,33; q=0; nq=257): diff=1.19e-07 scale=0.823 gated=0 max_ulp=0
+PASS int8 edges (nq=1 w=0,1,15,16,17,31,32,33,63,64,65; q=0): diff=0 scale=0 gated=0 memcmp=0 GATEHASH 14650fb0739d0383
+PASS int8 edges (nq=129 w=0,1,15,16,17,31,32,33,63,64,65; q=0): diff=1.55e-06 scale=3.63 gated=0 memcmp=0 GATEHASH 14650fb0739d0383
+PASS int8 edges (nq=257 w=0,1,15,16,17,31,32,33,63,64,65; q=0): diff=1.91e-06 scale=3.46 gated=0 memcmp=0 GATEHASH 14650fb0739d0383
+SKIP q4_0 ctx 32768: the tensor-core kernel takes Q4_0 KV on sm_80+ only (this device: sm_7)
+SKIP q4_0 ctx 1500: the tensor-core kernel takes Q4_0 KV on sm_80+ only (this device: sm_7)
+NEWHASH b477fe0b8132ec0b
+IMMAHASH b477fe0b8132ec0b
+PASS int8 IMMA ctx 1500, 1500 queries: vs FP64 2.38e-06 (v2 2.38e-06, FP32 1.74e-06); IMMA vs v2 0 (0 of scale); v2 5.551 -> IMMA 5.549 ms per chunk (1.00x)
+PASS int8 ctx 1500, 1500 queries: vs FP64 old 1.74e-06 new 2.38e-06 (output scale 3.52); new vs old 4.92e-06 (1.3e-06 of scale); 11.430 -> 5.552 ms per chunk (2.06x); new output checksum b477fe0b8132ec0b
+NEWHASH ae1e1b085954a9e2
+IMMAHASH ae1e1b085954a9e2
+PASS int8 IMMA ctx 2100, 256 queries: vs FP64 2.5e-06 (v2 2.5e-06, FP32 1.94e-06); IMMA vs v2 0 (0 of scale); v2 2.831 -> IMMA 2.830 ms per chunk (1.00x)
+PASS int8 ctx 2100, 256 queries: vs FP64 old 1.94e-06 new 2.5e-06 (output scale 3.25); new vs old 4.05e-06 (1.1e-06 of scale); 4.359 -> 2.831 ms per chunk (1.54x); new output checksum ae1e1b085954a9e2
+FAILURES: 0

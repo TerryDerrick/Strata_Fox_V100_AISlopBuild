@@ -1,0 +1,1712 @@
+========= COMPUTE-SANITIZER
+========= Error: Potential WAR hazard detected at __shared__ 0x10 in block (0,2,0) :
+=========     Read Thread (72,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, (int)16, (int)16, (int)16, __half, nvcuda::wmma::row_major> &, const __half *, unsigned int)+0x1a70 in mma.hpp:91
+=========     Write Thread (0,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 234, Incoming Value : 212
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x11 in block (0,2,0) :
+=========     Read Thread (72,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, (int)16, (int)16, (int)16, __half, nvcuda::wmma::row_major> &, const __half *, unsigned int)+0x1a70 in mma.hpp:91
+=========     Write Thread (0,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 39, Incoming Value : 60
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6010 in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (192,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 24, Incoming Value : 147
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x12 in block (0,2,0) :
+=========     Read Thread (72,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, (int)16, (int)16, (int)16, __half, nvcuda::wmma::row_major> &, const __half *, unsigned int)+0x1a70 in mma.hpp:91
+=========     Write Thread (0,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 178, Incoming Value : 42
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x13 in block (0,2,0) :
+=========     Read Thread (72,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, (int)16, (int)16, (int)16, __half, nvcuda::wmma::row_major> &, const __half *, unsigned int)+0x1a70 in mma.hpp:91
+=========     Write Thread (0,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 181, Incoming Value : 195
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6011 in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (192,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 200, Incoming Value : 48
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6012 in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (192,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 224, Incoming Value : 18
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6013 in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (192,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 74, Incoming Value : 68
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6014 in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (192,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 64, Incoming Value : 84
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6015 in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (192,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 199, Incoming Value : 108
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6016 in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (192,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 232, Incoming Value : 132
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6017 in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (192,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 202, Incoming Value : 194
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6050 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (193,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 248, Incoming Value : 227
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6051 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (193,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 73, Incoming Value : 62
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6052 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (193,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 96, Incoming Value : 135
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6053 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (193,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 208, Incoming Value : 194
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6054 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (193,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 8, Incoming Value : 168
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6055 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (193,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 74, Incoming Value : 129
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6056 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (193,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 200, Incoming Value : 247
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6057 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (193,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 196, Incoming Value : 194
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6018 in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (194,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 128, Incoming Value : 127
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6019 in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (194,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 207, Incoming Value : 105
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x601a in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (194,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 184, Incoming Value : 140
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x601b in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (194,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 73, Incoming Value : 67
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x601c in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (194,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 40, Incoming Value : 205
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x601d in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (194,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 74, Incoming Value : 37
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x601e in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (194,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 208, Incoming Value : 236
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x601f in block (0,3,0) :
+=========     Read Thread (46,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (194,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 202, Incoming Value : 67
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6058 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (195,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 56, Incoming Value : 205
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6059 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (195,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 193, Incoming Value : 31
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x605a in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (195,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 64, Incoming Value : 25
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x605b in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (195,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 68, Incoming Value : 196
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x605c in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (195,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 48, Incoming Value : 246
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x605d in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (195,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 198, Incoming Value : 97
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x605e in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (195,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 48, Incoming Value : 181
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x605f in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2a40 in mma.hpp:103
+=========     Write Thread (195,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 72, Incoming Value : 195
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6210 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (196,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 152, Incoming Value : 51
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6211 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (196,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 72, Incoming Value : 13
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6212 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (196,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 0, Incoming Value : 190
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6213 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (196,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 202, Incoming Value : 195
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6214 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (196,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 8, Incoming Value : 9
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6215 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (196,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 198, Incoming Value : 201
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6216 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (196,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 224, Incoming Value : 240
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6217 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (196,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 201, Incoming Value : 67
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6250 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (197,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 16, Incoming Value : 162
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6251 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (197,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 69, Incoming Value : 169
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6252 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (197,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 232, Incoming Value : 183
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6253 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (197,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 76, Incoming Value : 195
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6254 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (197,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 216, Incoming Value : 52
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6255 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (197,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 206, Incoming Value : 242
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6256 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (197,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 152, Incoming Value : 143
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6257 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (197,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 202, Incoming Value : 67
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6218 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (198,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 216, Incoming Value : 154
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6219 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (198,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 69, Incoming Value : 29
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x621a in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (198,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 120, Incoming Value : 109
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x621b in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (198,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 77, Incoming Value : 194
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x621c in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (198,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 72, Incoming Value : 12
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x621d in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (198,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 58, Incoming Value : 187
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x621e in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (198,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 136, Incoming Value : 7
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x621f in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x2b10 in mma.hpp:103
+=========     Write Thread (198,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 73, Incoming Value : 196
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6258 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (199,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 176, Incoming Value : 84
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6259 in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (199,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 52, Incoming Value : 53
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x625a in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (199,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 160, Incoming Value : 164
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x625b in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (199,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 199, Incoming Value : 195
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x625c in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (199,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 32, Incoming Value : 134
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x625d in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (199,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 68, Incoming Value : 61
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x625e in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (199,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 104, Incoming Value : 158
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x625f in block (0,3,0) :
+=========     Read Thread (62,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x4e60 in mma.hpp:103
+=========     Write Thread (199,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 73, Incoming Value : 66
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6030 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (200,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 24, Incoming Value : 112
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6031 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (200,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 60, Incoming Value : 160
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6032 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (200,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 128, Incoming Value : 252
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6033 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (200,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 200, Incoming Value : 66
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6034 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (200,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 176, Incoming Value : 202
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6035 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (200,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 66, Incoming Value : 31
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6036 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (200,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 64, Incoming Value : 71
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6037 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (200,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 206, Incoming Value : 195
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6070 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (201,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 184, Incoming Value : 46
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6071 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (201,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 76, Incoming Value : 119
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6072 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (201,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 176, Incoming Value : 244
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6073 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (201,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 206, Incoming Value : 195
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6074 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (201,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 40, Incoming Value : 194
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6075 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (201,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 205, Incoming Value : 123
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6076 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (201,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 72, Incoming Value : 63
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6077 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (201,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 201, Incoming Value : 194
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6038 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (202,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 208, Incoming Value : 110
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6039 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (202,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 71, Incoming Value : 168
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x603a in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (202,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 80, Incoming Value : 173
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x603b in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (202,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 80, Incoming Value : 195
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x603c in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (202,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 0, Incoming Value : 180
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x603d in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (202,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 73, Incoming Value : 77
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x603e in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (202,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 64, Incoming Value : 252
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x603f in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x1a50 in mma.hpp:103
+=========     Write Thread (202,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 80, Incoming Value : 194
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6078 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (203,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 168, Incoming Value : 90
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x6079 in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (203,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 73, Incoming Value : 243
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x607a in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (203,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 40, Incoming Value : 225
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x607b in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (203,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 188, Incoming Value : 66
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x607c in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (203,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 200, Incoming Value : 10
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x607d in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (203,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 76, Incoming Value : 112
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x607e in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (203,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 192, Incoming Value : 220
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+========= Error: Potential WAR hazard detected at __shared__ 0x607f in block (0,3,0) :
+=========     Read Thread (47,0,0) at nvcuda::wmma::load_matrix_sync(nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, (int)16, (int)16, (int)16, __half, nvcuda::wmma::col_major> &, const __half *, unsigned int)+0x3c70 in mma.hpp:103
+=========     Write Thread (203,0,0) at nvcuda::wmma::store_matrix_sync(float *, const nvcuda::wmma::fragment<nvcuda::wmma::accumulator, (int)16, (int)16, (int)16, float, void> &, unsigned int, nvcuda::wmma::layout_t)+0x6320 in mma.hpp:474
+=========     Current Value : 78, Incoming Value : 195
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x7fff8ab685e8] in nvcuda64.dll
+=========         Host Frame:  [0xbc38] in cudart64_12.dll
+=========         Host Frame:  [0xbaf6] in cudart64_12.dll
+=========         Host Frame: cudaLaunchKernel [0x7fff812ded31] in cudart64_12.dll
+=========         Host Frame:  [0xbefd] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0xba2c] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x3898] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x41aa] in ling32_mla_exp_test.exe
+=========         Host Frame:  [0x12acc] in ling32_mla_exp_test.exe
+=========         Host Frame: BaseThreadInitThunk [0x7ff89757e8d7] in KERNEL32.DLL
+=========         Host Frame: RtlUserThreadStart [0x7ff89815bf6c] in ntdll.dll
+========= 
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+  N=40 pos0=0 slab=64: expanded vs absorbed fp32 scalar (max |ref| 2.104)                          FAIL  (1.06e+03)
+  N=70 pos0=0 slab=256: expanded vs absorbed fp32 scalar (max |ref| 2.104)                         FAIL  (1.18e+03)
+  N=96 pos0=1000 slab=128: expanded vs absorbed fp32 scalar (max |ref| 0.235)                      FAIL  (0)
+  N=33 pos0=1400 slab=512: expanded vs absorbed fp32 scalar (max |ref| 0.165)                      FAIL  (0)
+  N=17 pos0=63 slab=64: expanded vs absorbed fp32 scalar (max |ref| 0.548)                         FAIL  (1.11e+03)
+  N=300 pos0=3000 slab=1024: expanded vs absorbed fp32 scalar (max |ref| 0.192)                    FAIL  (0)
+  N=129 pos0=0 slab=2048: expanded vs absorbed fp32 scalar (max |ref| 4.448)                       FAIL  (1.39e+03)
+FAIL (7 failures)
+========= Target application returned an error
+========= RACECHECK SUMMARY: 100 hazards displayed (10000000 errors, 0 warnings)

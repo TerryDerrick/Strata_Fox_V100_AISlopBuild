@@ -49,7 +49,7 @@ test('rejects a replaced package, stale review, roster change, cancellation and 
   const old=handle(manager);time=2e6;assert.throws(()=>manager.stage(old,true),/changed/);
   const offer=review();
   assert.equal(offer.changes.length,3);
-  assert.equal(offer.releaseUrl,'https://github.com/Niko1221/Strata/releases/tag/v1.2.3');
+  assert.equal(offer.releaseUrl,'https://github.com/TerryDerrick/Strata_Fox_V100_AISlopBuild/releases/tag/v1.2.3-Fox');
   const blocked = releaseReview({verdict:{available:true,version:'1.2.3',package:status.package,review:{requires:['Engine x']}},app:{},control:{}});
   assert.equal(blocked.canStage,false);
   assert.equal(blocked.blocked,true);

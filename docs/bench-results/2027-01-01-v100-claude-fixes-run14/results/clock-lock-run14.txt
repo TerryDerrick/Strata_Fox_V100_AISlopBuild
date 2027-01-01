@@ -1,0 +1,4 @@
+GPU clocks set to "(gpuClkMin 1455, gpuClkMax 1455)" for GPU 00000000:B3:00.0
+All done.
+clocks.current.sm [MHz]
+1455 MHz

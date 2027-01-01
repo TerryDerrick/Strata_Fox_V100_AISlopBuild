@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { plainEngineError } from './update-messages.mjs';
 
-const GITHUB_RELEASES_URL = 'https://api.github.com/repos/Niko1221/Strata/releases?per_page=30';
+const GITHUB_RELEASES_URL = 'https://api.github.com/repos/TerryDerrick/Strata_Fox_V100_AISlopBuild/releases?per_page=30';
 const RELEASE_CACHE_TTL_MS = 15 * 60 * 1000;
 let releaseCache = { at: 0, promise: null, data: null };
 

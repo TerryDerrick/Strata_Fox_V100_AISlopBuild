@@ -1,0 +1,13 @@
+Generating SQLite file C:\Users\Fox\Documents\Strata\Workspace\strata\results\run2\head-nsys.sqlite from C:\Users\Fox\Documents\Strata\Workspace\strata\results\run2\head-nsys.nsys-rep
+Processing [C:\Users\Fox\Documents\Strata\Workspace\strata\results\run2\head-nsys.sqlite] with [C:\Users\Fox\Documents\Strata\Workspace\cuda-tools\nsight_compute-windows-x86_64-2025.1.0.14-archive\nsight-compute\2025.1.0\host\target-windows-x64\reports\cuda_gpu_kern_sum.py]... 
+
+ ** CUDA GPU Kernel Summary (cuda_gpu_kern_sum):
+
+ Time (%)  Total Time (ns)  Instances  Avg (ns)   Med (ns)   Min (ns)  Max (ns)  StdDev (ns)                                                  Name                                                
+ --------  ---------------  ---------  ---------  ---------  --------  --------  -----------  ----------------------------------------------------------------------------------------------------
+     88.9        568299255         84  6765467.3  4256912.0   1287254  16644739    4142482.5  void strata::ling32::gpu::<unnamed>::mla_exp_attn_kernel<(int)4, (bool)0>(const float *, const __ha�
+     10.6         67735838         84   806379.0   490140.0    484124   1993169     473741.4  strata::ling32::gpu::<unnamed>::mla_exp_proj_kernel(const float *, int, const unsigned short *, con�
+      0.3          1941619         84    23114.5    13903.5     13056     62879      14283.5  strata::ling32::gpu::<unnamed>::mla_exp_rope_kernel(const float *, int, __half *, __half *, int, in�
+      0.2          1178135          9   130903.9   130943.0    124991    140607       4889.2  strata::ling32::gpu::<unnamed>::mla_exp_final_kernel(const float *, const float *, const float *, f�
+      0.0            32928          2    16464.0    16464.0     15040     17888       2013.8  strata::ling32::gpu::<unnamed>::mla_exp_cvt_kernel(const unsigned short *, unsigned short *, unsign�
+

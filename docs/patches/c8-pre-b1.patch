@@ -1,0 +1,19 @@
+diff --git a/engine/src/ling32/ling32_mla_exp.cu b/engine/src/ling32/ling32_mla_exp.cu
+index eb1bbe1e2..a3016d189 100644
+--- a/engine/src/ling32/ling32_mla_exp.cu
++++ b/engine/src/ling32/ling32_mla_exp.cu
+@@ -253,4 +253,2 @@ __global__ void mla_exp_rope_kernel(const float* __restrict__ cache, int lat_str
+     uint32_t hh[4], ll[4];
+-    a.x *= 1.f / 256.f; a.y *= 1.f / 256.f; a.z *= 1.f / 256.f; a.w *= 1.f / 256.f;   // the planes keep the proj kernel's 1/256 plane scale everywhere, rope included
+-    b.x *= 1.f / 256.f; b.y *= 1.f / 256.f; b.z *= 1.f / 256.f; b.w *= 1.f / 256.f;
+     split2(a.x, a.y, hh[0], ll[0]);
+@@ -316,3 +314,3 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
+             if (t < N) v = *reinterpret_cast<const float2*>(q + (static_cast<size_t>(t) * H + h) * kQK + d);
+-            v.x *= 256.f; v.y *= 256.f;   // the planes are stored x1/256 (kUnscale); Q carries the inverse so the score read-back yields the true score
++            // C8: true scale, as on the m16n8k16 path (the K / V planes are true values; kUnscale only undoes the fp16 x 256 weights)
+             uint32_t hi, lo;
+@@ -641,3 +639,3 @@ __global__ void mla_exp_final_kernel(const float* __restrict__ Oacc, const float
+     const float gv = 1.0f / (1.0f + expf(-gate[th]));
+-    out[th * kVD + threadIdx.x] = Oacc[th * kVD + threadIdx.x] * mult * gv * 256.f;   // planes carry the 1/256 plane scale; undo it at the single point where the true output is produced
++    out[th * kVD + threadIdx.x] = Oacc[th * kVD + threadIdx.x] * mult * gv;   // C8: V planes are true scale
+ }

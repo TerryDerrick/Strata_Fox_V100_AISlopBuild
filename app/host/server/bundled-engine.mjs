@@ -65,7 +65,7 @@ export function nvidiaDriverVersion() {
 }
 
 /** Where the builds are published; the wrong-make sentence points here. */
-export const RELEASES_URL = 'https://github.com/Niko1221/Strata/releases';
+export const RELEASES_URL = 'https://github.com/TerryDerrick/Strata_Fox_V100_AISlopBuild/releases';
 
 /** The PCI vendor ids of the display adapters Windows reports as present right now (Tauri cfgmgr32 env hint or pnputil, zero PowerShell); empty when unreadable. */
 export function windowsPresentVendors({ platform = process.platform, run = execFileSync, env = process.env } = {}) {

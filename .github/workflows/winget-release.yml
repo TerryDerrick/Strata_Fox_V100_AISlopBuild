@@ -18,7 +18,8 @@ jobs:
     name: Update Niko1221.Strata on winget-pkgs
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ github.event_name == 'workflow_dispatch' || (!github.event.release.draft && !github.event.release.prerelease) }}
+    # only upstream publishes Niko1221.Strata: a fork's release (tools/fork) must never update it
+    if: ${{ github.repository == 'Niko1221/Strata' && (github.event_name == 'workflow_dispatch' || (!github.event.release.draft && !github.event.release.prerelease)) }}
     steps:
       - name: Check WINGET_TOKEN secret
         id: check_token

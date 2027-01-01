@@ -1,0 +1,17 @@
+ling32: sm_70 expanded-MLA attention: fragment kernel (accumulator layout probe ok; 4 warps x 2 blocks / SM, 49152 B shared; 8 warps x 1 block / SM, 90112 B shared; shape 8 (forced))
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+  N=40 pos0=0 slab=64: expanded vs absorbed fp32 scalar (max |ref| 2.104)                          ok  (2.15e-06)
+  N=40 pos0=0 slab=64 H=4                                      vs golden: 12322 of 20480 floats differ, max |diff| 2.38e-07, max 6255 ulp
+  N=70 pos0=0 slab=256: expanded vs absorbed fp32 scalar (max |ref| 2.104)                         ok  (2.15e-06)
+  N=70 pos0=0 slab=256 H=4                                     vs golden: 23062 of 35840 floats differ, max |diff| 2.38e-07, max 6730 ulp
+  N=96 pos0=1000 slab=128: expanded vs absorbed fp32 scalar (max |ref| 0.235)                      ok  (1.71e-07)
+  N=96 pos0=1000 slab=128 H=4                                  vs golden: 39815 of 49152 floats differ, max |diff| 5.96e-08, max 30107 ulp
+  N=33 pos0=1400 slab=512: expanded vs absorbed fp32 scalar (max |ref| 0.165)                      ok  (1.34e-07)
+  N=33 pos0=1400 slab=512 H=4                                  vs golden: 13658 of 16896 floats differ, max |diff| 4.47e-08, max 6727 ulp
+  N=17 pos0=63 slab=64: expanded vs absorbed fp32 scalar (max |ref| 0.548)                         ok  (5.44e-07)
+  N=17 pos0=63 slab=64 H=4                                     vs golden: 6246 of 8704 floats differ, max |diff| 8.94e-08, max 3044 ulp
+  N=300 pos0=3000 slab=1024: expanded vs absorbed fp32 scalar (max |ref| 0.192)                    ok  (1.49e-07)
+  N=300 pos0=3000 slab=1024 H=32                               vs golden: 1017668 of 1228800 floats differ, max |diff| 7.45e-08, max 1400942 ulp
+  N=129 pos0=0 slab=2048: expanded vs absorbed fp32 scalar (max |ref| 4.448)                       ok  (3.34e-06)
+  N=129 pos0=0 slab=2048 H=32                                  vs golden: 355797 of 528384 floats differ, max |diff| 3.58e-07, max 201263 ulp
+PASS (0 failures)

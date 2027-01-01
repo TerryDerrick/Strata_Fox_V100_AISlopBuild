@@ -2,11 +2,11 @@ import { releaseReview } from './update-review.mjs';
 import { OFFLINE_MESSAGE, looksOffline, plainUpdateError } from './update-messages.mjs';
 
 /** Read-only release checks. Installing/rolling back needs a managed installer. */
-const RELEASES = 'https://api.github.com/repos/Niko1221/Strata/releases?per_page=30';
-const RELEASE_PREFIX = 'https://github.com/Niko1221/Strata/releases/';
+const RELEASES = 'https://api.github.com/repos/TerryDerrick/Strata_Fox_V100_AISlopBuild/releases?per_page=30';
+const RELEASE_PREFIX = 'https://github.com/TerryDerrick/Strata_Fox_V100_AISlopBuild/releases/';
 
 function versionParts(value) {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:\+[\w.-]+)?$/.exec(value ?? '');
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-[A-Za-z][\w.]*)?(?:\+[\w.-]+)?$/.exec(value ?? '');   // fork tags: v0.2.48-Fox
   return match ? match.slice(1).map(Number) : null;
 }
 function compare(a, b) {

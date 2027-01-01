@@ -4940,9 +4940,13 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
     }
     if (t < 16) { S.mrow[t] = -INFINITY; S.lsum[t] = 0.0f; }
 
-    float acc[2][2][8];
+    // p.v and the output run over the row blocks that hold real query rows: with G <= 8 (Qwen4 q4_lite: 16 / 2) the second 8-row
+    // block is all zero padding that the output loop never writes, so it is skipped.  Each row block has its own accumulators and A
+    // operands (the B operand is shared), so the real rows come out bit-identical.  The scores and the softmax keep both blocks.
+    constexpr int kRB = (G <= 8) ? 1 : 2;
+    float acc[kRB][2][8];
 #pragma unroll
-    for (int rb = 0; rb < 2; ++rb)
+    for (int rb = 0; rb < kRB; ++rb)
 #pragma unroll
         for (int nt = 0; nt < 2; ++nt)
 #pragma unroll
@@ -5138,9 +5142,9 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
 #pragma unroll
             for (int o = 16; o > 0; o >>= 1) vmax = fmaxf(vmax, __shfl_xor_sync(0xffffffffu, vmax, o));
             const float vup = vmax > 0.0f ? 16384.0f / vmax : 0.0f, vdown = vmax * (1.0f / 16384.0f);
-            float tmp[2][2][8], tmpl[2][2][8];   // the hi and lo halves of p in separate chains (see the scores)
+            float tmp[kRB][2][8], tmpl[kRB][2][8];   // the hi and lo halves of p in separate chains (see the scores)
 #pragma unroll
-            for (int rb = 0; rb < 2; ++rb)
+            for (int rb = 0; rb < kRB; ++rb)
 #pragma unroll
                 for (int nt = 0; nt < 2; ++nt)
 #pragma unroll
@@ -5151,9 +5155,9 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
                 float w[4];
 #pragma unroll
                 for (int e = 0; e < 4; ++e) w[e] = S.vs[c0 + e][warp] * vup;
-                uint2 ah[2], al[2];
+                uint2 ah[kRB], al[kRB];
 #pragma unroll
-                for (int rb = 0; rb < 2; ++rb) {
+                for (int rb = 0; rb < kRB; ++rb) {
                     const float4 pv = *reinterpret_cast<const float4*>(&S.s[rb * 8 + jj][c0]);
                     const float p0 = pv.x * w[0], p1 = pv.y * w[1], p2 = pv.z * w[2], p3 = pv.w * w[3];
                     ah[rb].x = pack_h2(p0, p1);
@@ -5179,14 +5183,14 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
                         b1 = *reinterpret_cast<const uint32_t*>(&h1);
                     }
 #pragma unroll
-                    for (int rb = 0; rb < 2; ++rb) {
+                    for (int rb = 0; rb < kRB; ++rb) {
                         mma884(tmp[rb][nt], ah[rb].x, ah[rb].y, b0, b1);
                         mma884(tmpl[rb][nt], al[rb].x, al[rb].y, b0, b1);
                     }
                 }
             }
 #pragma unroll
-            for (int rb = 0; rb < 2; ++rb) {
+            for (int rb = 0; rb < kRB; ++rb) {
                 float a_[2];
                 a_[0] = S.alpha[rb * 8 + crow];
                 a_[1] = S.alpha[rb * 8 + crow + 2];
@@ -5211,7 +5215,7 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
     }
     __syncthreads();
 #pragma unroll
-    for (int rb = 0; rb < 2; ++rb)
+    for (int rb = 0; rb < kRB; ++rb)
 #pragma unroll
         for (int h = 0; h < 2; ++h) {
             const int row = rb * 8 + crow + 2 * h;

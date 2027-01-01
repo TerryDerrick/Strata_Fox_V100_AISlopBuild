@@ -1,0 +1,21 @@
+=== round 1 ===
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 73 MB): 74.83 ms  25.8 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 113 MB): 73.10 ms  26.4 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 193 MB): 72.57 ms  26.6 tensor TFLOP/s
+PASS (0 failures)
+=== round 2 ===
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 73 MB): 74.82 ms  25.8 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 113 MB): 73.01 ms  26.5 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 193 MB): 72.47 ms  26.7 tensor TFLOP/s
+PASS (0 failures)
+=== round 3 ===
+device Tesla V100-SXM2-32GB (sm_70, 80 SMs)
+N=2048 context=16384: absorbed exact tensor-core baseline needs sm_80+: not timed
+  expanded, slab 1024 keys (workspace 73 MB): 74.81 ms  25.8 tensor TFLOP/s
+  expanded, slab 2048 keys (workspace 113 MB): 73.06 ms  26.5 tensor TFLOP/s
+  expanded, slab 4096 keys (workspace 193 MB): 72.39 ms  26.7 tensor TFLOP/s
+PASS (0 failures)

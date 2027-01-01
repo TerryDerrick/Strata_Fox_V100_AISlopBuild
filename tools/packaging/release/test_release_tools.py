@@ -193,6 +193,19 @@ class AssembleAndCheck(unittest.TestCase):
         plan["carried"] = [{"prefix": "strata-hy4-", "tag": "v9.9.1", "version": "9.8.0"}]
         self.assertIn("not covered by a rule of the plan's carried table", "\n".join(self.fx.check(plan)))
 
+    def test_a_carried_rule_may_name_another_repo(self):
+        """A fork carries upstream's packages: the rule's repo goes into the url, and check_release.py accepts exactly that url."""
+        plan = copy.deepcopy(self.fx.plan_data)
+        plan["carried"] = [dict(plan["carried"][0], repo="upstream/strata")]
+        fx = Fixture(self, plan)
+        r = fx.assemble()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        feed = json.loads((fx.up / "strata-feed.json").read_text(encoding="utf-8"))
+        self.assertIn("https://github.com/upstream/strata/releases/download/v9.9.7/strata-engine-9.9.7-linux-x86_64-cuda-cuda13.tar.gz",
+                      [p["url"] for p in feed["engine"]["packages"]])
+        self.assertEqual(fx.check(), [])
+        self.assertIn("not covered by a rule", "\n".join(fx.check(self.fx.plan_data)))          # the same folder under a rule without the repo
+
     def test_a_lower_sequence_fails(self):
         plan = copy.deepcopy(self.fx.plan_data)
         plan["feed_sequence_min"] = {"strata-feed.json": 6, "strata-feed-linux-aarch64.json": 3}
@@ -375,6 +388,31 @@ class Plan(unittest.TestCase):
             r = run_py("release_plan.py", str(write_plan(d, base_plan(commit="abc"))))
             self.assertEqual(r.returncode, 1)
             self.assertIn("PLAN REFUSED", r.stdout)
+
+    def test_a_tag_suffix_goes_into_the_tag_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            plan = rp.load_plan(write_plan(d, base_plan(tag_suffix="-Fox")))
+            self.assertEqual(plan["tag"], "v%s-Fox" % plan["app_version"])
+            self.assertEqual(rp.installer_names(plan)["windows"], "Strata-%s-windows-x64-setup.exe" % plan["app_version"])
+            rp.load_plan(write_plan(d, base_plan(tag_suffix="-Fox", tag="v%s-Fox" % base_plan()["app_version"])))
+            for suffix in ("Fox", "-", "-1x", "-Fox bar"):
+                with self.assertRaises(rp.PlanError, msg=suffix):
+                    rp.load_plan(write_plan(d, base_plan(tag_suffix=suffix)))
+            with self.assertRaises(rp.PlanError):
+                rp.load_plan(write_plan(d, base_plan(tag_suffix="-Fox", tag="v" + base_plan()["app_version"])))
+            with self.assertRaises(rp.PlanError):
+                rp.load_plan(write_plan(d, base_plan(app_version="0.2.48-Fox")))             # versions stay numeric
+            prev = rp.load_plan(write_plan(d, base_plan(previous={"tag": "v0.2.48-Fox", "feeds_dir": "live"})))
+            self.assertEqual(prev["previous"]["tag"], "v0.2.48-Fox")
+            with self.assertRaises(rp.PlanError):
+                rp.load_plan(write_plan(d, base_plan(carried=[{"prefix": "strata-", "tag": "v1.0.0", "version": "1.0.0", "repo": "not a repo"}])))
+
+    def test_the_tagger_defaults_to_upstream_and_may_be_set(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(rp.load_plan(write_plan(d, base_plan()))["tagger"]["name"], "Niko1221")
+            self.assertEqual(rp.load_plan(write_plan(d, base_plan(tagger={"name": "Fox", "email": "fox@example.com"})))["tagger"]["name"], "Fox")
+            with self.assertRaises(rp.PlanError):
+                rp.load_plan(write_plan(d, base_plan(tagger={"name": "Fox"})))
 
     def test_the_mac_control_commit_defaults_to_the_release_commit_and_must_be_hex(self):
         with tempfile.TemporaryDirectory() as d:
