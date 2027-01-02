@@ -245,3 +245,8 @@ BR L31: 218 219 250 251 222 223 254 255
   * Tcw round-trips are TRANSPOSES (fragment (dim,token) -> acc (token,dim)); registers cannot transpose, so they cannot be elided. Half-precision Tcw planes shrink to 50.2 KB - still > 43.
   * Half-precision SCORES would fit (16.4KB) but break the 2e-5 gate (1e-3 error).
 - 64 rows (4 warps x 16) is exactly what the 43 KB stage + full-stride-192 Q supports; the committed U10 layout (86.3/84.1/83.9, ~2.5% under golden) is the geometry's ceiling, not a stopping point. Line closed.
+
+## U13 - Q-in-registers (storage redesign) attempted, reverted (2027-01-02)
+- Idea: Q is warp-private and fragment-native - load global->fragment.x once (96 regs/lane), delete the 49.2 KB Q smem region, stage = 43 KB only -> 2 blocks/SM with zero per-tile restaging.
+- Reality: three fragment-layout decodes (ar.txt probes) each produced a self-contradictory table (128 distinct tags x2, cols 8..15 absent) on this card's wmma lowering; every mapping guess (incl. the m16n8k16 standard) gated at 8/9 FAIL with ~half-output errors (fragment pair-vs-row swap signatures). Reverted to U10; the probe harness itself (no mma, pure load_matrix_sync -> x[]) contradicting itself means wmma-on-sm_70 fragment-native register loads are not decodable this way on this box.
+- The gate did its job again: bit-clean or it does not ship.
