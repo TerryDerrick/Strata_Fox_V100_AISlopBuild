@@ -73,6 +73,9 @@ if(STRATA_BUILD_TESTS)
   target_compile_definitions(nv_defaults_test PRIVATE STRATA_ENGINE_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(nv_defaults_test PRIVATE ${CMAKE_DL_LIBS})
   add_test(NAME nv_defaults_test COMMAND nv_defaults_test)
+  add_executable(sm70_ungate_test src/core/sm70_ungate_test.cpp)   # BM-V7a: STRATA_SM70_UNGATE parsing and the KQP card guard
+  target_include_directories(sm70_ungate_test PRIVATE include)
+  add_test(NAME sm70_ungate_test COMMAND sm70_ungate_test)
   add_executable(device_hits_plan_test src/core/device_hits_plan_test.cpp)   # partial-VRAM device hit planning and tail-skip renorm
   target_include_directories(device_hits_plan_test PRIVATE include)
   add_test(NAME device_hits_plan_test COMMAND device_hits_plan_test)

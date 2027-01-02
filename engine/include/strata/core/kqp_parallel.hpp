@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "strata/kernels/sm70_ungate.hpp"
 #if defined(STRATA_USE_HIP)
 #include "strata/core/kqp_amd.hpp"
 #endif
@@ -79,9 +80,12 @@ inline KqpParallelRequest kqp_parallel_request() {
 }
 
 /// Pure card capability guard: discrete CUDA sm_80+ (Ampere sm_86, Ada sm_89, Blackwell sm_120) with >= 6 GiB VRAM.
-inline bool kqp_parallel_card_props_ok(int cc_major, int cc_minor, int integrated, uint64_t total_mem, int sm_count) {
+/// BM-V7a: a Volta card (7.x) too when STRATA_SM70_UNGATE names "kqp" (or is 1 / all): this is a policy gate, and every sm_80 tensor-core kernel
+/// the KQP paths reach keeps its own capability test (see strata/kernels/sm70_ungate.hpp), so on sm_70 those fall back as with the switch off.
+/// `sm70_ungate` is the parsed switch (the pure form the tests call); unset = as before.
+inline bool kqp_parallel_card_props_ok(int cc_major, int cc_minor, int integrated, uint64_t total_mem, int sm_count, bool sm70_ungate = false) {
     (void) cc_minor;
-    return cc_major >= 8 && integrated == 0 && sm_count > 0 && total_mem >= (6ULL << 30);
+    return (cc_major >= 8 || (cc_major == 7 && sm70_ungate)) && integrated == 0 && sm_count > 0 && total_mem >= (6ULL << 30);
 }
 
 namespace kqp_parallel_detail {
@@ -96,7 +100,8 @@ inline bool device_ok(int dev) {
     const bool got = (cudaGetDeviceProperties(&p, dev) == cudaSuccess);
     if (!got) (void) cudaGetLastError();
     const bool ok = got && kqp_parallel_card_props_ok(p.major, p.minor, p.integrated,
-                                                      static_cast<uint64_t>(p.totalGlobalMem), p.multiProcessorCount);
+                                                      static_cast<uint64_t>(p.totalGlobalMem), p.multiProcessorCount,
+                                                      strata::kernels::sm70_ungate_spec(std::getenv("STRATA_SM70_UNGATE"), "kqp"));
     int exp = 0;
     if (cache[dev].compare_exchange_strong(exp, ok ? 1 : 2, std::memory_order_acq_rel)) {
         if (kqp_parallel_request().explicit_req && kqp_parallel_request().mode > 0) {

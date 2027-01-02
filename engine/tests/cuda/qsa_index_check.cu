@@ -34,6 +34,10 @@
 #include <vector>
 
 using namespace strata::kernels;
+#if defined(_WIN32)
+// BM-V7a: MSVC has no setenv; the same meaning (overwrite 0 keeps a value already set) with _putenv_s
+static int setenv(const char* k, const char* v, int overwrite) { return (!overwrite && std::getenv(k) != nullptr) ? 0 : _putenv_s(k, v); }
+#endif
 #define OK(e) do { cudaError_t r_ = (e); if (r_ != cudaSuccess) { std::printf("%s:%d %s\nVERDICT: DIFFERENT (the check could not run)\n", __FILE__, __LINE__, cudaGetErrorString(r_)); std::exit(1); } } while (0)
 
 static constexpr int N = 2048, D = 128, IQ = 4, MT = 32, CELLS = 32768, BLOCKS = CELLS / 4 + 1, CAP = 2112;
