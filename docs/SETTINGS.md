@@ -10,7 +10,7 @@ debugging and are kept in `terminal/data/settings-register.json`.
 A number or a word is set like any environment variable, for example `STRATA_KVA=1`. In the Terminal, `strata launch --set NAME=value`
 puts it in the model's run configuration.
 
-## Switches you can turn on (1068)
+## Switches you can turn on (1073)
 
 Off unless you set them. The last column says where each one is described.
 
@@ -575,6 +575,7 @@ Off unless you set them. The last column says where each one is described.
 | `STRATA_IO_PF_GATE_LO` | number | NVIDIA and AMD | [DETAILS.md](DETAILS.md) |
 | `STRATA_IO_PF_GATE_USEFUL` | number | NVIDIA and AMD | [DETAILS.md](DETAILS.md) |
 | `STRATA_IO_PF_PVM` | number | NVIDIA and AMD | [core.md](v100-bigmodels/core.md) |
+| `STRATA_IO_PF_RANDOM` | on / off | NVIDIA and AMD | [batch2-core.md](v100-bigmodels/batch2-core.md) |
 | `STRATA_IO_PF_STAGE` | number | NVIDIA and AMD | [DETAILS.md](DETAILS.md), [README.md](bench-results/2026-10-08-community-rtx4090-iq3xxs-200k-code/README.md), [README.md](bench-results/2026-10-08-community-rtx4090-iq3xxs-200k-ru/README.md) |
 | `STRATA_IO_PF_THREADS` | number | NVIDIA and AMD | [DETAILS.md](DETAILS.md) |
 | `STRATA_IO_PREFETCH` | on / off | NVIDIA and AMD | [BATCHING.md](BATCHING.md), [DETAILS.md](DETAILS.md), [RADEON_780M.md](RADEON_780M.md) |
@@ -660,6 +661,7 @@ Off unless you set them. The last column says where each one is described.
 | `STRATA_L32_MLA_WARPS70` | on / off | NVIDIA and AMD | [V100_CLAUDE_FIXES_TESTING.md](V100_CLAUDE_FIXES_TESTING.md), [README.md](bench-results/2026-12-31-v100-claude-fixes-run5/README.md), [README.md](bench-results/2026-12-31-v100-claude-fixes-run6/README.md) |
 | `STRATA_L32_MTP_ONLINE` | on / off | NVIDIA and AMD | - |
 | `STRATA_L32_PAGEABLE_TAIL` | on / off | NVIDIA and AMD | [ling32-glimmer.md](v100-bigmodels/ling32-glimmer.md) |
+| `STRATA_L32_ROWDOT_PACK` | on / off | NVIDIA and AMD | [batch2-ling32.md](v100-bigmodels/batch2-ling32.md) |
 | `STRATA_L32_S8P1_NR` | number | NVIDIA and AMD | [ling32-glimmer.md](v100-bigmodels/ling32-glimmer.md) |
 | `STRATA_L32_SEGMENTED` | on / off | NVIDIA and AMD | - |
 | `STRATA_L32_SKIP_TAU` | number | NVIDIA and AMD | - |
@@ -894,6 +896,7 @@ Off unless you set them. The last column says where each one is described.
 | `STRATA_Q36_READ_WINDOWS` | number | NVIDIA and AMD | [QWEN36.md](QWEN36.md) |
 | `STRATA_Q36_VERIFY` | on / off | NVIDIA and AMD | [QWEN36.md](QWEN36.md) |
 | `STRATA_Q4S_EXACT` | on / off | NVIDIA and AMD, Intel Arc | - |
+| `STRATA_Q4S_LOP3` | on / off | NVIDIA and AMD | [batch2-core.md](v100-bigmodels/batch2-core.md) |
 | `STRATA_Q4S_PCIE_TIER_KEEP_MIB` | number | NVIDIA and AMD | - |
 | `STRATA_Q4S_PCIE_TIER_MIB` | number | NVIDIA and AMD | - |
 | `STRATA_Q4S_R97_SDOT4` | on / off | AMD | - |
@@ -993,6 +996,7 @@ Off unless you set them. The last column says where each one is described.
 | `STRATA_SM120_5070` | text | NVIDIA and AMD | [DETAILS.md](DETAILS.md) |
 | `STRATA_SM120_QWEN4_OPS` | on / off | NVIDIA | - |
 | `STRATA_SM120_UNMEASURED` | on / off | NVIDIA and AMD | [DETAILS.md](DETAILS.md) |
+| `STRATA_SM70_MMVQ_NW_EXACT` | number | NVIDIA and AMD | [batch2-core.md](v100-bigmodels/batch2-core.md), [EXTERNAL_COMPARISON.md](v100-bigmodels/EXTERNAL_COMPARISON.md) |
 | `STRATA_SM70_TABLE` | number | NVIDIA and AMD | [COMMUNITY_BENCHMARKS.md](COMMUNITY_BENCHMARKS.md), [DETAILS.md](DETAILS.md), [NVIDIA_V100.md](NVIDIA_V100.md) |
 | `STRATA_SM70_UNGATE` | on / off | NVIDIA and AMD | [core.md](v100-bigmodels/core.md) |
 | `STRATA_SM86_DOWN_WS` | number | NVIDIA and AMD | - |
@@ -1029,6 +1033,7 @@ Off unless you set them. The last column says where each one is described.
 | `STRATA_SSD_GBPS` | number | NVIDIA and AMD | [DETAILS.md](DETAILS.md) |
 | `STRATA_STAGER_SLEEP` | on / off | NVIDIA and AMD, Intel Arc | [DETAILS.md](DETAILS.md), [README.md](bench-results/2026-10-08-community-2x-rtx3080-20gb-ud-q4-k-xl-512k-pool/README.md), [README.md](bench-results/2026-10-08-community-rtx4090-iq3xxs-200k-code/README.md) |
 | `STRATA_STAGER_SSD` | on / off | NVIDIA and AMD | [DETAILS.md](DETAILS.md) |
+| `STRATA_STAGE_DIRECT` | on / off | NVIDIA and AMD | [batch2-core.md](v100-bigmodels/batch2-core.md) |
 | `STRATA_STAGE_PIN` | number | NVIDIA and AMD | [DETAILS.md](DETAILS.md) |
 | `STRATA_STATE_HASH` | on / off | NVIDIA and AMD, Intel Arc | [SPLIT_SERVE.md](SPLIT_SERVE.md) |
 | `STRATA_SUFFIX_CONS` | number | NVIDIA and AMD | - |
@@ -1085,7 +1090,7 @@ Off unless you set them. The last column says where each one is described.
 | `STRATA_XTX_Q4` | on / off | NVIDIA and AMD | [AMD_HIP.md](AMD_HIP.md) |
 | `STRATA_ZERO_COPY_COMBINE` | number | NVIDIA and AMD | - |
 
-## Switches that go back to earlier behaviour (327)
+## Switches that go back to earlier behaviour (328)
 
 These behaviours are on by default. Setting the switch returns the earlier behaviour; the notes in the register say which
 version made it the default.
@@ -1264,6 +1269,7 @@ version made it the default.
 | `STRATA_L32_MTP_POOL` | on / off | NVIDIA and AMD | v0.2.25 | - |
 | `STRATA_L32_PF_VERIFY` | number | NVIDIA and AMD | v0.2.25 | - |
 | `STRATA_L32_PRELOAD` | on / off | NVIDIA and AMD | v0.2.25 | - |
+| `STRATA_L32_S4_LOP3` | on / off | NVIDIA and AMD | - | [batch2-ling32.md](v100-bigmodels/batch2-ling32.md) |
 | `STRATA_L32_SPAN_HINT` | number | NVIDIA and AMD | v0.2.25 | - |
 | `STRATA_L32_SPEC_SPAN` | on / off | NVIDIA and AMD | v0.2.25 | - |
 | `STRATA_L32_TIER_GROUPED_OFF` | on / off | NVIDIA and AMD | v0.2.25 | - |

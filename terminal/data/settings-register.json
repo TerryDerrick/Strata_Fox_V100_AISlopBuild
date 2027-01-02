@@ -50895,6 +50895,45 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_IO_PF_RANDOM",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/core/expert_source.cpp",
+     "line": 1486,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/batch2-core.md:18",
+    "docs/v100-bigmodels/batch2-core.md:21",
+    "docs/v100-bigmodels/batch2-core.md:227",
+    "docs/v100-bigmodels/batch2-core.md:231",
+    "docs/v100-bigmodels/batch2-core.md:237"
+   ],
+   "first_commit": "9739bc104d",
+   "first_date": "2027-01-03",
+   "since": null,
+   "last_commit": "9739bc104d",
+   "last_date": "2027-01-03",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox batch 2 BM2-9 (core, Windows io prefetch): =0 drops FILE_FLAG_RANDOM_ACCESS on the mapped-shape prefetch handles; unset keeps it.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_IO_PF_SCHED",
    "backends": [
     "cuda-hip"
@@ -58555,6 +58594,90 @@
    "status": "research",
    "owner": "L32",
    "note": "measurement only: the true routing of every decode layer written to this file",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_L32_ROWDOT_PACK",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/ling32/ling32_kernels.cu",
+     "line": 809,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/batch2-ling32.md:9",
+    "docs/v100-bigmodels/batch2-ling32.md:73",
+    "docs/v100-bigmodels/batch2-ling32.md:106",
+    "docs/v100-bigmodels/batch2-ling32.md:108",
+    "docs/v100-bigmodels/batch2-ling32.md:111",
+    "docs/v100-bigmodels/batch2-ling32.md:112",
+    "docs/v100-bigmodels/batch2-ling32.md:123",
+    "docs/v100-bigmodels/batch2-ling32.md:137",
+    "docs/v100-bigmodels/batch2-ling32.md:141",
+    "docs/v100-bigmodels/batch2-ling32.md:142"
+   ],
+   "first_commit": "aae8386f26",
+   "first_date": "2027-01-03",
+   "since": null,
+   "last_commit": "aae8386f26",
+   "last_date": "2027-01-03",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox batch 2 BM2-7l (ling32): =1 aligned in-place repack of the resident S4/S5/S6 expert slabs (0 VRAM; bit-identical).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_L32_S4_LOP3",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/ling32/ling32_kernels.cu",
+     "line": 606,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/batch2-ling32.md:7",
+    "docs/v100-bigmodels/batch2-ling32.md:33",
+    "docs/v100-bigmodels/batch2-ling32.md:44",
+    "docs/v100-bigmodels/batch2-ling32.md:45",
+    "docs/v100-bigmodels/batch2-ling32.md:139",
+    "docs/v100-bigmodels/batch2-ling32.md:140"
+   ],
+   "first_commit": "2f58c4ea32",
+   "first_date": "2027-01-03",
+   "since": null,
+   "last_commit": "2f58c4ea32",
+   "last_date": "2027-01-03",
+   "status": "rollback",
+   "owner": "fox-v100",
+   "note": "Fox batch 2 BM2-5l (ling32 V3): the LOP3 S4 decode is on inside STRATA_L32_V3 (bit-identical); =0 the old decode for A/B.",
    "retire_after": "",
    "retired_in": ""
   },
@@ -87281,6 +87404,48 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_Q4S_LOP3",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/q4s_expert.cu",
+     "line": 1108,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/batch2-core.md:15",
+    "docs/v100-bigmodels/batch2-core.md:20",
+    "docs/v100-bigmodels/batch2-core.md:132",
+    "docs/v100-bigmodels/batch2-core.md:158",
+    "docs/v100-bigmodels/batch2-core.md:164",
+    "docs/v100-bigmodels/batch2-core.md:165",
+    "docs/v100-bigmodels/batch2-core.md:261",
+    "docs/v100-bigmodels/batch2-core.md:263"
+   ],
+   "first_commit": "5242c3d730",
+   "first_date": "2027-01-03",
+   "since": null,
+   "last_commit": "5242c3d730",
+   "last_date": "2027-01-03",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox batch 2 BM2-5c (core q4s TC): =1 the LOP3 nibble->fp16 decode; bit-identical (exhaustive self-check in q4s_parity [5]).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_Q4S_PCIE_TIER",
    "backends": [
     "cuda-hip"
@@ -106699,6 +106864,49 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_SM70_MMVQ_NW_EXACT",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/native_mmvq.cu",
+     "line": 956,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": "0",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/batch2-core.md:13",
+    "docs/v100-bigmodels/batch2-core.md:20",
+    "docs/v100-bigmodels/batch2-core.md:77",
+    "docs/v100-bigmodels/batch2-core.md:96",
+    "docs/v100-bigmodels/batch2-core.md:105",
+    "docs/v100-bigmodels/batch2-core.md:258",
+    "docs/v100-bigmodels/batch2-core.md:259",
+    "docs/v100-bigmodels/EXTERNAL_COMPARISON.md:23",
+    "docs/v100-bigmodels/EXTERNAL_COMPARISON.md:102"
+   ],
+   "first_commit": "47c3d832fe",
+   "first_date": "2027-01-03",
+   "since": null,
+   "last_commit": "47c3d832fe",
+   "last_date": "2027-01-03",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox batch 2 BM2-4 (core, sm_70): =1 the 2-warp bit-exact MMVQ for ncols=1 Q3_K..Q6_K (two virtual-thread accumulators, stock order).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_SM70_PERF",
    "backends": [
     "cuda-hip"
@@ -110177,6 +110385,49 @@
    "status": "research",
    "owner": "prefill",
    "note": "[reviewed] 8/16 threads tried, -0.3%, nothing there; tuning knob, not a tested-and-dropped feature. [phaseA-tests/round0211/RESULTS-R9700ONE.md:80]",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_STAGE_DIRECT",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/core/expert_source.cpp",
+     "line": 2596,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/batch2-core.md:17",
+    "docs/v100-bigmodels/batch2-core.md:21",
+    "docs/v100-bigmodels/batch2-core.md:188",
+    "docs/v100-bigmodels/batch2-core.md:191",
+    "docs/v100-bigmodels/batch2-core.md:200",
+    "docs/v100-bigmodels/batch2-core.md:215",
+    "docs/v100-bigmodels/batch2-core.md:216",
+    "docs/v100-bigmodels/batch2-core.md:224",
+    "docs/v100-bigmodels/batch2-core.md:294"
+   ],
+   "first_commit": "b6eea64df5",
+   "first_date": "2027-01-03",
+   "since": null,
+   "last_commit": "b6eea64df5",
+   "last_date": "2027-01-03",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox batch 2 BM2-8b (core, Windows): =1 experts read unbuffered straight into sector-aligned stage buffers (no scratch memcpy).",
    "retire_after": "",
    "retired_in": ""
   },
