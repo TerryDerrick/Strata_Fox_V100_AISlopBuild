@@ -1208,13 +1208,16 @@ __global__ void __launch_bounds__(128, 2) mla_exp_attn70_kernel(const __half* __
             *reinterpret_cast<uint4*>(Kl + r * kKS + c * 8) = kl[k];
         }
     };
+#if defined(L32_MLA_PHASE_TIMERS)
+    MLA_PT_INIT();   // same P0 pattern as the staged kernel: [0] load [1] score [2] softmax [3] PV
+#endif
     if (ntiles > 0) ldg_v(0);
     for (int j = 0; j < ntiles; ++j) {
         ld_k(j);
         sts_v();                         // the V region is free: no score tiles are staged in it any more
         if (j + 1 < ntiles) ldg_v(j + 1);
         __syncthreads();                 // K(j) and V(j) are in shared memory
-
+        MLA_PT(0);
         // ---- scores of the warp's 16 rows against 32 keys: Q from global (L1 / L2), K from shared memory
         nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wc1[2], wcx[2], wcy[2];
         nvcuda::wmma::fill_fragment(wc1[0], 0.f); nvcuda::wmma::fill_fragment(wc1[1], 0.f);
@@ -1243,6 +1246,7 @@ __global__ void __launch_bounds__(128, 2) mla_exp_attn70_kernel(const __half* __
                 for (int t = 0; t < 8; ++t) wcx[q].x[t] += wcy[q].x[t];
         }
 
+        MLA_PT(1);
         // ---- online softmax straight from the accumulators (E10): element t of tile q = (row acc_r(lane, t), key 16 q + acc_c(lane, t))
         float s[2][8];
         float mx_a = neg_inf, mx_b = neg_inf;
@@ -1310,6 +1314,7 @@ __global__ void __launch_bounds__(128, 2) mla_exp_attn70_kernel(const __half* __
                 *reinterpret_cast<uint32_t*>(Psl + o) = l2;
             }
         __syncwarp();   // the warp's P tiles are complete before load_matrix_sync reads other lanes' writes
+        MLA_PT(2);
         nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> bp[2], bq[2];
 #pragma unroll
         for (int kk = 0; kk < 2; ++kk) {
@@ -1349,6 +1354,7 @@ __global__ void __launch_bounds__(128, 2) mla_exp_attn70_kernel(const __half* __
                 }
         }
         __syncthreads();   // P (in Ks / Kl) and V are free for tile j + 1
+        MLA_PT(3);
     }
 
     // ---- state out: l over the row's four lanes; O element-wise (tokens past N are skipped, so a tail warp needs no special case)
