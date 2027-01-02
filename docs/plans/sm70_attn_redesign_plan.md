@@ -272,3 +272,11 @@ BR L31: 218 219 250 251 222 223 254 255
 - KEPT: softmax expf -> __expf (65.93->65.24); P-plane smem stride 32->40 halves (multiple of 8 so the 16 B fragment loads stay aligned, odd in WORDS so rows rotate banks; 34 and 36 misalign/misbehave) -> 64.93.  Both value-identical at the gate (same error magnitudes).
 - REVERTED (measured): Q-A-fragments preloaded once into a per-warp fragment array (bit-identical, gate 9/9 PASS) = 142 ms -- 96 regs/lane spill to local; the L2 re-reads were being hidden fine.  PV_TILES=2 = 67.7.  __launch_bounds__(128,3) = 110.4 (working set needs ~250 regs; at 3 blocks only 170 exist).  SPLITX=1 env = 69.5.
 - The geometry is maxed at 2 blocks x 4 warps x 255 regs = 65,536 regs/SM FULLY saturated.  Any wider geometry either halves live mma rows (8-token warps on m16 tiles waste half the tensor issue) or spills.  What is left after this sweep is tensor-pipe work itself, not scheduling.
+
+## U18 - fewer chains? the 3-product hi/lo algebra is GATE-INVARIANT at 2e-5: measured, all drops overshoot (2027-01-02)
+- Gate tolerance is 2e-5 x max(1,|ref|max) and current errors are 1.4e-7..3.3e-6 -- the 3-product limb scheme (hi*hi + hi*lo + lo*hi) delivers ~22 bits where the gate demands ~15.6.  So: drop one cross product per phase and measure.  Variant = remove exactly one mma per k-step, gate + bench (slab 2048):
+      A drop Qlo x Kho   59.71 ms   errors ~2e-4  (4-5x over tol)
+      B drop Qhi x Klo   49.61 ms   errors ~1.8e-4..4.4e-4 (4-8x over)   <- -25% if the gate allowed it
+      C drop Plo x Vhi   61.93 ms   errors ~1e-4
+      D drop Phi x Vlo   63.38 ms   errors ~1e-4
+  All FAIL.  Errors are purely RELATIVE (~1e-4 x signal) -- the dropped term's own magnitude; no rescaling or geometry fixes that, and dropping TWO terms is ~1000x over.  Single-accumulator repack (the 2048-exponent-shift trick) would cut CHAINS to 1 but never PRODUCTS -- tensor work is product x width, and both are algebra-invariant.  int8 IMMA (2x rate) needs 4+ limbs = >3 fp16-equivalent products.  Verdict: at this tolerance the arithmetic is at its floor; the kernel (~90% tensor-bound at 64.9 vs ~60 floor) is done until the gate itself changes.
