@@ -846,24 +846,26 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn70k_kernel(const fl
             *reinterpret_cast<uint4*>(Vl + r * kVS + c * 8) = rw_[k];
         }
     };
-    if (ntiles > 0) ldg_v(0);
+    uint4 kh_[kKPer], kl_[kKPer];
+    auto ldg_k = [&](int j) {   // K's bytes ride into shared memory through registers one phase ahead of when they are read (V already did; K now joins it -- the old "changed results" worry was the projection race C7 fixed)
+        const size_t b = (static_cast<size_t>(h) * S + kBK * j) * kQK;
+#pragma unroll
+        for (int k = 0; k < kKPer; ++k) {
+            const int u = tid + 32 * WARPS * k; if (u >= kBK * 24) break; const int r = u / 24, c = u - r * 24;
+            kh_[k] = *reinterpret_cast<const uint4*>(Khi + b + static_cast<size_t>(r) * kQK + c * 8);
+            kl_[k] = *reinterpret_cast<const uint4*>(Klo + b + static_cast<size_t>(r) * kQK + c * 8);
+        }
+    };
+    if (ntiles > 0) { ldg_k(0); ldg_v(0); }
     for (int j = 0; j < ntiles; ++j) {
         MLA_PT_INIT();
         __syncthreads();   // the stage is free for tile j
-        {   // K staged cooperatively across the block (every warp scores against all these keys)
-            uint4 kh[kKPer], kl[kKPer];
-            const size_t kbase = (static_cast<size_t>(h) * S + kBK * j) * kQK;
+        {   // K's registers land in the stage (tile j + 1's preload was issued once its smem died, inside the previous pass)
 #pragma unroll
             for (int k = 0; k < kKPer; ++k) {
                 const int u = tid + 32 * WARPS * k; if (u >= kBK * 24) break; const int r = u / 24, c = u - r * 24;
-                kh[k] = *reinterpret_cast<const uint4*>(Khi + kbase + static_cast<size_t>(r) * kQK + c * 8);
-                kl[k] = *reinterpret_cast<const uint4*>(Klo + kbase + static_cast<size_t>(r) * kQK + c * 8);
-            }
-#pragma unroll
-            for (int k = 0; k < kKPer; ++k) {
-                const int u = tid + 32 * WARPS * k; if (u >= kBK * 24) break; const int r = u / 24, c = u - r * 24;
-                *reinterpret_cast<uint4*>(Ks + r * kKS + c * 8) = kh[k];
-                *reinterpret_cast<uint4*>(Kl + r * kKS + c * 8) = kl[k];
+                *reinterpret_cast<uint4*>(Ks + r * kKS + c * 8) = kh_[k];
+                *reinterpret_cast<uint4*>(Kl + r * kKS + c * 8) = kl_[k];
             }
         }
         __syncthreads();
@@ -903,6 +905,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn70k_kernel(const fl
                 cx[n][i] = cx_cw[w * 16 * kBK + (n >> 1) * 256 + tl * 16 + 8 * (n & 1) + 2 * tq + (i & 1)];
             }
         MLA_PT(1);   // scores read back
+        if (j + 1 < ntiles) ldg_k(j + 1);   // the next tile's K leaves global while softmax/PV run
         // ---- online softmax (rows a: elements 0, 1 of every n-tile; rows b: 2, 3)
         float s[kBK / 8][4];
         float mx_a = neg_inf, mx_b = neg_inf;
