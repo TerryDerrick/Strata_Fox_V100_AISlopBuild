@@ -479,6 +479,11 @@ if(STRATA_CPU_X86)
   # the engine's Q4S rows (q4s_cpu.cpp) call its kernels behind their own CPU check.  q4lite's own STRATA_RDNA23 pool
   # (q4_moe_cpu_rdna23.cpp) asks GCC / Clang's __builtin_cpu_supports for AVX-512, so only those compilers define
   # Q4LITE_HAVE_RDNA23_AVX512 for it; on MSVC-style compilers it is compiled without its AVX-512 tier.
+  # BM-V1a: rdna23_avx512_supported() reads cpuid on MSVC-style compilers now (q4_moe_cpu_rdna23.cpp), so
+  # STRATA_MSVC_Q4LITE_AVX512=ON gives cl.exe / clang-cl builds that tier too (the pool and SpecMoeCpuPool's AVX-512 rows, runtime-checked,
+  # q4_moe_cpu.cpp's scalar expert bit for bit by design: rdna23_cpu_moe_selftest).  OFF (the default) = as before, until the Windows
+  # box has run the self-test.  strata-engine's own CPU expert rows (q4s_cpu.cpp, q4s_active_isa) do not use these pools.
+  option(STRATA_MSVC_Q4LITE_AVX512 "MSVC: compile q4lite's own CPU MoE pools with their AVX-512 tier (runtime cpuid check)" OFF)
   target_sources(strata_kernels_cpu PRIVATE src/q4lite/q4_moe_cpu_rdna23_avx512.cpp)
   if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(Clang|IntelLLVM)$")
     set_source_files_properties(src/q4lite/q4_moe_cpu_rdna23_avx512.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX512;${_strata_q4s_fp}")
@@ -491,6 +496,10 @@ if(STRATA_CPU_X86)
       COMPILE_OPTIONS "-mavx512f;-mavx512bw;-mavx512dq;-mavx512vl;-mavx512vnni;-mfma;-mf16c;-ffp-contract=off"
       COMPILE_DEFINITIONS "Q4LITE_HAVE_RDNA23_AVX512=1")
     set_property(SOURCE src/q4lite/q4_moe_cpu_rdna23.cpp src/q4lite/q4_moe_cpu.cpp APPEND PROPERTY
+      COMPILE_DEFINITIONS Q4LITE_HAVE_RDNA23_AVX512=1)
+  endif()
+  if(MSVC AND STRATA_MSVC_Q4LITE_AVX512)   # BM-V1a
+    set_property(SOURCE src/q4lite/q4_moe_cpu_rdna23_avx512.cpp src/q4lite/q4_moe_cpu_rdna23.cpp src/q4lite/q4_moe_cpu.cpp APPEND PROPERTY
       COMPILE_DEFINITIONS Q4LITE_HAVE_RDNA23_AVX512=1)
   endif()
 endif()
