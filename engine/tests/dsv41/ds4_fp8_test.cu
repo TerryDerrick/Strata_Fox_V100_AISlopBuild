@@ -352,6 +352,7 @@ void bench() {
         j.m = &d.m;
         j.xf = dx;
         j.y = dy;
+        time_ms([&] { gg::mv(&j, 1, 0); }, 500);   // (a clock warm-up: the first shape on an idle card reads low)
         const float t8 = time_ms([&] { gg::mv(&j, 1, 0); }, 200);
         j.m = &mb;
         const float t16 = time_ms([&] { gg::mv(&j, 1, 0); }, 200);

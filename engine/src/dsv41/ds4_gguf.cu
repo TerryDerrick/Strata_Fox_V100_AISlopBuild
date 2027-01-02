@@ -296,9 +296,22 @@ __global__ void __launch_bounds__(kThreads) fp8_mv_kernel(const Fp8Jobs J) {
 #pragma unroll
     for (int c = 0; c < NC; ++c) acc[c] = 0.0f;
     if (VEC) {
-        for (int i = lane * 16; i < b.k; i += 512) {
-            const uint4 q = __ldg((const uint4*) (w + i));
-            const float s = fp8_scale256(__ldg(sc + (i >> 5)));
+        // (the next step's codes and scale are loaded before this step's decode: a row is only 3 - 16 steps a lane, and
+        //  the decode's ~50 integer / convert instructions would otherwise leave one load in flight per lane)
+        int i = lane * 16;
+        uint4 qn = make_uint4(0u, 0u, 0u, 0u);
+        uint32_t en = 0;
+        if (i < b.k) {
+            qn = __ldg((const uint4*) (w + i));
+            en = __ldg(sc + (i >> 5));
+        }
+        for (; i < b.k; i += 512) {
+            const uint4 q = qn;
+            const float s = fp8_scale256(en);
+            if (i + 512 < b.k) {
+                qn = __ldg((const uint4*) (w + i + 512));
+                en = __ldg(sc + ((i + 512) >> 5));
+            }
             float wf[16];
             const uint32_t qw[4] = {q.x, q.y, q.z, q.w};
 #pragma unroll
