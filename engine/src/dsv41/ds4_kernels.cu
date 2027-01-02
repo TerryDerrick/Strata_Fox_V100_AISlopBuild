@@ -14,6 +14,9 @@
 #include "ds4_experts_rule.hpp"
 
 #include <cuda_fp16.h>
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
+#include <mma.h>   // (BM-V4a: ds4_attn70.cuh's WMMA fragments)
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -1699,6 +1702,7 @@ __global__ void __launch_bounds__(kThreads, 3) sparse_attn_wmma_cuda_kernel(cons
 #endif
 }
 #endif   // STRATA_USE_HIP / !STRATA_METAL
+#include "ds4_attn70.cuh"   // BM-V4a: the prompt's packed-KV attention on sm_70 WMMA (DS4_ATTN_WMMA70=1)
 
 // the ring's rows are kKvFp8: E4M3 codes, a UE8M0 scale per 32 (decoded: exactly the BF16 values they were made from)
 __global__ void ring_to_ext_kernel(const uint8_t* __restrict__ ring, uint16_t* __restrict__ ext, long long p0, int n,
@@ -2613,6 +2617,31 @@ bool fast_attn_enabled() {
     return strata::ds4::fast_attn_default(env, false, false, strata::ds4::defaults_026());
 #endif
 }
+// BM-V4a, DS4_ATTN_WMMA70=1 (off by default): sparse_attn_wmma70_kernel for the chunked prompt on a compute capability 7.0 device
+// whose build holds sm_70 code for it (decided once a device); attn_wmma70_force() is the test programs' override
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
+int g_attn70_force = -1;
+bool attn_wmma70_enabled() {
+    if (g_attn70_force == 0) return false;
+    static const bool env = std::getenv("DS4_ATTN_WMMA70") != nullptr && std::atoi(std::getenv("DS4_ATTN_WMMA70")) != 0;
+    if (g_attn70_force < 0 && !env) return false;
+    static std::atomic<int> cache[64];   // 0 unknown, 1 no, 2 yes
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
+    int c = cache[dev].load(std::memory_order_relaxed);
+    if (c == 0) {
+        int maj = 0, mnr = 0;
+        cudaFuncAttributes attr{};
+        const bool yes = cudaDeviceGetAttribute(&maj, cudaDevAttrComputeCapabilityMajor, dev) == cudaSuccess &&
+                         cudaDeviceGetAttribute(&mnr, cudaDevAttrComputeCapabilityMinor, dev) == cudaSuccess && maj == 7 && mnr == 0 &&
+                         cudaFuncGetAttributes(&attr, sparse_attn_wmma70_kernel) == cudaSuccess && attr.binaryVersion == 70;
+        if (!yes) (void) cudaGetLastError();
+        c = yes ? 2 : 1;
+        cache[dev].store(c, std::memory_order_relaxed);
+    }
+    return c == 2;
+}
+#endif
 attnsplit::AttnSplitScratch split_scratch(cudaStream_t s, int heads) {
     static std::mutex mu;
     static std::map<std::pair<int, cudaStream_t>, attnsplit::AttnSplitScratch> m;
@@ -3052,6 +3081,11 @@ void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int
         return;
     }
 #elif !defined(STRATA_METAL)
+    if (a.gen != 0 && T >= kA7Keys && heads % kA7Heads == 0 && attn_wmma70_enabled()) {   // (BM-V4a: sm_70 only, opt-in)
+        strata_ds4_launch(sparse_attn_wmma70_kernel, dim3(heads / kA7Heads, T), kThreads, 0, s, q, win, (const uint8_t*) ckv, sel, sel_stride,
+                          a, sink, heads, scale, out);
+        return;
+    }
     if (fast_attn_enabled() && a.gen != 0 && T >= kFaKeys && heads % kFaHeads == 0) {
         strata_ds4_launch(sparse_attn_wmma_cuda_kernel, dim3(heads / kFaHeads, T), kThreads, 0, s, q, win, (const uint8_t*) ckv, sel, sel_stride,
                                                                                    a, sink, heads, scale, out);
@@ -3070,6 +3104,16 @@ void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int
     else if (G == 4) strata_ds4_launch(sparse_attn_packed_kernel<4>, grid, kThreads, 0, s, q, win, c, sel, sel_stride, a, sink, heads, scale, out);
     else if (G == 2) strata_ds4_launch(sparse_attn_packed_kernel<2>, grid, kThreads, 0, s, q, win, c, sel, sel_stride, a, sink, heads, scale, out);
     else strata_ds4_launch(sparse_attn_packed_kernel<1>, grid, kThreads, 0, s, q, win, c, sel, sel_stride, a, sink, heads, scale, out);
+}
+
+bool attn_wmma70_force(int mode) {
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
+    g_attn70_force = mode;
+    return mode != 1 || attn_wmma70_enabled();
+#else
+    (void) mode;
+    return false;
+#endif
 }
 
 void ring_to_ext(const uint8_t* ring, uint16_t* ext, int64_t p0, int n, int d, cudaStream_t s) {
