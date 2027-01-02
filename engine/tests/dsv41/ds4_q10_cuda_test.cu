@@ -1101,6 +1101,191 @@ void test_moe884(bool bench) {
     gg::moe884_force(-1);
 }
 
+// ---- BM2-7d: Q8_0 matrices in 36-byte blocks (gg::kFmtQ8_0P, DS4_Q8_PACK36) against the 34-byte form, byte for byte.  Random
+// matrices (random FP16 scales, random int8) at shapes that take every Q8_0 kernel - q8_mv_kernel staged (NC 1, an even block count)
+// and unstaged (an odd block count), q8_mv_sm_kernel NR 1 / 2 (NC 2..16) - plus a view that starts at an odd row, a two-job call with
+// one matrix of each form, and rows() (the chunk path's dequantisation, F16 and BF16).  The packed kernels read the same words, so
+// every output must match exactly.  --bench times the NC = 1 matvec of both forms at the trunk's decode shapes.
+namespace q8pack {
+struct Mat2 {
+    int n = 0, k = 0;
+    uint8_t* d34 = nullptr;
+    uint8_t* d36 = nullptr;
+    strata::dsv41k::exl3::Mat m34, m36;
+};
+void make(Mat2& M, int n, int k, std::mt19937& rng) {
+    namespace gg = strata::ds4::gguf;
+    M.n = n;
+    M.k = k;
+    const size_t nb = (size_t) n * (k / 32);
+    std::vector<uint8_t> h34(nb * gg::kQ8Bytes), h36(nb * gg::kQ8PBytes);
+    std::uniform_real_distribution<float> ud(1e-3f, 2e-2f);
+    std::uniform_int_distribution<int> qd(-127, 127);
+    for (size_t b = 0; b < nb; ++b) {
+        uint8_t* p = h34.data() + b * gg::kQ8Bytes;
+        const uint16_t dh = strata::kernels::f16_from_f32((b % 7 == 3) ? -ud(rng) : ud(rng));
+        std::memcpy(p, &dh, 2);
+        for (int j = 0; j < 32; ++j) p[2 + j] = (uint8_t) (int8_t) qd(rng);
+    }
+    gg::q8_repack36(h34.data(), nb, h36.data());
+    CK(cudaMalloc(&M.d34, h34.size()));
+    CK(cudaMalloc(&M.d36, h36.size()));
+    CK(cudaMemcpy(M.d34, h34.data(), h34.size(), cudaMemcpyHostToDevice));
+    CK(cudaMemcpy(M.d36, h36.data(), h36.size(), cudaMemcpyHostToDevice));
+    M.m34 = {};
+    M.m34.fmt = gg::kFmtQ8_0;
+    M.m34.raw = M.d34;
+    M.m34.k = k;
+    M.m34.n = n;
+    M.m34.ld = (int) gg::q8_row_bytes(k);
+    M.m36 = M.m34;
+    M.m36.fmt = gg::kFmtQ8_0P;
+    M.m36.raw = M.d36;
+    M.m36.ld = (int) gg::q8p_row_bytes(k);
+}
+void drop(Mat2& M) {
+    cudaFree(M.d34);
+    cudaFree(M.d36);
+}
+// y = m x for nc activations (xf_cs = k, y_cs = n), returned from the device
+std::vector<float> mv1(const strata::dsv41k::exl3::Mat& m, const float* dx, int nc, float* dy) {
+    strata::dsv41k::exl3::MvJob j;
+    j.m = &m;
+    j.xf = dx;
+    j.y = dy;
+    j.ncol = nc;
+    j.xf_cs = (size_t) m.k;
+    j.y_cs = (size_t) m.n;
+    CHECK(strata::ds4::gguf::mv(&j, 1, 0), "BM2-7d mv returned false (fmt %d n %d k %d nc %d)", m.fmt, m.n, m.k, nc);
+    CK(cudaDeviceSynchronize());
+    std::vector<float> y((size_t) nc * m.n);
+    CK(cudaMemcpy(y.data(), dy, y.size() * 4, cudaMemcpyDeviceToHost));
+    return y;
+}
+}  // namespace q8pack
+
+void test_q8pack(bool bench) {
+    namespace gg = strata::ds4::gguf;
+    namespace x3 = strata::dsv41k::exl3;
+    std::mt19937 rng(7007);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    // {n, k}: 8 blocks a row; 41 (odd: the unstaged kernel); 224 (a trunk width); 3100 rows (q8_mv_sm_kernel NR 2 at NC 2..8)
+    const int shapes[][2] = {{64, 256}, {77, 1312}, {512, 7168}, {3100, 1024}};
+    bool all_ok = true;
+    for (const auto& sh : shapes) {
+        q8pack::Mat2 M;
+        q8pack::make(M, sh[0], sh[1], rng);
+        const int n = M.n, k = M.k;
+        std::vector<float> x((size_t) 16 * k);
+        for (auto& v : x) v = nd(rng);
+        float *dx = nullptr, *dy = nullptr, *dy2 = nullptr;
+        CK(cudaMalloc(&dx, x.size() * 4));
+        CK(cudaMalloc(&dy, (size_t) 16 * n * 4));
+        CK(cudaMalloc(&dy2, (size_t) 16 * n * 4));
+        CK(cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice));
+        for (int nc : {1, 2, 3, 6, 8, 16}) {
+            const std::vector<float> a = q8pack::mv1(M.m34, dx, nc, dy), b = q8pack::mv1(M.m36, dx, nc, dy);
+            const bool same = std::memcmp(a.data(), b.data(), a.size() * 4) == 0;
+            all_ok = all_ok && same;
+            CHECK(same, "BM2-7d mv n %d k %d nc %d: the 36-byte blocks' outputs differ from the 34-byte blocks'", n, k, nc);
+        }
+        {   // a view from row 3 (an odd byte offset in the 34-byte form's rows when k / 32 is odd)
+            const x3::Mat v34 = gg::view(M.m34, 3, n - 3), v36 = gg::view(M.m36, 3, n - 3);
+            for (int nc : {1, 4}) {
+                const std::vector<float> a = q8pack::mv1(v34, dx, nc, dy), b = q8pack::mv1(v36, dx, nc, dy);
+                const bool same = std::memcmp(a.data(), b.data(), a.size() * 4) == 0;
+                all_ok = all_ok && same;
+                CHECK(same, "BM2-7d mv view n %d k %d nc %d: outputs differ", n - 3, k, nc);
+            }
+        }
+        {   // one call, a job of each form (the Q8_0 and kFmtQ8_0P lists launch side by side)
+            x3::MvJob j[2];
+            for (int i = 0; i < 2; ++i) {
+                j[i].m = i == 0 ? &M.m34 : &M.m36;
+                j[i].xf = dx;
+                j[i].y = i == 0 ? dy : dy2;
+                j[i].ncol = 1;
+                j[i].xf_cs = (size_t) k;
+                j[i].y_cs = (size_t) n;
+            }
+            CHECK(gg::mv(j, 2, 0), "BM2-7d mv (two jobs) returned false");
+            CK(cudaDeviceSynchronize());
+            std::vector<float> a((size_t) n), b((size_t) n);
+            CK(cudaMemcpy(a.data(), dy, a.size() * 4, cudaMemcpyDeviceToHost));
+            CK(cudaMemcpy(b.data(), dy2, b.size() * 4, cudaMemcpyDeviceToHost));
+            const bool same = std::memcmp(a.data(), b.data(), a.size() * 4) == 0;
+            all_ok = all_ok && same;
+            CHECK(same, "BM2-7d mv two jobs n %d k %d: outputs differ", n, k);
+        }
+        for (int bf = 0; bf < 2; ++bf) {   // rows(): the chunk path's F16 / BF16 rows
+            uint16_t *r34 = nullptr, *r36 = nullptr;
+            const size_t nv = (size_t) n * k;
+            CK(cudaMalloc(&r34, nv * 2));
+            CK(cudaMalloc(&r36, nv * 2));
+            gg::rows(M.m34, r34, bf != 0, 0);
+            gg::rows(M.m36, r36, bf != 0, 0);
+            CK(cudaDeviceSynchronize());
+            std::vector<uint16_t> a(nv), b(nv);
+            CK(cudaMemcpy(a.data(), r34, nv * 2, cudaMemcpyDeviceToHost));
+            CK(cudaMemcpy(b.data(), r36, nv * 2, cudaMemcpyDeviceToHost));
+            const bool same = std::memcmp(a.data(), b.data(), nv * 2) == 0;
+            all_ok = all_ok && same;
+            CHECK(same, "BM2-7d rows(%s) n %d k %d: the 36-byte blocks' rows differ", bf ? "BF16" : "F16", n, k);
+            cudaFree(r34);
+            cudaFree(r36);
+        }
+        cudaFree(dx);
+        cudaFree(dy);
+        cudaFree(dy2);
+        q8pack::drop(M);
+    }
+    if (all_ok)
+        std::printf("  [PASS] BM2-7d Q8_0 in 36-byte blocks = the 34-byte blocks byte for byte (mv NC 1..16, a view, two jobs, rows F16 / BF16)\n");
+    if (!bench) return;
+    // NC = 1 decode matvec, both forms, at the trunk's shapes (n x k as the engine's [out][in]); 200 launches each after a warm-up
+    const int bshapes[][2] = {{1280, 5120}, {5120, 8192}, {32768, 1280}, {7168, 2048}};
+    for (const auto& sh : bshapes) {
+        q8pack::Mat2 M;
+        q8pack::make(M, sh[0], sh[1], rng);
+        float *dx = nullptr, *dy = nullptr;
+        std::vector<float> x((size_t) M.k);
+        for (auto& v : x) v = nd(rng);
+        CK(cudaMalloc(&dx, x.size() * 4));
+        CK(cudaMalloc(&dy, (size_t) M.n * 4));
+        CK(cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice));
+        float ms[2] = {0.0f, 0.0f};
+        for (int rep = 0; rep < 2; ++rep)   // (the first pass warms the clocks)
+            for (int form = 0; form < 2; ++form) {
+                x3::MvJob j;
+                j.m = form == 0 ? &M.m34 : &M.m36;
+                j.xf = dx;
+                j.y = dy;
+                j.ncol = 1;
+                j.xf_cs = (size_t) M.k;
+                j.y_cs = (size_t) M.n;
+                cudaEvent_t e0, e1;
+                CK(cudaEventCreate(&e0));
+                CK(cudaEventCreate(&e1));
+                for (int it = 0; it < 20; ++it) gg::mv(&j, 1, 0);
+                CK(cudaEventRecord(e0));
+                for (int it = 0; it < 200; ++it) gg::mv(&j, 1, 0);
+                CK(cudaEventRecord(e1));
+                CK(cudaEventSynchronize(e1));
+                float t = 0.0f;
+                CK(cudaEventElapsedTime(&t, e0, e1));
+                ms[form] = t / 200.0f;
+                cudaEventDestroy(e0);
+                cudaEventDestroy(e1);
+            }
+        const double mb34 = (double) M.n * gg::q8_row_bytes(M.k) / 1e6, mb36 = (double) M.n * gg::q8p_row_bytes(M.k) / 1e6;
+        std::printf("  [BENCH BM2-7d] Q8_0 mv NC 1, %d x %d: 34-byte blocks %.2f us (%.0f GB/s) -> 36-byte %.2f us (%.0f GB/s), %.3fx\n", M.n,
+                    M.k, ms[0] * 1e3, mb34 / ms[0], ms[1] * 1e3, mb36 / ms[1], ms[0] / ms[1]);
+        cudaFree(dx);
+        cudaFree(dy);
+        q8pack::drop(M);
+    }
+}
+
 // ---- BM-V4a: the sm_70 WMMA prompt attention (sparse_attn_wmma70_kernel, DS4_ATTN_WMMA70) against the scalar packed kernel.
 // The chunked prompt's shape (AttnRows gen: a 128-row window, compress ratio 4, kcap selected packed rows) at 4K and 32K positions;
 // the tensor cores' sums are another order and the K / V operands F16, so the check is a tolerance: the largest error within
@@ -1388,24 +1573,26 @@ void test_attn_lean(bool bench) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    bool do_bench = false, only_moe = false, only_attn = false, only_route = false, only_lean = false;
+    bool do_bench = false, only_moe = false, only_attn = false, only_route = false, only_lean = false, only_q8p = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--bench") == 0) do_bench = true;
         if (std::strcmp(argv[i], "--moe884") == 0) only_moe = true;
         if (std::strcmp(argv[i], "--attn70") == 0) only_attn = true;
         if (std::strcmp(argv[i], "--route") == 0) only_route = true;
         if (std::strcmp(argv[i], "--attn-lean") == 0) only_lean = true;
+        if (std::strcmp(argv[i], "--q8pack") == 0) only_q8p = true;
     }
     int ndev = 0;
     if (cudaGetDeviceCount(&ndev) != cudaSuccess || ndev <= 0) {
         std::printf("SKIPPED: no CUDA device found\n");
         return 77;
     }
-    if (only_moe || only_attn || only_route || only_lean) {   // (BM-V4a / V4b / R20 / R23: parity, --bench their timings)
+    if (only_moe || only_attn || only_route || only_lean || only_q8p) {   // (BM-V4a / V4b / R20 / R23 / BM2-7d: parity, --bench their timings)
         if (only_moe) test_moe884(do_bench);
         if (only_attn) test_attn70(do_bench);
         if (only_route) test_route_warp();
         if (only_lean) test_attn_lean(do_bench);
+        if (only_q8p) test_q8pack(do_bench);
         if (g_failures > 0) {
             std::fprintf(stderr, "FAILED: %d failure(s)\n", g_failures);
             return 1;
@@ -1422,6 +1609,7 @@ int main(int argc, char** argv) {
     test_attn70(false);
     test_route_warp();
     test_attn_lean(false);
+    test_q8pack(false);
     if (g_failures > 0) {
         std::fprintf(stderr, "FAILED: %d failure(s)\n", g_failures);
         return 1;

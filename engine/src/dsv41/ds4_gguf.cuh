@@ -35,7 +35,9 @@ constexpr int kFmtGG = 4;      // x3::Mat::fmt: ggml's low-bit block type m.K (d
 constexpr int kFmtFP8 = 5;     // x3::Mat::fmt: the official checkpoint's FP8 trunk (tools/ds4/official_to_gguf.py's
                                // GGUF type 200 "MXFP8" rows): raw = E4M3 codes [n][ld], sc = ue8m0 scales [n][sld] (one a
                                // 32 codes of a row: the 32x32 block's scale on each of its rows), flags in m.K (below)
-constexpr int kMxBlock = 32, kMxBytes = 17, kQ8Bytes = 34;
+constexpr int kFmtQ8_0P = 6;   // x3::Mat::fmt: BM2-7d, a kFmtQ8_0 matrix repacked at load (DS4_Q8_PACK36=1): 36-byte blocks,
+                               // the 32 int8 at bytes 0-31 (4-byte aligned), the FP16 scale at bytes 32-33, two zero bytes
+constexpr int kMxBlock = 32, kMxBytes = 17, kQ8Bytes = 34, kQ8PBytes = 36;
 constexpr int kMx8Bytes = 33;    // a GGUF MXFP8 block: [ue8m0 scale][32 E4M3 codes]
 constexpr int kTypeMXFP4 = 39;   // ggml's type id
 constexpr int kTypeMXFP8 = 200;  // Strata-private GGUF type (official_to_gguf.py), loaded as dtype "MXFP8"
@@ -83,6 +85,26 @@ void fp8_gemm_force_simt(bool on);
 __host__ __device__ inline size_t mx_row_bytes(int64_t k) { return (size_t) (k / kMxBlock) * kMxBytes; }
 __host__ __device__ inline size_t mx_bytes(int64_t n, int64_t k) { return (size_t) n * mx_row_bytes(k); }
 __host__ __device__ inline size_t q8_row_bytes(int64_t k) { return (size_t) (k / 32) * kQ8Bytes; }
+__host__ __device__ inline size_t q8p_row_bytes(int64_t k) { return (size_t) (k / 32) * kQ8PBytes; }
+
+/// BM2-7d: nb Q8_0 blocks (34 bytes: FP16 scale, 32 int8) -> kFmtQ8_0P blocks (36 bytes: the 32 int8, the scale, two zero bytes),
+/// host memory; the same bytes moved, so every kernel reads the same weights.
+inline void q8_repack36(const uint8_t* src, size_t nb, uint8_t* dst) {
+    for (size_t b = 0; b < nb; ++b) {
+        const uint8_t* s = src + b * kQ8Bytes;
+        uint8_t* d = dst + b * kQ8PBytes;
+        std::memcpy(d, s + 2, 32);
+        d[32] = s[0];
+        d[33] = s[1];
+        d[34] = 0;
+        d[35] = 0;
+    }
+}
+/// BM2-7d: whether the Q8_0 dense matrices loaded onto device `dev` are repacked to kFmtQ8_0P: DS4_Q8_PACK36=1 (off by default)
+/// on a CUDA device of compute capability 7.x (the V100 the aligned loads were made for; the sm_120 dense kernels, Metal, HIP and
+/// SYCL only read kFmtQ8_0).  Every CUDA reader of these matrices - mv's Q8_0 kernels, rows (the chunk path's dequantisation),
+/// view - takes both formats; the CPU lane reads the model file, never these device copies.  Costs 36 / 34 of their VRAM (+5.9 %).
+bool q8_pack36(int dev);
 
 /// A GGUF expert layer (x3::ExpertLayout::fmt kFmtMXFP4: block-quantized experts read in place) keeps each role's ggml
 /// type in lay.K[r] (r: gate, up, down; 0 = MXFP4): MXFP4 takes these kernels, the low-bit types ds4_iq.cuh's
@@ -111,12 +133,12 @@ bool prepare(cudaStream_t s);
 
 /// x3::mv's contract for GGUF matrices (F32 activations): each job's m->fmt kFmtBF16 (raw = BF16 [n][ld], ld values a
 /// row), kFmtMXFP4 (raw = MXFP4 [n][k / 32] blocks, ld bytes a row; 0: mx_row_bytes(k)) - an expert's matrix in VRAM -,
-/// kFmtQ8_0 (raw = Q8_0 [n][k / 32] blocks, ld bytes a row; 0: q8_row_bytes(k)) or kFmtFP8 (raw = E4M3 [n][ld] bytes,
+/// kFmtQ8_0 (raw = Q8_0 [n][k / 32] blocks, ld bytes a row; 0: q8_row_bytes(k); kFmtQ8_0P: the same in 36-byte blocks) or kFmtFP8 (raw = E4M3 [n][ld] bytes,
 /// sc = ue8m0 [n][sld]: each 32-code block's F32 dot scaled in F32).
 bool mv(const x3::MvJob* jobs, int n, cudaStream_t s);
 /// The columns [c0, c0 + nc) of such a matrix: its rows c0 .. c0 + nc - 1, a contiguous range.
 x3::Mat view(const x3::Mat& m, int c0, int nc);
-/// x3::reconstruct_rows' layout from a BF16 or Q8_0 matrix: dst[r][c] = W[c][r] (n rows of k values), F16 or BF16
+/// x3::reconstruct_rows' layout from a BF16 or Q8_0 (either block layout) matrix: dst[r][c] = W[c][r] (n rows of k values), F16 or BF16
 /// bits (a Q8_0 weight rounded to them).
 void rows(const x3::Mat& m, uint16_t* dst, bool bf16, cudaStream_t s);
 

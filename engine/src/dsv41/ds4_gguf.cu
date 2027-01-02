@@ -217,13 +217,15 @@ __global__ void __launch_bounds__(kThreads) bf16_mv_sm_kernel(const BfJobs J) {
 }
 
 
+// (P: BM2-7d's kFmtQ8_0P blocks - the same scale and int8 read from their 36-byte places, the same product)
+template <bool P = false>
 __global__ void q8_rows_kernel(const uint8_t* __restrict__ w, size_t ld, int k, int n, uint16_t* __restrict__ dst,
                                bool bf16) {
     const size_t total = (size_t) n * (size_t) k;
     for (size_t i = (size_t) blockIdx.x * blockDim.x + threadIdx.x; i < total; i += (size_t) gridDim.x * blockDim.x) {
         const size_t r = i / (size_t) k, c = i - r * (size_t) k;
-        const uint8_t* p = w + r * ld + (c / 32) * kQ8Bytes;
-        const float v = __half2float(__ushort_as_half(*(const uint16_t*) p)) * (float) (int8_t) p[2 + c % 32];
+        const uint8_t* p = w + r * ld + (c / 32) * (P ? kQ8PBytes : kQ8Bytes);
+        const float v = __half2float(__ushort_as_half(*(const uint16_t*) (P ? p + 32 : p))) * (float) (int8_t) p[(P ? 0 : 2) + c % 32];
         dst[i] = bf16 ? strata::ds4::bf16_rn(v) : __half_as_ushort(__float2half_rn(v));
     }
 }
@@ -824,12 +826,31 @@ __device__ __forceinline__ float q8_words_g(const uint8_t* __restrict__ p, int* 
                       (uint32_t) p[5 + 4 * j] << 24);
     return __half2float(__ushort_as_half((uint16_t) (p[0] | p[1] << 8)));
 }
+// BM2-7d: the same two for kFmtQ8_0P's 36-byte blocks (DS4_Q8_PACK36=1).  A block is 9 aligned words - the 8 int8 words, then the
+// FP16 scale in the low half of the ninth - so a lane reads its words straight: no funnel shifts (17 SHF a block above) and no byte
+// loads, and in a stage lane i's words 9 i .. 9 i + 8 fall in 32 different banks (34-byte blocks put lanes i and i + 16 in one bank:
+// 2-way).  The words and the scale are the same values q8_words_s / q8_words_g assemble, so every product after them is unchanged.
+// (qengine's block_q8_0_aligned idea - 36 bytes, the int8 first; docs/v100-bigmodels/reference/decode-gemv - our own code.)
+__device__ __forceinline__ float q8p_words_s(const uint32_t* st, int i, int* v) {
+    const uint32_t* p = st + 9 * i;
+#pragma unroll
+    for (int j = 0; j < 8; ++j) v[j] = (int) p[j];
+    return __half2float(__ushort_as_half((uint16_t) (p[8] & 0xffffu)));
+}
+__device__ __forceinline__ float q8p_words_g(const uint8_t* __restrict__ p, int* v) {
+    const uint32_t* q = (const uint32_t*) p;   // (a kFmtQ8_0P block is 4-byte aligned: ld = 36 nb, the buffer from cudaMalloc)
+#pragma unroll
+    for (int j = 0; j < 8; ++j) v[j] = (int) q[j];
+    return __half2float(__ushort_as_half((uint16_t) (q[8] & 0xffffu)));
+}
 
 // grid (max rows / 8, jobs): a Q8_0 matrix's rows against the jobs' int8 activations (q8_quant's: activation c of job
-// j at xq + c k, its scales at xd + c k / 32) - a warp a row, a lane a block a step, the blocks staged (ST) or read
-template <int NC, bool ST>
+// j at xq + c k, its scales at xd + c k / 32) - a warp a row, a lane a block a step, the blocks staged (ST) or read;
+// P: the matrix in BM2-7d's 36-byte blocks (kFmtQ8_0P) - only the loads differ
+template <int NC, bool ST, bool P = false>
 __global__ void __launch_bounds__(kThreads) q8_mv_kernel(const BfJobs J) {
-    __shared__ __align__(16) uint32_t stage[kWarps][32 * kQ8Bytes / 4];
+    constexpr int BB = P ? kQ8PBytes : kQ8Bytes;
+    __shared__ __align__(16) uint32_t stage[kWarps][32 * BB / 4];
     const BfJob& b = J.j[blockIdx.y];
     const int row = blockIdx.x * kWarps + (threadIdx.x >> 5), lane = threadIdx.x & 31;
     if (row >= b.n) return;
@@ -838,7 +859,7 @@ __global__ void __launch_bounds__(kThreads) q8_mv_kernel(const BfJobs J) {
     float acc[NC];
 #pragma unroll
     for (int c = 0; c < NC; ++c) acc[c] = 0.0f;
-    Fetch<kQ8Bytes> F;
+    Fetch<BB> F;
     if (ST) F.load(w, 0, min(32, nb));
     for (int b0 = 0; b0 < nb; b0 += 32) {
         const int nbk = min(32, nb - b0), kb = b0 + lane;
@@ -848,7 +869,8 @@ __global__ void __launch_bounds__(kThreads) q8_mv_kernel(const BfJobs J) {
         }
         if (lane >= nbk) continue;
         int v[8];
-        const float dw = ST ? q8_words_s(stage[threadIdx.x >> 5], lane, v) : q8_words_g(w + (size_t) kb * kQ8Bytes, v);
+        const float dw = P ? (ST ? q8p_words_s(stage[threadIdx.x >> 5], lane, v) : q8p_words_g(w + (size_t) kb * BB, v))
+                           : (ST ? q8_words_s(stage[threadIdx.x >> 5], lane, v) : q8_words_g(w + (size_t) kb * BB, v));
 #pragma unroll
         for (int c = 0; c < NC; ++c)
             if (c < b.ncol) {
@@ -875,12 +897,14 @@ __global__ void __launch_bounds__(kThreads) q8_mv_kernel(const BfJobs J) {
 
 // Multi-column Q8_0 GEMV (NC >= 2, staged): CTA-shared bank-conflict-free sm_xq/sm_xd + single pipelined Fetch<34>
 // across NR output rows per warp (keeps register count <= 64 and eliminates redundant global/L1 activation loads).
-template <int NC, int NR>
+// (P: BM2-7d's 36-byte blocks, as q8_mv_kernel's)
+template <int NC, int NR, bool P = false>
 __global__ void __launch_bounds__(kThreads) q8_mv_sm_kernel(const BfJobs J) {
+    constexpr int BB = P ? kQ8PBytes : kQ8Bytes;
     const BfJob& b = J.j[blockIdx.y];
     const int row_base = blockIdx.x * (kWarps * NR);
     if (row_base >= b.n) return;
-    __shared__ __align__(16) uint32_t stage[kWarps][32 * kQ8Bytes / 4];
+    __shared__ __align__(16) uint32_t stage[kWarps][32 * BB / 4];
     __shared__ __align__(16) int4 sm_xq[NC][2][34];
     __shared__ float sm_xd[NC][32];
 
@@ -895,7 +919,7 @@ __global__ void __launch_bounds__(kThreads) q8_mv_sm_kernel(const BfJobs J) {
 #pragma unroll
         for (int c = 0; c < NC; ++c) acc[r][c] = 0.0f;
 
-    Fetch<kQ8Bytes> F;
+    Fetch<BB> F;
     if (nb > 0 && row0 < b.n) F.load((const uint8_t*) b.w + (size_t) row0 * b.ld, 0, min(32, nb));
 
     for (int b0 = 0; b0 < nb; b0 += 32) {
@@ -937,7 +961,7 @@ __global__ void __launch_bounds__(kThreads) q8_mv_sm_kernel(const BfJobs J) {
                 }
                 if (lane < nbk) {
                     int v[8];
-                    const float dw = q8_words_s(stage[wp], lane, v);
+                    const float dw = P ? q8p_words_s(stage[wp], lane, v) : q8_words_s(stage[wp], lane, v);
 #pragma unroll
                     for (int c = 0; c < NC; ++c)
                         if (c < b.ncol) {
@@ -1885,6 +1909,7 @@ size_t row_stride(const x3::Mat& m) {   // values (BF16) or bytes (MXFP4, Q8_0, 
     return m.fmt == kFmtMXFP4 ? mx_row_bytes(m.k)
            : m.fmt == kFmtFP8  ? (size_t) m.k
            : m.fmt == kFmtQ8_0 ? q8_row_bytes(m.k)
+           : m.fmt == kFmtQ8_0P ? q8p_row_bytes(m.k)
            : m.fmt == kFmtGG   ? type_row_bytes(m.K, m.k)
                                : (size_t) m.k;
 }
@@ -1906,6 +1931,27 @@ bool iq_args(const x3::ExpertLayout& lay, int n_embd, int n_ff, float limit, iq:
         return false;
     }
     return true;
+}
+// the Q8_0 jobs (P: kFmtQ8_0P's); vec: every row 4-byte aligned and an even number of blocks a row, so staged
+template <int NC, bool P>
+void q8_mv_launch(const BfJobs& J, int nj, int max_n, bool vec, cudaStream_t s) {
+    const dim3 grid((unsigned) ((max_n + kWarps - 1) / kWarps), (unsigned) nj);
+    if (vec) {
+        if constexpr (NC >= 2 && NC <= 8) {
+            if ((int64_t) max_n * nj >= 3072) {
+                const dim3 gq8((unsigned) ((max_n + kWarps * 2 - 1) / (kWarps * 2)), (unsigned) nj);
+                strata_ds4_launch(q8_mv_sm_kernel<NC, 2, P>, gq8, kThreads, 0, s, J);
+            } else {
+                strata_ds4_launch(q8_mv_sm_kernel<NC, 1, P>, grid, kThreads, 0, s, J);
+            }
+        } else if constexpr (NC > 8) {
+            strata_ds4_launch(q8_mv_sm_kernel<NC, 1, P>, grid, kThreads, 0, s, J);
+        } else {
+            strata_ds4_launch(q8_mv_kernel<NC, true, P>, grid, kThreads, 0, s, J);
+        }
+    } else {
+        strata_ds4_launch(q8_mv_kernel<NC, false, P>, grid, kThreads, 0, s, J);
+    }
 }
 template <int NC>
 void mv_launch(int f, const BfJobs& J, int nj, int max_n, int max_k, bool vec, cudaStream_t s) {
@@ -1929,22 +1975,11 @@ void mv_launch(int f, const BfJobs& J, int nj, int max_n, int max_k, bool vec, c
         if (max_n > 0 && nj > 0 &&
             ::strata::dsv41::metal_host::mx_mv((const void*) &J, nj, max_n, sizeof(BfJob), 2)) return;
 #endif
-        if (vec) {
-            if constexpr (NC >= 2 && NC <= 8) {
-                if ((int64_t) max_n * nj >= 3072) {
-                    const dim3 gq8((unsigned) ((max_n + kWarps * 2 - 1) / (kWarps * 2)), (unsigned) nj);
-                    strata_ds4_launch(q8_mv_sm_kernel<NC, 2>, gq8, kThreads, 0, s, J);
-                } else {
-                    strata_ds4_launch(q8_mv_sm_kernel<NC, 1>, grid, kThreads, 0, s, J);
-                }
-            } else if constexpr (NC > 8) {
-                strata_ds4_launch(q8_mv_sm_kernel<NC, 1>, grid, kThreads, 0, s, J);
-            } else {
-                strata_ds4_launch(q8_mv_kernel<NC, true>, grid, kThreads, 0, s, J);
-            }
-        } else {
-            strata_ds4_launch(q8_mv_kernel<NC, false>, grid, kThreads, 0, s, J);
-        }
+        q8_mv_launch<NC, false>(J, nj, max_n, vec, s);
+#if !defined(STRATA_METAL)
+    } else if (f == 3) {   // BM2-7d: kFmtQ8_0P - the same kernels and the same choice among them, reading 36-byte blocks
+        q8_mv_launch<NC, true>(J, nj, max_n, vec, s);
+#endif
     } else {
 #if defined(STRATA_METAL)
         // the BF16 matvec (vec: the rows and activations 16-byte aligned, so the 8-value step is safe)
@@ -2038,9 +2073,9 @@ bool mv(const x3::MvJob* jobs, int n, cudaStream_t s) {
                          (unsigned long long) hist[7].load(), (unsigned long long) hist[8].load());
     }
 #endif
-    BfJobs J[3] = {};   // the BF16 jobs, the MXFP4 ones, the Q8_0 ones: a launch each
-    int nj[3] = {0, 0, 0}, max_n[3] = {0, 0, 0}, max_k[3] = {0, 0, 0}, max_c[3] = {1, 1, 1};
-    bool vec[3] = {true, true, true};
+    BfJobs J[4] = {};   // the BF16 jobs, the MXFP4 ones, the Q8_0 ones, the kFmtQ8_0P ones (BM2-7d): a launch each
+    int nj[4] = {0, 0, 0, 0}, max_n[4] = {0, 0, 0, 0}, max_k[4] = {0, 0, 0, 0}, max_c[4] = {1, 1, 1, 1};
+    bool vec[4] = {true, true, true, true};
     iq::MvJob IJ[x3::kMaxMvJobs];   // the low-bit ones (ds4_iq: a launch a type)
     int nij = 0;
     QuantItems QI;   // the int8 roundings of this call's jobs, one launch (identical inputs once)
@@ -2110,8 +2145,8 @@ bool mv(const x3::MvJob* jobs, int n, cudaStream_t s) {
             b.alpha = q.alpha;
             continue;
         }
-        const int f = m.fmt == kFmtMXFP4 ? 1 : m.fmt == kFmtQ8_0 ? 2 : 0;
-        if ((m.fmt != kFmtBF16 && m.fmt != kFmtMXFP4 && m.fmt != kFmtQ8_0) || m.raw == nullptr || q.xf == nullptr ||
+        const int f = m.fmt == kFmtMXFP4 ? 1 : m.fmt == kFmtQ8_0 ? 2 : m.fmt == kFmtQ8_0P ? 3 : 0;
+        if ((m.fmt != kFmtBF16 && m.fmt != kFmtMXFP4 && m.fmt != kFmtQ8_0 && m.fmt != kFmtQ8_0P) || m.raw == nullptr || q.xf == nullptr ||
             q.y == nullptr || q.ncol < 1 || q.ncol > x3::kMaxMvCols || m.k <= 0 || m.n <= 0 ||
             (f != 0 && m.k % kMxBlock != 0)) {
             std::fprintf(stderr, "ds4 gguf mv: job %d unsupported (fmt %d k %d n %d, %d activations)\n", i, m.fmt, m.k,
@@ -2135,7 +2170,7 @@ bool mv(const x3::MvJob* jobs, int n, cudaStream_t s) {
         max_k[f] = std::max(max_k[f], m.k);
         max_c[f] = std::max(max_c[f], q.ncol);
         const bool xa = ((uintptr_t) b.x & 15u) == 0 && (q.ncol == 1 || b.xcs % 4 == 0);
-        if (f == 2) {   // the activations rounded to int8 first (each job its own rows of the scratch)
+        if (f == 2 || f == 3) {   // the activations rounded to int8 first (each job its own rows of the scratch)
             Scratch* sc = scratch(s);
             if (sc == nullptr || m.k > kMaxQK) {
                 fail("mv: Q8_0 inputs past the scratch");
@@ -2145,6 +2180,7 @@ bool mv(const x3::MvJob* jobs, int n, cudaStream_t s) {
             const int qi = quant_add(QI, q.xf, q.ncol > 1 ? q.xf_cs : (size_t) m.k, q.ncol, m.k, sc->mq + at, sc->md + at / 32);
             b.xq = QI.q[qi];
             b.xd = QI.d[qi];
+            // (kFmtQ8_0P: the same rule, so a packed matrix takes the kernel its 34-byte form would - same arithmetic)
             vec[f] = vec[f] && b.ld % 4 == 0 && ((uintptr_t) b.w & 3u) == 0 && (m.k / 32) % 2 == 0;
         } else if (f == 1) {
             vec[f] = vec[f] && xa && b.ld % 4 == 0 && ((uintptr_t) b.w & 3u) == 0 && (m.k / kMxBlock) % 4 == 0;
@@ -2153,7 +2189,7 @@ bool mv(const x3::MvJob* jobs, int n, cudaStream_t s) {
         }
     }
     quant_flush(QI, s);
-    for (int f = 0; f < 3; ++f) mv_set(f, J[f], nj[f], max_n[f], max_k[f], max_c[f], vec[f], s);
+    for (int f = 0; f < 4; ++f) mv_set(f, J[f], nj[f], max_n[f], max_k[f], max_c[f], vec[f], s);
 #if !defined(STRATA_METAL)
     fp8_mv_set(F8, nf8, max_n8, max_c8, vec8, s);
 #endif
@@ -2244,14 +2280,17 @@ void rows(const x3::Mat& m, uint16_t* dst, bool bf16, cudaStream_t s) {
         return;
     }
 #endif
-    if ((m.fmt != kFmtBF16 && m.fmt != kFmtQ8_0) || m.raw == nullptr) {
+    if ((m.fmt != kFmtBF16 && m.fmt != kFmtQ8_0 && m.fmt != kFmtQ8_0P) || m.raw == nullptr) {
         fail("rows: not a BF16 or Q8_0 matrix");
         return;
     }
     const size_t ld = row_stride(m);
     const size_t total = (size_t) m.n * (size_t) m.k;
     const unsigned blocks = (unsigned) std::min<size_t>((total + 255) / 256, 65535);
-    if (m.fmt == kFmtQ8_0) strata_ds4_launch(q8_rows_kernel, blocks, 256, 0, s, (const uint8_t*) m.raw, ld, m.k, m.n, dst, bf16);
+    if (m.fmt == kFmtQ8_0) strata_ds4_launch(q8_rows_kernel<false>, blocks, 256, 0, s, (const uint8_t*) m.raw, ld, m.k, m.n, dst, bf16);
+#if !defined(STRATA_METAL)
+    else if (m.fmt == kFmtQ8_0P) strata_ds4_launch(q8_rows_kernel<true>, blocks, 256, 0, s, (const uint8_t*) m.raw, ld, m.k, m.n, dst, bf16);
+#endif
     else strata_ds4_launch(bf16_rows_kernel, blocks, 256, 0, s, (const uint16_t*) m.raw, ld, m.k, m.n, dst, bf16);
     check("rows");
 }
@@ -2715,6 +2754,22 @@ int moe884_probe() {   // (tests, BM2-6d)
     return mx_tc70_probe_bits(nullptr);
 #else
     return -1;
+#endif
+}
+
+bool q8_pack36(int dev) {   // BM2-7d (see ds4_gguf.cuh)
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
+    static const bool env = std::getenv("DS4_Q8_PACK36") != nullptr && std::atoi(std::getenv("DS4_Q8_PACK36")) != 0;
+    if (!env) return false;
+    int maj = 0;
+    if (cudaDeviceGetAttribute(&maj, cudaDevAttrComputeCapabilityMajor, dev) != cudaSuccess) {
+        (void) cudaGetLastError();
+        return false;
+    }
+    return maj == 7;
+#else
+    (void) dev;
+    return false;
 #endif
 }
 
