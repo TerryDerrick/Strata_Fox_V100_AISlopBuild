@@ -21683,6 +21683,43 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_GLIMMER_CPU_SIMD",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/glimmer/glimmer_cpu_ffn_base.cpp",
+     "line": 940,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/ling32-glimmer.md:12",
+    "docs/v100-bigmodels/ling32-glimmer.md:51",
+    "docs/v100-bigmodels/ling32-glimmer.md:64"
+   ],
+   "first_commit": "60159a64fd",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "60159a64fd",
+   "last_date": "2027-01-02",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-V1b (glimmer): avx512|avx2|base forces the CPU FFN tier; Windows default stays capped at AVX2.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_GLIMMER_GB10_W2_MASK",
    "backends": [
     "cuda",
@@ -23947,6 +23984,44 @@
    "status": "research",
    "owner": "kernels/cuda",
    "note": "[auto] not documented for users; code default not readable from the call",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_GR_V2_PREFETCH",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/fused_gr.cu",
+     "line": 5919,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/core.md:23",
+    "docs/v100-bigmodels/core.md:212",
+    "docs/v100-bigmodels/core.md:216",
+    "docs/v100-bigmodels/core.md:383"
+   ],
+   "first_commit": "afda555d92",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "afda555d92",
+   "last_date": "2027-01-02",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-R4 (core, sm_70): =1 the Volta HC read kernels issue weight loads a row ahead; bit-identical.",
    "retire_after": "",
    "retired_in": ""
   },
@@ -29512,6 +29587,50 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_HMMA_ACT_SCALE",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/q4s_parity.cpp",
+     "line": 400,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    },
+    {
+     "file": "engine/src/kernels/cuda/q4s_expert.cu",
+     "line": 2047,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/core.md:22",
+    "docs/v100-bigmodels/core.md:187",
+    "docs/v100-bigmodels/core.md:194",
+    "docs/v100-bigmodels/core.md:383"
+   ],
+   "first_commit": "9c66ae2562",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "9c66ae2562",
+   "last_date": "2027-01-02",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-R2 (core q4_lite, Volta 4P+8C experts): =1 per-64 power-of-two activation scale against FP16 overflow.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_HMMA_GROUPED",
    "backends": [
     "cuda-hip"
@@ -33568,6 +33687,47 @@
    "status": "opt-in",
    "owner": "",
    "note": "",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_HY4_FLASH_MLA70_ROWB",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/hy4flash_gguf/own/mla_hmma_legacy.cu",
+     "line": 1119,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/hy4-inkling.md:25",
+    "docs/v100-bigmodels/hy4-inkling.md:166",
+    "docs/v100-bigmodels/hy4-inkling.md:175",
+    "docs/v100-bigmodels/hy4-inkling.md:176",
+    "docs/v100-bigmodels/hy4-inkling.md:177",
+    "docs/v100-bigmodels/hy4-inkling.md:244",
+    "docs/v100-bigmodels/hy4-inkling.md:336"
+   ],
+   "first_commit": "3bb5fd59e7",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "3bb5fd59e7",
+   "last_date": "2027-01-02",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-R31 (hy4-gguf, sm_70): =1 row-major B m8n8k4 for the decode MLA P@V; expected bit-identical.",
    "retire_after": "",
    "retired_in": ""
   },
@@ -40632,6 +40792,46 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_INK_DFLASH2_F16",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/inkling2/cuda/ink_dflash2.cuh",
+     "line": 185,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/hy4-inkling.md:28",
+    "docs/v100-bigmodels/hy4-inkling.md:250",
+    "docs/v100-bigmodels/hy4-inkling.md:258",
+    "docs/v100-bigmodels/hy4-inkling.md:259",
+    "docs/v100-bigmodels/hy4-inkling.md:260",
+    "docs/v100-bigmodels/hy4-inkling.md:261"
+   ],
+   "first_commit": "f4bcf392e7",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "f4bcf392e7",
+   "last_date": "2027-01-02",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-I1 (inkling, below sm_80): =1 the DFlash2 drafter GEMMs on FP16 tensor cores instead of FP32.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_INK_DFLASH2_F32",
    "backends": [
     "cuda-hip"
@@ -47315,6 +47515,45 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_INK_SK_WORD_LOADS",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/inkling2/cuda/ink_moe_cuda.cuh",
+     "line": 3674,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/hy4-inkling.md:29",
+    "docs/v100-bigmodels/hy4-inkling.md:189",
+    "docs/v100-bigmodels/hy4-inkling.md:199",
+    "docs/v100-bigmodels/hy4-inkling.md:275",
+    "docs/v100-bigmodels/hy4-inkling.md:277"
+   ],
+   "first_commit": "7e7ab3f7f3",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "7e7ab3f7f3",
+   "last_date": "2027-01-02",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-R60 (inkling decode experts): =1 aligned word loads for the S_K unpack; expected bit-identical.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_INK_SLOT_CACHE_MIB",
    "backends": [
     "cuda-hip"
@@ -50607,6 +50846,51 @@
    "status": "research",
    "owner": "core",
    "note": "[auto] not documented for users; code default not readable from the call",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_IO_PF_PVM",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/core/expert_source.cpp",
+     "line": 1494,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    },
+    {
+     "file": "engine/src/program/generate.cpp",
+     "line": 13616,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/core.md:12",
+    "docs/v100-bigmodels/core.md:89",
+    "docs/v100-bigmodels/core.md:100",
+    "docs/v100-bigmodels/core.md:114",
+    "docs/v100-bigmodels/core.md:383"
+   ],
+   "first_commit": "e26ffbd2d9",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "e26ffbd2d9",
+   "last_date": "2027-01-02",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-S5a (core, Windows): =1 io prefetch through PrefetchVirtualMemory instead of reads (with STRATA_IO_PREFETCH=1).",
    "retire_after": "",
    "retired_in": ""
   },
@@ -56861,6 +57145,188 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_L32_MLA_FRAG",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/ling32/ling32_mla_exp.cu",
+     "line": 1672,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "on",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/V100_CLAUDE_FIXES_TESTING.md:97",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:624",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:633",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:660",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:671",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:681",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:696",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:772",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:875",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:999",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1102",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1197",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1302",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1396",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1493",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1642",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1872",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:2103",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:2292",
+    "docs/bench-results/2026-12-30-v100-claude-fixes-run3/README.md:11",
+    "docs/bench-results/2026-12-30-v100-claude-fixes-run4/README.md:11",
+    "docs/bench-results/2026-12-31-v100-claude-fixes-run5/README.md:12",
+    "docs/bench-results/2026-12-31-v100-claude-fixes-run6/README.md:11",
+    "docs/bench-results/2026-12-31-v100-claude-fixes-run7/README.md:11",
+    "README.md:82"
+   ],
+   "first_commit": "9882b1a1f8",
+   "first_date": "2026-12-30",
+   "since": null,
+   "last_commit": "9882b1a1f8",
+   "last_date": "2026-12-30",
+   "status": "rollback",
+   "owner": "fox-v100",
+   "note": "Fox V100 (ling32): 0 = the staged attn70 kernel instead of the fragment kernel (the byte gate uses it); default 1 (fragment).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_L32_MLA_SPLITX",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/ling32/ling32_mla_exp.cu",
+     "line": 1750,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/V100_CLAUDE_FIXES_TESTING.md:94",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:475",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:516",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:542",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:543",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:673",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1198",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1303",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1397",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1494",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1643",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1873",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:2104",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:2105",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:2293",
+    "README.md:67"
+   ],
+   "first_commit": "2306468fb4",
+   "first_date": "2026-12-30",
+   "since": null,
+   "last_commit": "2306468fb4",
+   "last_date": "2026-12-30",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox V100 (ling32): =1 the SPLITX attn70 variant (slower, spills); research switch from run 2.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_L32_MLA_WARPS70",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/ling32/ling32_mla_exp.cu",
+     "line": 1625,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/V100_CLAUDE_FIXES_TESTING.md:99",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:100",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:844",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:853",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:873",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:888",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:897",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:902",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:969",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:981",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:998",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1009",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1101",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1196",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1300",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1395",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1464",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1490",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1509",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1517",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1568",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1638",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1685",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1689",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1690",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1691",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1692",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1868",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1929",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:1933",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:2099",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:2163",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:2167",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:2284",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:2324",
+    "docs/V100_CLAUDE_FIXES_TESTING.md:2326",
+    "docs/bench-results/2026-12-31-v100-claude-fixes-run5/README.md:11",
+    "docs/bench-results/2026-12-31-v100-claude-fixes-run6/README.md:7",
+    "README.md:89"
+   ],
+   "first_commit": "42d5bb749d",
+   "first_date": "2026-12-30",
+   "since": null,
+   "last_commit": "262d58cd73",
+   "last_date": "2026-12-31",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox V100 (ling32): 4 or 8 forces the attn70 warps per block; unset = the shape rule (L32_MLA_AUTO8PCT).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_L32_MOE_DEC",
    "backends": [
     "sycl"
@@ -57418,6 +57884,44 @@
    "status": "research",
    "owner": "L32",
    "note": "N raises the cap of the adaptive MTP controller on a tier store (default 1: plain decode or K = 1; larger verify batches pull extra experts over the link)",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_L32_PAGEABLE_TAIL",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/ling32/ling32_main.cpp",
+     "line": 817,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/ling32-glimmer.md:13",
+    "docs/v100-bigmodels/ling32-glimmer.md:136",
+    "docs/v100-bigmodels/ling32-glimmer.md:138",
+    "docs/v100-bigmodels/ling32-glimmer.md:143"
+   ],
+   "first_commit": "9eed90e42b",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "9eed90e42b",
+   "last_date": "2027-01-02",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-S5d (ling32, Windows): =1 tier B keeps a pageable RAM tail above the pin cap instead of sending the rest to the SSD.",
    "retire_after": "",
    "retired_in": ""
   },
@@ -58055,6 +58559,43 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_L32_S8P1_NR",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/ling32/ling32_kernels.cu",
+     "line": 588,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": "1",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/ling32-glimmer.md:15",
+    "docs/v100-bigmodels/ling32-glimmer.md:150",
+    "docs/v100-bigmodels/ling32-glimmer.md:151"
+   ],
+   "first_commit": "35d05e8c61",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "35d05e8c61",
+   "last_date": "2027-01-02",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-R47 (ling32): 2 or 4 rows per warp in gemv_s8p1 (S8 trunk decode); bit-identical.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_L32_SEGMENTED",
    "backends": [
     "cuda-hip"
@@ -58607,6 +59148,49 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_L32_V3",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/ling32/ling32_kernels.cu",
+     "line": 603,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/ling32-glimmer.md:14",
+    "docs/v100-bigmodels/ling32-glimmer.md:71",
+    "docs/v100-bigmodels/ling32-glimmer.md:72",
+    "docs/v100-bigmodels/ling32-glimmer.md:77",
+    "docs/v100-bigmodels/ling32-glimmer.md:86",
+    "docs/v100-bigmodels/ling32-glimmer.md:87",
+    "docs/v100-bigmodels/ling32-glimmer.md:112",
+    "docs/v100-bigmodels/ling32-glimmer.md:116",
+    "docs/v100-bigmodels/ling32-glimmer.md:124"
+   ],
+   "first_commit": "35d05e8c61",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "35d05e8c61",
+   "last_date": "2027-01-02",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-V3 (ling32, sm_70): =1 the Volta prefill tile for the trunk GEMM and grouped MoE (follows tc_mode, changes V100 bits); =2 the old accumulation (bit-identical).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_L32_W2_ETN",
    "backends": [
     "cuda-hip"
@@ -58735,6 +59319,43 @@
    "status": "research",
    "owner": "L32",
    "note": "MiB of the free card memory the planner leaves unplanned on Windows (WDDM) with a discrete card (default 1536; 0 = off): WDDM pages allocations beyond dedicated memory into shared memory instead of failing them (L32-SMALL)",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_L32_WIN_PIN_CAP_GIB",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/ling32/ling32_main.cpp",
+     "line": 832,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "float",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/ling32-glimmer.md:13",
+    "docs/v100-bigmodels/ling32-glimmer.md:134",
+    "docs/v100-bigmodels/ling32-glimmer.md:138"
+   ],
+   "first_commit": "9eed90e42b",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "9eed90e42b",
+   "last_date": "2027-01-02",
+   "status": "research",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-S5d (ling32): rehearsal override of the Windows pin cap in GiB (test only).",
    "retire_after": "",
    "retired_in": ""
   },
@@ -81923,6 +82544,45 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_PREFILL_HOST_PLAN_WIN",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/program/generate.cpp",
+     "line": 2668,
+     "backend": "cuda-hip",
+     "fn": "value"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/core.md:13",
+    "docs/v100-bigmodels/core.md:140",
+    "docs/v100-bigmodels/core.md:150",
+    "docs/v100-bigmodels/core.md:151",
+    "docs/v100-bigmodels/core.md:383"
+   ],
+   "first_commit": "0925c5909d",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "0925c5909d",
+   "last_date": "2027-01-02",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-S5b (core, Windows): =1 the prompt host planner uses measured free memory and drive speed on Windows.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_PREFILL_ISSUER",
    "backends": [
     "cuda-hip",
@@ -84634,6 +85294,51 @@
    "status": "research",
    "owner": "kernels/cuda",
    "note": "[auto] off unless set, not documented for users",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_PROMPT_ATTN_Q4_V70",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/qsa_prompt_attn_parity.cpp",
+     "line": 59,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    },
+    {
+     "file": "engine/src/kernels/cuda/qsa_prompt_attn.cu",
+     "line": 8157,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/core.md:19",
+    "docs/v100-bigmodels/core.md:175",
+    "docs/v100-bigmodels/core.md:330",
+    "docs/v100-bigmodels/core.md:332",
+    "docs/v100-bigmodels/core.md:384"
+   ],
+   "first_commit": "0c4263d0d7",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "0c4263d0d7",
+   "last_date": "2027-01-02",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-V7b (core, sm_70): =1 Q4_0-KV prompt attention on the Volta m8n8k4 kernel.",
    "retire_after": "",
    "retired_in": ""
   },
@@ -106098,6 +106803,53 @@
    "status": "opt-in",
    "owner": "kernels/cuda",
    "note": "[auto] documented for users (docs/COMMUNITY_BENCHMARKS.md:40), 2 more",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_SM70_UNGATE",
+   "backends": [
+    "cuda",
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/include/strata/core/kqp_parallel.hpp",
+     "line": 104,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    },
+    {
+     "file": "engine/include/strata/kernels/sm70_ungate.hpp",
+     "line": 45,
+     "backend": "cuda",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/v100-bigmodels/core.md:17",
+    "docs/v100-bigmodels/core.md:284",
+    "docs/v100-bigmodels/core.md:289",
+    "docs/v100-bigmodels/core.md:292",
+    "docs/v100-bigmodels/core.md:293",
+    "docs/v100-bigmodels/core.md:383"
+   ],
+   "first_commit": "23db20ad44",
+   "first_date": "2027-01-02",
+   "since": null,
+   "last_commit": "23db20ad44",
+   "last_date": "2027-01-02",
+   "status": "opt-in",
+   "owner": "fox-v100",
+   "note": "Fox BigModels BM-V7a (core, sm_70): =1 or a list lifts the sm_80 gates of router_fuse mode 2, qsa_index and KQP where the kernels need no sm_80 instructions.",
    "retire_after": "",
    "retired_in": ""
   },
