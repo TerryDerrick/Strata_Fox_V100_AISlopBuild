@@ -177,3 +177,8 @@ BR L28: 200 201 232 233 204 205 236 237
 BR L29: 216 217 248 249 220 221 252 253
 BR L30: 202 203 234 235 206 207 238 239
 BR L31: 218 219 250 251 222 223 254 255
+
+## U9 native pair-kernel: root-cause status (2027-01-02)
+- Clean native-vs-golden diffs (first genuine, t0n_dbg now builds with -DL32_MLA_NATIVE): Oacc SLOT content EQUAL to golden in LABEL space (n129 unseeded: 17/16640 mismatches, all fp-noise); EPI l differs: native tok0 l=8 vs golden 1; tok128 29117 vs 26.29; m identical. native emits 2 lines/tok (both dsel warps print), golden 1.
+- Theory #1 (xor reduce order) DISPROVED: removing native reduce made gate WORSE (1.84->10.4, 3.89->32.3) -> native NEEDS the reduce; golden (line 729-730) also reduces at end; golden self-consistent because its 16-slot/n∈0..3 label-key gate zeroes the other-token lanes. Native 8-slot labels: 8× = 4-lane collision × partner double (4 tok-partials summed into tok0 label; vis check (910) does NOT zero the 3 foreign-lane partials the way golden's does -> inspect line-by-line why native (n,i) label-keys pass vis where golden's gate them out).
+- Next (empirical, no more theory): dump native n129 SLOT lines per (L,j) for tok0..3 vs golden's 16-slot set; find which native (n,i) slots carry foreign-token content PAST the vis gate; fix = relabel (n,i) or extend vis check with the token bit native dropped; then l must equal golden bit-for-bit.
