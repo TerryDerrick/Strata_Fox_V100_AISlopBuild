@@ -755,62 +755,74 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn_kernel(const float
 }
 
 #if defined(L32_MLA_NATIVE)
-// The native-order sm_70 attention (design input #1: block-token coverage).  WARPS=8 warps as WARPS/2 warp-PAIRS; each
-// pair owns one 16-token group (gw = w>>1).  The pair SPLITS the work on the pinned native bit weights: the score is
-// split by KEY halves (warp dsel scores the group's 16 tokens x its own 16 keys  key_local = 16*dsel + 8n' + 2tq + i0,
-// token-local = g + 8*i2, full 16x16 tiles, no redundancy), the softmax combines the pair's partials through the dead
-// score region (a max is exact in any order; the l sums regroup only at fp-noise level), and PV + the state stay split
-// by DIM halves (own 64 dims, both key halves, acc slots i and dims 8*(4*dsel+i)+2tq exactly as pinned).  Per block
-// the tensor work is EXACTLY the default 4-warp block's, just spread over 8 warps.
+// The native-order sm_70 attention, REWRITTEN FROM SCRATCH (2027-01-02): the pair geometry (two warps sharing one token
+// group, split by key half) failed relabeling attempts 1..3; this kernel drops it.  As in the default path, warp w owns
+// 16 WHOLE tokens (rows row0 + 16w + {g, g+8}): the score pass covers ALL kBK keys of the tile and the full 192 dims,
+// so each accumulator slot receives exactly one (token, dim) full-key sum, and every fragment is staged and read back
+// ONCE, at the same site, with the default path's verified expressions (no cross-site relabeling is possible).
+// kEWarps = 4 warps x 16 tokens = 64 rows/block; Q 49.2 KB + [Ks|Kl -> P -> TcwA/TcwX] 25.6 + [Vs|Vl -> c1/cx] 17.4 = 92.2 KB.
 template <int WARPS>
-__global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn70n_kernel(const float* __restrict__ q, const __half* __restrict__ Khi, const __half* __restrict__ Klo, const __half* __restrict__ Vhi,
+__global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn70k_kernel(const float* __restrict__ q, const __half* __restrict__ Khi, const __half* __restrict__ Klo, const __half* __restrict__ Vhi,
                                                                         const __half* __restrict__ Vlo, float* __restrict__ Oacc, float* __restrict__ ML, int N, int H, int pos0, int k0, int S,
                                                                         int nk_valid, int first, float scale) {
-    constexpr int kGRP = WARPS / 2, kF = 2, kTSZ = 1024;
     extern __shared__ __align__(16) unsigned char smem_raw[];
     __half* Qs = reinterpret_cast<__half*>(smem_raw);
-    __half* Ql = Qs + kGRP * 16 * kQH;
-    unsigned char* stage = smem_raw + kGRP * 16 * kQH * 2 * sizeof(__half);
+    __half* Ql = Qs + WARPS * 16 * kQK;
+    unsigned char* stage = smem_raw + WARPS * 16 * kQK * 2 * sizeof(__half);
     __half* Ks = reinterpret_cast<__half*>(stage);
     __half* Kl = Ks + kBK * kKS;
     __half* Vs = Kl + kBK * kKS;
     __half* Vl = Vs + kBK * kVS;
-    float* c1_cw = reinterpret_cast<float*>(stage + 2 * kBK * kKS * sizeof(__half));   // score tiles: group gw's half at gw*512 + dsel*256; dies into m/l exchange after read-back
-    float* cx_cw = c1_cw + kGRP * 16 * kBK;
-    __half* Psh = reinterpret_cast<__half*>(stage);
-    __half* Psl = Psh + kGRP * 16 * kBK;
-    float* TcwA_cw = reinterpret_cast<float*>(Psl + kGRP * 16 * kBK);
-    float* TcwX_cw = reinterpret_cast<float*>(stage + (2 * kBK * kKS + 2 * kBK * kVS) * sizeof(__half));
+    float* c1_cw = reinterpret_cast<float*>(stage + 2 * kBK * kKS * sizeof(__half));   // c1/cx tiles live where Vs/Vl will
+    float* cx_cw = c1_cw + WARPS * 16 * kBK;
+    __half* Psh = reinterpret_cast<__half*>(stage);                                     // K is dead once the scores are read back: P, then TcwA/TcwX alias it
+    __half* Psl = Psh + WARPS * 16 * kBK;
+    float* TcwA_cw = reinterpret_cast<float*>(Psl + WARPS * 16 * kBK);
+    float* TcwX_cw = TcwA_cw + WARPS * 512;
     const int tid = threadIdx.x, lane = tid & 31, w = tid >> 5, g = lane >> 2, tq = lane & 3;
-    const int gw = w >> 1, dsel = w & 1;
-    const int h = blockIdx.y, row0 = blockIdx.x * 16 * kGRP;
+    const int h = blockIdx.y, row0 = blockIdx.x * 16 * WARPS;
     if (row0 >= N) return;
-    const int t_last = min(N - 1, row0 + 16 * kGRP - 1);
-    const int nvis = min(nk_valid, pos0 + t_last + 1 - k0);
+    const int t_last = min(N - 1, row0 + 16 * WARPS - 1);
+    const int nvis = min(nk_valid, pos0 + t_last + 1 - k0);   // slab keys that any row of the block can see
     const int ntiles = nvis > 0 ? (nvis + kBK - 1) / kBK : 0;
     if (ntiles == 0 && !first) return;
-    const int ta = row0 + gw * 16 + g, tb = ta + 8;   // the pair's GROUP tokens (both warps see all 16; they split the keys)
+    const int ta = row0 + w * 16 + g, tb = ta + 8;   // the warp's 16 tokens
     const int qa_pos = pos0 + ta, qb_pos = pos0 + tb;
     const float neg_inf = __int_as_float(static_cast<int>(0xff800000u));
 
-    float acc[4 * kF][4];
-    float m_a = neg_inf, m_b = neg_inf, l_a = 0.f, l_b = 0.f;
+    // query (hi / lo): every k-step's 16 dims are staged once, full stride, at the warp's row pair (the default's map)
 #pragma unroll
-    for (int i = 0; i < 4 * kF; ++i) { acc[i][0] = acc[i][1] = acc[i][2] = acc[i][3] = 0.f; }
-    if (!first) {   // the half's own dims of the group's state, at global coords
+    for (int ks = 0; ks < 12; ++ks)
+#pragma unroll
+        for (int part = 0; part < 4; ++part) {
+            const int t = (part & 1) ? tb : ta, d = 16 * ks + 2 * tq + ((part & 2) ? 8 : 0);
+            float2 v = make_float2(0.f, 0.f);
+            if (t < N) v = *reinterpret_cast<const float2*>(q + (static_cast<size_t>(t) * H + h) * kQK + d);
+            uint32_t hi, lo;
+            split2(v.x, v.y, hi, lo);
+            const int rl = 8 * (part & 1) + g;
+            *reinterpret_cast<uint32_t*>(Qs + (w * 16 + rl) * kQK + 16 * ks + ((part & 2) ? 8 : 0) + 2 * tq) = hi;
+            *reinterpret_cast<uint32_t*>(Ql + (w * 16 + rl) * kQK + 16 * ks + ((part & 2) ? 8 : 0) + 2 * tq) = lo;
+        }
+
+    float acc[16][4];
+    float m_a = neg_inf, m_b = neg_inf, l_a = 0.f, l_b = 0.f;   // l: this lane's partial (the quad's sum is the row's)
+#pragma unroll
+    for (int i = 0; i < 16; ++i) { acc[i][0] = acc[i][1] = acc[i][2] = acc[i][3] = 0.f; }
+    if (!first) {
         if (ta < N) {
             const size_t ra = static_cast<size_t>(ta) * H + h;
             m_a = ML[ra * 2];
-            l_a = (dsel == 0 && tq == 0) ? ML[ra * 2 + 1] : 0.f;   // only one warp of the pair carries the state; the combine adds the halves exactly once
+            l_a = tq == 0 ? ML[ra * 2 + 1] : 0.f;
 #pragma unroll
-            for (int i = 0; i < 4 * kF; ++i) { const float2 v = *reinterpret_cast<const float2*>(Oacc + ra * kVD + 8 * (4 * kF * dsel + i) + 2 * tq); acc[i][0] = v.x; acc[i][1] = v.y; }
+            for (int i = 0; i < 16; ++i) { const float2 v = *reinterpret_cast<const float2*>(Oacc + ra * kVD + 8 * i + 2 * tq); acc[i][0] = v.x; acc[i][1] = v.y; }
         }
         if (tb < N) {
             const size_t rb = static_cast<size_t>(tb) * H + h;
             m_b = ML[rb * 2];
-            l_b = (dsel == 0 && tq == 0) ? ML[rb * 2 + 1] : 0.f;
+            l_b = tq == 0 ? ML[rb * 2 + 1] : 0.f;
 #pragma unroll
-            for (int i = 0; i < 4 * kF; ++i) { const float2 v = *reinterpret_cast<const float2*>(Oacc + rb * kVD + 8 * (4 * kF * dsel + i) + 2 * tq); acc[i][2] = v.x; acc[i][3] = v.y; }
+            for (int i = 0; i < 16; ++i) { const float2 v = *reinterpret_cast<const float2*>(Oacc + rb * kVD + 8 * i + 2 * tq); acc[i][2] = v.x; acc[i][3] = v.y; }
         }
     }
 
@@ -826,7 +838,7 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn70n_kernel(const fl
             rw_[k] = *reinterpret_cast<const uint4*>(Vlo + b + static_cast<size_t>(r) * kVD + c * 8);
         }
     };
-    auto sts_kv = [&](void) {
+    auto sts_v = [&](void) {
 #pragma unroll
         for (int k = 0; k < kVPer; ++k) {
             const int u = tid + 32 * WARPS * k, r = u >> 4, c = u & 15;
@@ -834,11 +846,11 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn70n_kernel(const fl
             *reinterpret_cast<uint4*>(Vl + r * kVS + c * 8) = rw_[k];
         }
     };
-    if (ntiles > 0) { ldg_v(0); }
+    if (ntiles > 0) ldg_v(0);
     for (int j = 0; j < ntiles; ++j) {
         MLA_PT_INIT();
-        __syncthreads();
-        {   // K staged cooperatively across all 8 warps, once per block
+        __syncthreads();   // the stage is free for tile j
+        {   // K staged cooperatively across the block (every warp scores against all these keys)
             uint4 kh[kKPer], kl[kKPer];
             const size_t kbase = (static_cast<size_t>(h) * S + kBK * j) * kQK;
 #pragma unroll
@@ -855,57 +867,50 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn70n_kernel(const fl
             }
         }
         __syncthreads();
-        float c1[2][4], cx[2][4];
-        nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wc1, wcx;
-        nvcuda::wmma::fill_fragment(wc1, 0.f); nvcuda::wmma::fill_fragment(wcx, 0.f);
+        MLA_PT(0);   // K landed, V pre-registered
+        // ---- scores of the warp's 16 rows against all kBK keys of the tile
+        float c1[kBK / 8][4], cx[kBK / 8][4];
+        nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wc1[kBK / 16], wcx[kBK / 16];
+        nvcuda::wmma::fill_fragment(wc1[0], 0.f); if (kBK == 32) nvcuda::wmma::fill_fragment(wc1[1], 0.f);
+        nvcuda::wmma::fill_fragment(wcx[0], 0.f); if (kBK == 32) nvcuda::wmma::fill_fragment(wcx[1], 0.f);
 #pragma unroll
-        for (int hb = 0; hb < 2; ++hb) {   // the pair's own 8 Q rows (token bit3 = dsel), same bit weights as default
+        for (int ks = 0; ks < 12; ++ks) {
+            nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::row_major> fa, fl;
+            nvcuda::wmma::load_matrix_sync(fa, Qs + (w * 16) * kQK + 16 * ks, kQK);
+            nvcuda::wmma::load_matrix_sync(fl, Ql + (w * 16) * kQK + 16 * ks, kQK);
 #pragma unroll
-            for (int ks = 0; ks < 6; ++ks)
-#pragma unroll
-                for (int part = 0; part < 2; ++part) {
-                    const int t = row0 + gw * 16 + 8 * dsel + g, d = 96 * hb + 16 * ks + 8 * part + 2 * tq;
-                    float2 v = make_float2(0.f, 0.f);
-                    if (t < N) v = *reinterpret_cast<const float2*>(q + (static_cast<size_t>(t) * H + h) * kQK + d);
-                    uint32_t hi, lo;
-                    split2(v.x, v.y, hi, lo);
-                    *reinterpret_cast<uint32_t*>(Qs + (gw * 16 + 8 * dsel + g) * kQH + 16 * ks + 8 * part + 2 * tq) = hi;
-                    *reinterpret_cast<uint32_t*>(Ql + (gw * 16 + 8 * dsel + g) * kQH + 16 * ks + 8 * part + 2 * tq) = lo;
-                }
-            __syncthreads();   // the pair staged the group's 16 rows jointly; both halves must be down before mma reads them
-#pragma unroll
-            for (int ks = 0; ks < 6; ++ks) {
-                nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::row_major> fa, fl;
-                nvcuda::wmma::load_matrix_sync(fa, Qs + (gw * 16) * kQH + 16 * ks, kQH);
-                nvcuda::wmma::load_matrix_sync(fl, Ql + (gw * 16) * kQH + 16 * ks, kQH);
+            for (int q = 0; q < kBK / 16; ++q) {
                 nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> bh, bl;
-                nvcuda::wmma::load_matrix_sync(bh, Ks + 16 * dsel * kKS + 96 * hb + 16 * ks, kKS);
-                nvcuda::wmma::load_matrix_sync(bl, Kl + 16 * dsel * kKS + 96 * hb + 16 * ks, kKS);
-                nvcuda::wmma::mma_sync(wc1, fa, bh, wc1);
-                nvcuda::wmma::mma_sync(wcx, fa, bl, wcx);
-                nvcuda::wmma::mma_sync(wcx, fl, bh, wcx);
+                nvcuda::wmma::load_matrix_sync(bh, Ks + 16 * q * kKS + 16 * ks, kKS);
+                nvcuda::wmma::load_matrix_sync(bl, Kl + 16 * q * kKS + 16 * ks, kKS);
+                nvcuda::wmma::mma_sync(wc1[q], fa, bh, wc1[q]);
+                nvcuda::wmma::mma_sync(wcx[q], fa, bl, wcx[q]);
+                nvcuda::wmma::mma_sync(wcx[q], fl, bh, wcx[q]);
             }
         }
         __syncwarp();
-        nvcuda::wmma::store_matrix_sync(c1_cw + gw * 512 + dsel * 256, wc1, 16, nvcuda::wmma::mem_row_major);
-        nvcuda::wmma::store_matrix_sync(cx_cw + gw * 512 + dsel * 256, wcx, 16, nvcuda::wmma::mem_row_major);
-        __syncthreads();
+        nvcuda::wmma::store_matrix_sync(c1_cw + w * 16 * kBK, wc1[0], 16, nvcuda::wmma::mem_row_major);
+        if (kBK == 32) nvcuda::wmma::store_matrix_sync(c1_cw + w * 512 + 256, wc1[1], 16, nvcuda::wmma::mem_row_major);
+        nvcuda::wmma::store_matrix_sync(cx_cw + w * 16 * kBK, wcx[0], 16, nvcuda::wmma::mem_row_major);
+        if (kBK == 32) nvcuda::wmma::store_matrix_sync(cx_cw + w * 512 + 256, wcx[1], 16, nvcuda::wmma::mem_row_major);
+        __syncwarp();
 #pragma unroll
-        for (int n = 0; n < 2; ++n)
+        for (int n = 0; n < kBK / 8; ++n)
 #pragma unroll
             for (int i = 0; i < 4; ++i) {
-                const int tl = g + 8 * ((i & 2) ? 1 : 0);   // score C = [tok rows][key cols]
-                c1[n][i] = c1_cw[gw * 512 + dsel * 256 + tl * 16 + 8 * n + 2 * tq + (i & 1)];
-                cx[n][i] = cx_cw[gw * 512 + dsel * 256 + tl * 16 + 8 * n + 2 * tq + (i & 1)];
+                const int tl = g + 4 * (i & 2);   // the pair's query row inside the warp's 16
+                c1[n][i] = c1_cw[w * 16 * kBK + (n >> 1) * 256 + tl * 16 + 8 * (n & 1) + 2 * tq + (i & 1)];
+                cx[n][i] = cx_cw[w * 16 * kBK + (n >> 1) * 256 + tl * 16 + 8 * (n & 1) + 2 * tq + (i & 1)];
             }
-        // ---- softmax on the own-key-half; pair partials combine through the dead c1/cx region (token = g (+8), bits kept)
-        float s[2][4];
+        MLA_PT(1);   // scores read back
+        // ---- online softmax (rows a: elements 0, 1 of every n-tile; rows b: 2, 3)
+        float s[kBK / 8][4];
         float mx_a = neg_inf, mx_b = neg_inf;
 #pragma unroll
-        for (int n = 0; n < 2; ++n)
+        for (int n = 0; n < kBK / 8; ++n)
 #pragma unroll
             for (int i = 0; i < 4; ++i) {
-                const int key_local = kBK * j + 16 * dsel + 8 * n + 2 * tq + (i & 1);
+                const int key_local = kBK * j + 8 * n + 2 * tq + (i & 1);
                 const int qpos = (i & 2) ? qb_pos : qa_pos;
                 const bool vis = key_local < nk_valid && k0 + key_local <= qpos && ((i & 2) ? tb : ta) < N;
                 const float v = vis ? (c1[n][i] + cx[n][i] * kInv2048) * scale : neg_inf;
@@ -916,19 +921,13 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn70n_kernel(const fl
         mx_a = fmaxf(mx_a, __shfl_xor_sync(0xffffffffu, mx_a, 2));
         mx_b = fmaxf(mx_b, __shfl_xor_sync(0xffffffffu, mx_b, 1));
         mx_b = fmaxf(mx_b, __shfl_xor_sync(0xffffffffu, mx_b, 2));
-        float* exch = reinterpret_cast<float*>(Qs) + kGRP * 16 * kQH / 2;   // Q is dead once the score mma read it; exchange slots live there
-        exch[gw * 16 + dsel * 8 + g] = mx_a;   // own-half partials (scalar: slots are 4B-aligned only)
-        exch[kGRP * 16 + gw * 16 + dsel * 8 + g] = mx_b;
-        __syncthreads();
-        mx_a = fmaxf(mx_a, exch[gw * 16 + (1 - dsel) * 8 + g]);   // full 32-key row max (max is exact in any order)
-        mx_b = fmaxf(mx_b, exch[kGRP * 16 + gw * 16 + (1 - dsel) * 8 + g]);
         const float mn_a = fmaxf(m_a, mx_a), mn_b = fmaxf(m_b, mx_b);
         float corr_a, corr_b;
         if (mn_a == neg_inf) corr_a = 1.0f; else corr_a = (m_a == neg_inf) ? 0.0f : MLA_EXP(m_a - mn_a);
         if (mn_b == neg_inf) corr_b = 1.0f; else corr_b = (m_b == neg_inf) ? 0.0f : MLA_EXP(m_b - mn_b);
         float ps_a = 0.f, ps_b = 0.f;
 #pragma unroll
-        for (int n = 0; n < 2; ++n)
+        for (int n = 0; n < kBK / 8; ++n)
 #pragma unroll
             for (int i = 0; i < 4; ++i) {
                 const float mn = (i & 2) ? mn_b : mn_a;
@@ -936,48 +935,32 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn70n_kernel(const fl
                 s[n][i] = p;
                 if (i & 2) ps_b += p; else ps_a += p;
             }
-        l_a = l_a * corr_a + ps_a;   // own-half row sums (warp with dsel=0 carries the seeded state; dsel=1 carries 0)
+        l_a = l_a * corr_a + ps_a;
         l_b = l_b * corr_b + ps_b;
-#ifdef L32_MLA_DBG
-        if (blockIdx.y == 26 && gw == 0 && ta < 2) printf("DBG940 L%02d w%d ta%d l_a=%.9g l_b=%.9g\n", lane, w, ta, l_a, l_b);
-        if (blockIdx.y == 26 && gw == 0 && ta == 0) {
-#pragma unroll
-            for (int n = 0; n < 2; ++n)
-#pragma unroll
-                for (int i = 0; i < 4; ++i)
-                    if ((i & 2) == 0) printf("DBGS L%02d w%d n%d i%d kl%d qp%d N%d vis%d s=%.6g\n", lane, w, n, i, kBK * 0 + 16 * (w & 1) + 8 * n + 2 * tq + (i & 1), qa_pos, N, (kBK * 0 + 16 * (w & 1) + 8 * n + 2 * tq + (i & 1)) < nk_valid && k0 + (kBK * 0 + 16 * (w & 1) + 8 * n + 2 * tq + (i & 1)) <= qa_pos && ta < N, s[n][i]);
-        }
-#endif
-        l_a += __shfl_xor_sync(0xffffffffu, l_a, 1);
-        l_a += __shfl_xor_sync(0xffffffffu, l_a, 2);
-        l_b += __shfl_xor_sync(0xffffffffu, l_b, 1);
-        l_b += __shfl_xor_sync(0xffffffffu, l_b, 2);
-        exch[2 * kGRP * 16 + gw * 16 + dsel * 8 + g] = l_a;
-        exch[3 * kGRP * 16 + gw * 16 + dsel * 8 + g] = l_b;
         m_a = mn_a;
         m_b = mn_b;
-        __syncthreads();
-        l_a += exch[2 * kGRP * 16 + gw * 16 + (1 - dsel) * 8 + g];   // full row sums: own-half chain + partner-half
-        l_b += exch[3 * kGRP * 16 + gw * 16 + (1 - dsel) * 8 + g];
+        MLA_PT(2);   // softmax done
+
+        // ---- O = O corr + P V
 #pragma unroll
-        for (int i = 0; i < 4 * kF; ++i) { acc[i][0] *= corr_a; acc[i][1] *= corr_a; acc[i][2] *= corr_b; acc[i][3] *= corr_b; }
-        __syncthreads();
-        sts_kv();
+        for (int i = 0; i < 16; ++i) { acc[i][0] *= corr_a; acc[i][1] *= corr_a; acc[i][2] *= corr_b; acc[i][3] *= corr_b; }
+        __syncthreads();   // every warp has its scores in registers now: V may take the region that held them
+        sts_v();
         if (j + 1 < ntiles) ldg_v(j + 1);
         __syncthreads();
 #pragma unroll
-        for (int n = 0; n < 2; ++n) {   // P for the OWN key half into the group tile (partner's half is already there)
+        for (int n = 0; n < kBK / 8; ++n) {   // P tiles (hi / lo): the warp's 16 rows x kBK keys, rows g and g+8 per lane
             uint32_t h2, l2;
             split2(s[n][0], s[n][1], h2, l2);
-            *reinterpret_cast<uint32_t*>(Psh + (gw * 16 + g) * kBK + 16 * dsel + 8 * n + 2 * tq) = h2;
-            *reinterpret_cast<uint32_t*>(Psl + (gw * 16 + g) * kBK + 16 * dsel + 8 * n + 2 * tq) = l2;
+            *reinterpret_cast<uint32_t*>(Psh + (w * 16 + g) * kBK + 8 * n + 2 * tq) = h2;
+            *reinterpret_cast<uint32_t*>(Psl + (w * 16 + g) * kBK + 8 * n + 2 * tq) = l2;
             split2(s[n][2], s[n][3], h2, l2);
-            *reinterpret_cast<uint32_t*>(Psh + (gw * 16 + g + 8) * kBK + 16 * dsel + 8 * n + 2 * tq) = h2;
-            *reinterpret_cast<uint32_t*>(Psl + (gw * 16 + g + 8) * kBK + 16 * dsel + 8 * n + 2 * tq) = l2;
+            *reinterpret_cast<uint32_t*>(Psh + (w * 16 + g + 8) * kBK + 8 * n + 2 * tq) = h2;
+            *reinterpret_cast<uint32_t*>(Psl + (w * 16 + g + 8) * kBK + 8 * n + 2 * tq) = l2;
         }
-        __syncwarp();
+        __syncwarp();   // the P tiles are complete before any lane's load_matrix_sync reads them
 #pragma unroll
-        for (int f = 0; f < kF; ++f) {   // PV: own dim half (blocks 4*dsel+2f+e), BOTH key halves (kk = 0,1)
+        for (int f = 0; f < 4; ++f) {   // dim-block pairs (16 dim x 16): acc rows 2f and 2f + 1
             nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wacc[2], wtmp[2];
             nvcuda::wmma::fill_fragment(wacc[0], 0.f); nvcuda::wmma::fill_fragment(wacc[1], 0.f);
             nvcuda::wmma::fill_fragment(wtmp[0], 0.f); nvcuda::wmma::fill_fragment(wtmp[1], 0.f);
@@ -985,57 +968,59 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn70n_kernel(const fl
             for (int kk = 0; kk < kBK / 16; ++kk) {
 #pragma unroll
                 for (int e = 0; e < 2; ++e) {
-                    nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::row_major> fa, fl;
-                    nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::row_major> bp, bq;
-                    nvcuda::wmma::load_matrix_sync(fa, Psh + gw * 16 * kBK + 16 * kk, kBK);   // A = P (rows = tokens), B = V (cols = dims): C = [tok][dim], same orientation as default
-                    nvcuda::wmma::load_matrix_sync(fl, Psl + gw * 16 * kBK + 16 * kk, kBK);
-                    nvcuda::wmma::load_matrix_sync(bp, Vs + (16 * kk) * kVS + 16 * (4 * dsel + 2 * f + e), kVS);
-                    nvcuda::wmma::load_matrix_sync(bq, Vl + (16 * kk) * kVS + 16 * (4 * dsel + 2 * f + e), kVS);
+                    nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::col_major> fa, fl;
+                    nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> bp, bq;
+                    nvcuda::wmma::load_matrix_sync(fa, Vs + (16 * kk) * kVS + 16 * (2 * f + e), kVS);   // (rows = 16 dims, cols = 16 keys)
+                    nvcuda::wmma::load_matrix_sync(fl, Vl + (16 * kk) * kVS + 16 * (2 * f + e), kVS);
+                    nvcuda::wmma::load_matrix_sync(bp, Psh + w * 16 * kBK + 16 * kk, kBK);               // (rows = 16 keys, cols = 16 tokens)
+                    nvcuda::wmma::load_matrix_sync(bq, Psl + w * 16 * kBK + 16 * kk, kBK);
                     nvcuda::wmma::mma_sync(wacc[e], fa, bp, wacc[e]);
                     nvcuda::wmma::mma_sync(wtmp[e], fa, bq, wtmp[e]);
                     nvcuda::wmma::mma_sync(wtmp[e], fl, bp, wtmp[e]);
                 }
             }
             __syncwarp();
-            nvcuda::wmma::store_matrix_sync(TcwA_cw + gw * kTSZ + dsel * 512, wacc[0], 16, nvcuda::wmma::mem_row_major);
-            nvcuda::wmma::store_matrix_sync(TcwA_cw + gw * kTSZ + dsel * 512 + 256, wacc[1], 16, nvcuda::wmma::mem_row_major);
-            nvcuda::wmma::store_matrix_sync(TcwX_cw + gw * kTSZ + dsel * 512, wtmp[0], 16, nvcuda::wmma::mem_row_major);
-            nvcuda::wmma::store_matrix_sync(TcwX_cw + gw * kTSZ + dsel * 512 + 256, wtmp[1], 16, nvcuda::wmma::mem_row_major);
+            nvcuda::wmma::store_matrix_sync(TcwA_cw + w * 512, wacc[0], 16, nvcuda::wmma::mem_row_major);
+            nvcuda::wmma::store_matrix_sync(TcwA_cw + w * 512 + 256, wacc[1], 16, nvcuda::wmma::mem_row_major);
+            nvcuda::wmma::store_matrix_sync(TcwX_cw + w * 512, wtmp[0], 16, nvcuda::wmma::mem_row_major);
+            nvcuda::wmma::store_matrix_sync(TcwX_cw + w * 512 + 256, wtmp[1], 16, nvcuda::wmma::mem_row_major);
             __syncwarp();
 #pragma unroll
             for (int i = 4 * f; i < 4 * f + 4; ++i)
 #pragma unroll
                 for (int jj = 0; jj < 4; ++jj) {
-                    const int k = ((i >> 1) & 1) * 256 + (g + ((jj & 2) ? 8 : 0)) * 16 + 8 * (i & 1) + 2 * tq + (jj & 1);   // C = [tok rows][dim cols]: row = g + 8·(row-half bit)
-                    acc[i][jj] += TcwA_cw[gw * kTSZ + dsel * 512 + k] + kInv2048 * TcwX_cw[gw * kTSZ + dsel * 512 + k];
+                    const int k = ((i >> 1) & 1) * 256 + (8 * (i & 1) + 2 * tq + (jj & 1)) * 16 + g + ((jj & 2) ? 8 : 0);
+                    acc[i][jj] += TcwA_cw[w * 512 + k] + kInv2048 * TcwX_cw[w * 512 + k];
                 }
         }
-        __syncthreads();
+        MLA_PT(3);   // PV + V-staging done for this tile
     }
 
-    // ---- state out (m/l identical bits on both pair warps; Oacc slots = own dims at global coords)
+    // ---- state out
+    l_a += __shfl_xor_sync(0xffffffffu, l_a, 1);
+    l_a += __shfl_xor_sync(0xffffffffu, l_a, 2);
+    l_b += __shfl_xor_sync(0xffffffffu, l_b, 1);
+    l_b += __shfl_xor_sync(0xffffffffu, l_b, 2);
     if (ta < N) {
         const size_t ra = static_cast<size_t>(ta) * H + h;
 #if defined(L32_MLA_DBG)
         if (blockIdx.y == 26)
-#pragma unroll
-            for (int i = 0; i < 4 * kF; ++i)
-#pragma unroll
-                for (int j = 0; j < 4; ++j) printf("SLOT c%d_%dp%dn%d k%3d tok%3d j%d t%d v=%.9g\n", ntiles, k0, pos0, N, 4 * kF * dsel + i, row0 + gw * 16 + g + ((j & 2) ? 8 : 0), j, tq, acc[i][j]);
+            for (int i = 0; i < 16; ++i)
+                for (int j = 0; j < 4; ++j) printf("SLOT c%d_%dp%dn%d k%3d tok%3d j%d t%d v=%.9g\n", ntiles, k0, pos0, N, i, row0 + w * 16 + g + ((j & 2) ? 8 : 0), j, tq, acc[i][j]);
 #endif
 #pragma unroll
-        for (int i = 0; i < 4 * kF; ++i) *reinterpret_cast<float2*>(Oacc + ra * kVD + 8 * (4 * kF * dsel + i) + 2 * tq) = make_float2(acc[i][0], acc[i][1]);
+        for (int i = 0; i < 16; ++i) *reinterpret_cast<float2*>(Oacc + ra * kVD + 8 * i + 2 * tq) = make_float2(acc[i][0], acc[i][1]);
 #if defined(L32_MLA_DBG)
-        if (blockIdx.y == 26 && tq == 0) printf("EPI c%d_%dp%dn%d tok%d dg1000 v=%.9g\n", ntiles, k0, pos0, N, row0 + gw * 16 + g, m_a);
-        if (blockIdx.y == 26 && tq == 1) printf("EPI c%d_%dp%dn%d tok%d dg1001 v=%.9g\n", ntiles, k0, pos0, N, row0 + gw * 16 + g, l_a);
+        if (blockIdx.y == 26 && tq == 0) printf("EPI c%d_%dp%dn%d tok%d dg1000 v=%.9g\n", ntiles, k0, pos0, N, row0 + w * 16 + g, m_a);
+        if (blockIdx.y == 26 && tq == 1) printf("EPI c%d_%dp%dn%d tok%d dg1001 v=%.9g\n", ntiles, k0, pos0, N, row0 + w * 16 + g, l_a);
 #endif
-        if (tq == 0 && dsel == 0) { ML[ra * 2] = m_a; ML[ra * 2 + 1] = l_a; }
+        if (tq == 0) { ML[ra * 2] = m_a; ML[ra * 2 + 1] = l_a; }
     }
     if (tb < N) {
         const size_t rb = static_cast<size_t>(tb) * H + h;
 #pragma unroll
-        for (int i = 0; i < 4 * kF; ++i) *reinterpret_cast<float2*>(Oacc + rb * kVD + 8 * (4 * kF * dsel + i) + 2 * tq) = make_float2(acc[i][2], acc[i][3]);
-        if (tq == 0 && dsel == 0) { ML[rb * 2] = m_b; ML[rb * 2 + 1] = l_b; }
+        for (int i = 0; i < 16; ++i) *reinterpret_cast<float2*>(Oacc + rb * kVD + 8 * i + 2 * tq) = make_float2(acc[i][2], acc[i][3]);
+        if (tq == 0) { ML[rb * 2] = m_b; ML[rb * 2 + 1] = l_b; }
     }
 }
 #endif
@@ -1089,9 +1074,9 @@ void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const u
     const bool v70 = (ccmaj == 7 && ccmin < 5);   // Volta: 4 warps (the Q tiles + one stage must fit its 96 KB)
     const size_t attn_smem = v70 ? static_cast<size_t>(kEWarps) * 16 * kQStride * 2 * sizeof(__half) + kStageBytes : (ccmaj >= 8 ? 2 : 1) * kStageBytes;   // Turing: one stage (43 KB; two would not fit its 64 KB)
 #if defined(L32_MLA_NATIVE)
-    const size_t attn_smem_n = static_cast<size_t>(4) * 16 * kQH * 2 * sizeof(__half) + (2 * kBK * kKS + 4 * kBK * kVS) * sizeof(__half);   // Q 26.6 KB + [Ks|Kl] 25.6 + [Vs|Vl] 17.4 + TcwX slice 17.4 = 87 KB
+    const size_t attn_smem_n = static_cast<size_t>(kEWarps) * 16 * kQK * 2 * sizeof(__half) + kStageBytes;   // the from-scratch native kernel: Q (full stride) 49.2 KB + one stage [Ks|Kl -> P -> Tcw] + [Vs|Vl -> c1/cx] 43 KB = 92.2 KB
     const bool native = v70;
-    if (native) set_smem_attr(mla_exp_attn70n_kernel<8>, attn_smem_n, "mla_exp_attn70n_kernel");
+    if (native) set_smem_attr(mla_exp_attn70k_kernel<kEWarps>, attn_smem_n, "mla_exp_attn70k_kernel");
 #endif
     set_smem_attr(mla_exp_proj_kernel, proj_smem, "mla_exp_proj_kernel");
     if (v70) set_smem_attr(mla_exp_attn_kernel<kEWarps>, attn_smem, "mla_exp_attn_kernel");
@@ -1103,7 +1088,7 @@ void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const u
         mla_exp_rope_kernel<<<dim3(slab / 32, H), 256, 0, s>>>(cache, lat_stride, Khi, Klo, slab, k0, nvalid);
 #if defined(L32_MLA_NATIVE)
         if (native)
-            mla_exp_attn70n_kernel<8><<<dim3((N + 63) / 64, H), 256, attn_smem_n, s>>>(q, Khi, Klo, Vhi, Vlo, Oacc, ML, N, H, pos0, k0, slab, nvalid, k0 == 0 ? 1 : 0, scale);
+            mla_exp_attn70k_kernel<kEWarps><<<dim3((N + 16 * kEWarps - 1) / (16 * kEWarps), H), 32 * kEWarps, attn_smem_n, s>>>(q, Khi, Klo, Vhi, Vlo, Oacc, ML, N, H, pos0, k0, slab, nvalid, k0 == 0 ? 1 : 0, scale);
         else
 #endif
         if (v70)
