@@ -49,6 +49,7 @@ public:
     struct Stats {
         std::atomic<int64_t> hits{0}, misses{0}, prefetched{0}, prefetch_used{0}, prefetch_wasted{0}, evictions{0}, fails{0};
         std::atomic<int64_t> bytes_read{0}, wait_ns{0}, no_slot{0}, cancelled{0}, put{0};
+        std::atomic<int64_t> demand_bytes{0};   // (of bytes_read) the reads the CPU lane asked for and waits on, not guesses
     };
     struct Vis {                 // a slot the GPU may read from now on (dev != 0), or no longer (dev == 0)
         int layer = 0, e = 0;
@@ -74,6 +75,8 @@ public:
     };
 
     void set_pfds(const std::vector<os::fd_t>& pfds) { pfds_ = pfds; }   // (the fallback handles were reopened)
+    /// BM-S4a (DS4_STORE_MIRROR): the store's reads spread over the drives holding copies of the files (null: the primary only)
+    void set_drives(DriveSet* d) { drives_ = d; }
     bool init(const Cfg& c, const std::vector<LayerGeo>& layers, const std::vector<os::fd_t>& dfds, const std::vector<os::fd_t>& pfds) {
         cfg_ = c;
         geo_ = layers;
@@ -257,6 +260,26 @@ public:
             if (!busy) break;
             io_->wait_any(5000);
         }
+        return n;
+    }
+    /// BM-S4b (DS4_WARM_STORE=1): the experts of `list` (in order) read into slots behind every demand read and not waited for - the
+    /// decode's warm-up after a prompt.  Not guesses: the lookahead's cancel_stale() leaves them alone, and they are kept as a
+    /// preload's are.  At most the arena less `leave` slots; returns how many reads were started.
+    size_t warm(const std::vector<std::pair<int, int>>& list, size_t leave) {
+        std::lock_guard<std::mutex> lk(mu_);
+        const size_t room = nmax_ > leave ? nmax_ - leave : 0;
+        size_t n = 0;
+        for (const auto& x : list) {
+            if (n >= room) break;
+            const int layer = x.first, e = x.second;
+            if (layer < 0 || layer >= (int) geo_.size() || e < 0 || e >= geo_[(size_t) layer].n_exp) continue;
+            if (where_[(size_t) layer][(size_t) e] >= 0) continue;
+            const int s = start_fill(layer, e, false);
+            if (s < 0) break;
+            slots_[(size_t) s].prefetch = false;
+            ++n;
+        }
+        st_.prefetched.fetch_add((int64_t) n, std::memory_order_relaxed);
         return n;
     }
     /// A slot for (layer, e) that the caller fills with the expert's blob itself (an expert the VRAM cache gives back to the CPU lane: its bytes
@@ -503,8 +526,11 @@ private:
             j.left = &sp.left;
             j.bad = &sp.bad;
             j.cancel = demand ? nullptr : &sp.cancel;
+            j.drives = drives_;
+            j.file = g.file[r];
         }
         st_.bytes_read.fetch_add((int64_t) (g.bytes[0] + g.bytes[1] + g.bytes[2]), std::memory_order_relaxed);
+        if (demand) st_.demand_bytes.fetch_add((int64_t) (g.bytes[0] + g.bytes[1] + g.bytes[2]), std::memory_order_relaxed);
         io_->push(jobs, 3, !demand);   // (a guess waits behind every demand read)
         return s;
     }
@@ -579,6 +605,7 @@ private:
     Cfg cfg_;
     std::vector<LayerGeo> geo_;
     std::vector<os::fd_t> dfds_, pfds_;
+    DriveSet* drives_ = nullptr;
     size_t slot_bytes_ = 0, nmax_ = 0, nalloc_ = 0, free_hint_ = 0, arena_bytes_ = 0;
     uint8_t* arena_ = nullptr;
     size_t shrunk_ = 0;

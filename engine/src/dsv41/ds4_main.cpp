@@ -99,6 +99,41 @@ long long io_read_bytes() {
 #endif
 }
 
+// BM-S4b: the expert reads between two Stats snapshots, per token - where the routed experts came from (the tiers: VRAM, the
+// PCIe stream, the CPU lane's RAM tier / store hits / store misses read from the SSD), the SSD bytes (the store's demand reads
+// and its guesses), the CPU lane's wait for them, and (with a DriveSet) each drive's rate.  One line; the decode's end prints it
+// for the whole decode, DS4_STORE_LOG=N every N tokens (the warm-up after a prompt shows as the first intervals' misses).
+std::string expert_read_line(const strata::ds4::Stats& a, const strata::ds4::Stats& b, double ntok, double ms) {
+    const double nt = std::max(1.0, ntok);
+    const double ex = (double) (b.experts - a.experts), cpu = (double) (b.cpu_experts - a.cpu_experts);
+    const double strm = (double) (b.stream_experts - a.stream_experts), ram = (double) (b.ram_experts - a.ram_experts);
+    const double hit = (double) (b.store_hits - a.store_hits), miss = (double) (b.store_misses - a.store_misses);
+    const double vram = std::max(0.0, ex - cpu - strm);
+    const double dem = (double) (b.store_demand_bytes - a.store_demand_bytes), all = (double) (b.store_bytes - a.store_bytes);
+    char buf[640];
+    std::snprintf(buf, sizeof buf,
+                  "expert reads: %.2f tok/s; a token: %.1f experts = VRAM %.1f (%.0f%%), streamed %.1f, CPU lane %.1f (RAM tier %.1f, "
+                  "store hits %.1f, store misses %.1f = %.0f%% of the store's asks); SSD %.0f MB (demand %.0f, guesses %.0f), "
+                  "%.0f MB/s; the CPU lane waited %.1f ms",
+                  ms > 0 ? 1000.0 * ntok / ms : 0.0, ex / nt, vram / nt, ex > 0 ? 100.0 * vram / ex : 0.0, strm / nt, cpu / nt,
+                  ram / nt, hit / nt, miss / nt, hit + miss > 0 ? 100.0 * miss / (hit + miss) : 0.0, all / 1e6 / nt, dem / 1e6 / nt,
+                  (all - dem) / 1e6 / nt, ms > 0 ? all / 1e3 / ms : 0.0, (b.store_wait_ms - a.store_wait_ms) / nt);
+    std::string s = buf;
+    if (b.drives > 0) {
+        const double dt = std::max(1e-6, b.drive_t_s - a.drive_t_s);
+        s += "; drives:";
+        for (int d = 0; d < b.drives && d < 8; ++d) {
+            const double by = (double) (b.drive_bytes[d] - a.drive_bytes[d]), rd = (double) (b.drive_reads[d] - a.drive_reads[d]);
+            const double us = (double) (b.drive_busy_us[d] - a.drive_busy_us[d]);
+            std::snprintf(buf, sizeof buf, "%s d%d %.0f MB/s (%.0f MB a token, %.2f ms a read, %.1f in flight%s)", d ? " |" : "", d,
+                          by / 1e6 / dt, by / 1e6 / nt, rd > 0 ? us / 1e3 / rd : 0.0, us / 1e6 / dt,
+                          b.drive_fails[d] > a.drive_fails[d] ? ", FAILED reads" : "");
+            s += buf;
+        }
+    }
+    return s;
+}
+
 std::vector<int> parse_ids(const std::string& s) {
     std::vector<int> v;
     const char* p = s.c_str();
@@ -3142,6 +3177,21 @@ int main(int argc, char** argv) {
             }
             std::printf("%d,", tok);
             std::fflush(stdout);
+            {   // BM-S4b: DS4_STORE_LOG=N - the expert reads of every N tokens (the first interval starts at the prompt's end)
+                static const long every = std::getenv("DS4_STORE_LOG") ? std::atol(std::getenv("DS4_STORE_LOG")) : 0;
+                static strata::ds4::Stats sp = s0;
+                static double tsp = t1;
+                static size_t nsp = 0;
+                if (every > 0 && out.size() % (size_t) every == 0) {
+                    const strata::ds4::Stats sn = m.stats();
+                    const double tn = now_ms();
+                    std::fprintf(stderr, "tokens %zu..%zu: %s\n", nsp, out.size(),
+                                 expert_read_line(sp, sn, (double) (out.size() - nsp), tn - tsp).c_str());
+                    sp = sn;
+                    tsp = tn;
+                    nsp = out.size();
+                }
+            }
             if (ds4_dbg("DS4_PROGRESS") && out.size() % 200 == 0) {   // (sustained-run time series)
                 static double tp = now_ms();
                 static size_t np = 0;
@@ -3233,6 +3283,8 @@ int main(int argc, char** argv) {
                      (long long) (s.store_fails - s0.store_fails), (double) (s.store_zc - s0.store_zc) / nt,
                      (long long) s.store_zc_visible);
     }
+    if (s.store_slots_max > 0 || s.drives > 0)   // BM-S4b: the tiers, the SSD bytes and the drives, a token, over the whole decode
+        std::fprintf(stderr, "%s\n", expert_read_line(s0, s, (double) out.size(), t2 - t1).c_str());
     if (s.skip_on >= 0)
         std::fprintf(stderr, "DISK_SKIP auto: %s at the end, %lld switches\n", s.skip_on ? "on" : "off",
                      (long long) s.skip_switches);
