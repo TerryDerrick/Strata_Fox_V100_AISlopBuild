@@ -391,8 +391,13 @@ bool test_grouped_and_graph(cudaStream_t stream) {
     return ok;
 }
 
-bool test_prefill(cudaStream_t stream) {
+// `in_scale` (BM-R2): the inputs times this (1e5: the down projection's activations leave FP16's range above; 1e-6: they sink into
+// its subnormals) - a gate only with STRATA_HMMA_ACT_SCALE=1 (the Volta / Turing 4P+8C kernel's per-token power-of-two scale), else
+// the fast path's error is printed as INFO (without the scale the 4P+8C kernel overflows or loses the small values)
+bool test_prefill(cudaStream_t stream, float in_scale = 1.0f) {
     constexpr int D = 2048;
+    const bool range_case = in_scale != 1.0f;
+    const bool range_gate = [] { const char* v = std::getenv("STRATA_HMMA_ACT_SCALE"); return v != nullptr && v[0] == '1'; }();
     constexpr int I = 512;
     constexpr int n_tok = 96;
     SplitMix64 rng(0xFEEDFACE12340001ull);
@@ -429,7 +434,7 @@ bool test_prefill(cudaStream_t stream) {
     h_start[n_groups] = n_entries;
 
     std::vector<float> hx(static_cast<size_t>(n_tok) * D);
-    for (float& v : hx) v = rng.next_f32(-1.2f, 1.2f);
+    for (float& v : hx) v = rng.next_f32(-1.2f, 1.2f) * in_scale;
     std::vector<float> hxr(hx.size());
     for (int t = 0; t < n_tok; ++t)
         strata::q4lite::cpu::fwht128(hx.data() + static_cast<size_t>(t) * D,
@@ -522,8 +527,10 @@ bool test_prefill(cudaStream_t stream) {
                     if (u > grp_ulp) grp_ulp = u;
                 }
             }
-            const double rel_l2 = den > 0.0 ? std::sqrt(num / den) : std::sqrt(num);
+            double rel_l2 = den > 0.0 ? std::sqrt(num / den) : std::sqrt(num);
+            if (!(rel_l2 == rel_l2)) rel_l2 = INFINITY;   // a NaN (inf - inf) counts as the worst error
             if (rel_l2 > max_rel_l2) max_rel_l2 = rel_l2;
+            if (range_case && !range_gate) continue;   // BM-R2: reported below, not a gate without the switch
             if (exact_expected && grp_ulp != 0) {
                 std::fprintf(stderr, "FAIL [4b] prefill expected 0 ULP on g=%d (gu=%d dn=%d), got max_ulp=%u\n",
                              g, experts[g].gu_code, experts[g].dn_code, grp_ulp);
@@ -534,10 +541,13 @@ bool test_prefill(cudaStream_t stream) {
                 ok = false;
             }
         }
-        if (ok) {
-            std::printf("PASS [4b/4] q4s_prefill_grouped_host %s (%d entries): max_rel_l2=%.3e max_abs=%.3e\n",
-                        tc_on ? "Tensor-Core sm_70+" : "scalar fallback (HIP/sm_60)",
-                        n_entries, max_rel_l2, max_abs);
+        if (ok && range_case && !range_gate) {
+            std::printf("INFO [4c] inputs x %.0e: fast path max_rel_l2=%.3e max_abs=%.3e (STRATA_HMMA_ACT_SCALE=1 makes this a gate)\n",
+                        (double) in_scale, max_rel_l2, max_abs);
+        } else if (ok) {
+            std::printf("PASS [%s] q4s_prefill_grouped_host %s (%d entries, inputs x %.0e): max_rel_l2=%.3e max_abs=%.3e\n",
+                        range_case ? "4c" : "4b/4", tc_on ? "Tensor-Core sm_70+" : "scalar fallback (HIP/sm_60)",
+                        n_entries, (double) in_scale, max_rel_l2, max_abs);
         }
     }
 
@@ -573,6 +583,8 @@ int main() {
     ok = ok && test_fwht128(stream);
     ok = ok && test_grouped_and_graph(stream);
     ok = ok && test_prefill(stream);
+    ok = ok && test_prefill(stream, 1e5f);    // BM-R2: activations past FP16's range
+    ok = ok && test_prefill(stream, 1e-6f);   // BM-R2: activations in FP16's subnormals
 
     CU_CHECK(cudaStreamDestroy(stream));
     return ok ? 0 : 1;

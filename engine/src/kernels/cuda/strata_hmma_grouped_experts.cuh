@@ -41,10 +41,22 @@ constexpr size_t kStageActElems = static_cast<size_t>(kMCap) * kAP;
 constexpr size_t kStageWgtElems = static_cast<size_t>(kBN) * kWP;
 constexpr size_t kRingBytes = 2u * (kStageActElems + kStageWgtElems) * sizeof(__half);
 
-template <int C>
+template <int C, bool SC = false>
 constexpr size_t smem_bytes() {
     const size_t lut_b = (C == 1 || C == 7) ? 2048u : 0u;
-    return kRingBytes + lut_b;
+    return kRingBytes + lut_b + (SC ? 2u * static_cast<size_t>(kMCap) * sizeof(float) : 0u);   // BM-R2: the per-token scales and inverses
+}
+
+// BM-R2 (STRATA_HMMA_ACT_SCALE=1, opt-in): the activations reach the tensor cores as one FP16 rounding of the FP32 values, so a
+// token whose largest |x| is 65520 or more (the down projection's SwiGLU output can be) overflows to inf, and one below ~2^-10 keeps
+// little precision in FP16's subnormal range.  With SC a token whose largest |x| has an exponent above 14 or below -8 is multiplied
+// by 2^(14 - e) before the rounding and its output rows by 2^(e - 14) after the FP32 accumulation: both are exact powers of two, so a
+// token inside [2^-8, 2^15) is not scaled and keeps its bits, and a scaled one changes only where FP16's range was exceeded.
+__device__ __forceinline__ float act_scale_of(float amax) {
+    const int e = static_cast<int>((__float_as_uint(amax) >> 23) & 255u) - 127;
+    if (amax == 0.0f || (e <= 14 && e >= -8)) return 1.0f;
+    const int k = min(max(14 - e, -100), 100);
+    return __uint_as_float(static_cast<unsigned>(127 + k) << 23);
 }
 
 __device__ __forceinline__ void bar_arrive(int id, int count) {
@@ -86,7 +98,7 @@ __device__ __forceinline__ void decode8_scaled_h2(uint32_t w0, uint32_t w1, floa
 
 // 4P+8C FP16 WMMA grouped kernel for Strata Q4S super-blocks on Volta (sm_70) / Turing (sm_75).
 // Uses existing tile_g / tile_j built with tile_n = kMCap (or single-pass chunks <= kMCap).
-template <int C, bool DN>
+template <int C, bool DN, bool SC = false>
 __global__ void __launch_bounds__(kNT, 1)
 k_q4s_hmma_4p8c(const unsigned long long* __restrict__ grp_ptr,
                 const int32_t* __restrict__ grp_start,
@@ -138,6 +150,23 @@ k_q4s_hmma_4p8c(const unsigned long long* __restrict__ grp_ptr,
     } else if constexpr (C == 1) {
         for (int i = tid; i < 512; i += kNT) s_tab[i] = trit[i];
     }
+    float* s_scl = reinterpret_cast<float*>(smem + kRingBytes + ((C == 1 || C == 7) ? 2048u : 0u));   // BM-R2 (SC only)
+    if constexpr (SC) {   // one warp per token: the largest |x| over the whole row (K floats), its scale (act_scale_of)
+        for (int r = warp; r < nt; r += kNT / 32) {
+            const int e = first + r;
+            const int tok = DN ? e : ent_tok[e];
+            const float* xr = x_f32 + static_cast<size_t>(tok) * static_cast<size_t>(K);
+            float am = 0.0f;
+            for (int k = lane; k < K; k += 32) am = fmaxf(am, fabsf(__ldg(xr + k)));
+#pragma unroll
+            for (int o = 16; o > 0; o >>= 1) am = fmaxf(am, __shfl_xor_sync(0xffffffffu, am, o));
+            if (lane == 0) {
+                const float sc = act_scale_of(am);
+                s_scl[r] = sc;
+                s_scl[kMCap + r] = 1.0f / sc;   // exact: a power of two (1 when not scaled, and x * 1 is x)
+            }
+        }
+    }
     __syncthreads();
 
     if (warp >= kCW) {
@@ -162,9 +191,11 @@ k_q4s_hmma_4p8c(const unsigned long long* __restrict__ grp_ptr,
                     const int tok = DN ? e : ent_tok[e];
                     const float4* xp = reinterpret_cast<const float4*>(
                         x_f32 + static_cast<size_t>(tok) * static_cast<size_t>(K) + st * kKS + c16);
+                    const float sc = SC ? s_scl[r] : 1.0f;   // (SC false: no multiply is emitted, the bits as before)
 #pragma unroll
                     for (int q = 0; q < 4; ++q) {
-                        const float4 v = __ldg(xp + q);
+                        float4 v = __ldg(xp + q);
+                        if constexpr (SC) { v.x *= sc; v.y *= sc; v.z *= sc; v.w *= sc; }
                         out2[2 * q + 0] = __float22half2_rn(make_float2(v.x, v.y));
                         out2[2 * q + 1] = __float22half2_rn(make_float2(v.z, v.w));
                     }
@@ -240,6 +271,36 @@ k_q4s_hmma_4p8c(const unsigned long long* __restrict__ grp_ptr,
         constexpr int kEpLd = 20;
         float* ep_warp = reinterpret_cast<float*>(smem) + warp * (16 * kEpLd);
 
+        if constexpr (SC) {
+            // BM-R2: the same epilogue, each token's output row times its inverse scale (exact: a power of two, 1 when not scaled).
+            // Written out (both loops unrolled, guards instead of break / continue): with the extra multiply the rolled loop of the
+            // default epilogue made ptxas keep the accumulators in local memory (432 B of stack) in the DN instances
+#pragma unroll
+            for (int mi = 0; mi < 6; ++mi) {
+                const int m0 = wm * 96 + mi * 16;
+#pragma unroll
+                for (int ni = 0; ni < 2; ++ni) {
+                    const int n0 = row0 + wn * 32 + ni * 16;
+                    if (m0 < nt && n0 < rows) {
+                        store_matrix_sync(ep_warp, acc[mi][ni], kEpLd, mem_row_major);
+                        __syncwarp();
+                        for (int idx = lane; idx < 16 * 4; idx += 32) {
+                            const int rm = idx >> 2;
+                            const int c4 = (idx & 3) * 4;
+                            if (m0 + rm < nt && n0 + c4 < rows) {
+                                const int e = first + m0 + rm;
+                                const size_t dst_row = DN ? static_cast<size_t>(ent_dst ? ent_dst[e] : e) : static_cast<size_t>(e);
+                                float4 v = *reinterpret_cast<const float4*>(ep_warp + rm * kEpLd + c4);
+                                const float is = s_scl[kMCap + m0 + rm];
+                                v.x *= is; v.y *= is; v.z *= is; v.w *= is;
+                                *reinterpret_cast<float4*>(out_f32 + dst_row * static_cast<size_t>(rows) + n0 + c4) = v;
+                            }
+                        }
+                        __syncwarp();
+                    }
+                }
+            }
+        } else
         for (int mi = 0; mi < 6; ++mi) {
             const int m0 = wm * 96 + mi * 16;
             if (m0 >= nt) break;
