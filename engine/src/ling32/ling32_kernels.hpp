@@ -198,7 +198,7 @@ void mla_exph_prefill(const float* q, const void* cache, int lat_stride, int cfm
 // Expanded-form MLA for long prefill chunks (ling32_mla_exp.cu): per-head K / V projected from the latent cache slab by slab (fixed workspace), attention with 192-deep scores; the result is out [N][H][vhead]
 // already multiplied by sigmoid(gate), i.e. what mla_attn_fast + mla_out give.  Weights: wk16 / wv16 = the BF16 wk_b / wv_b converted by mla_exp_convert_weights (fp16 x 256).  Geometry 128 / 64 / 128 / 512 only.
 bool mla_exp_ok(int nope, int rope, int vhead, int kv_lora);
-size_t mla_exp_workspace_bytes(int nmax, int H, int slab);
+size_t mla_exp_workspace_bytes(int nmax, int H, int slab, int total_max = 0);   // total_max (keys, = pos0 + nmax) only needed when STRATA_L32_MLA_SPLIT > 1: one Oacc / ML partial per key slot
 void mla_exp_convert_weights(const uint16_t* bf16_in, size_t n, uint16_t* fp16_out, cudaStream_t s);
 void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const uint16_t* wk16, const uint16_t* wv16, const float* gate, float* out, int N, int H, int pos0, float scale, void* ws,
                      size_t ws_bytes, int slab, cudaStream_t s);

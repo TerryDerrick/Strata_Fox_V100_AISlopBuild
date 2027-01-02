@@ -22,7 +22,7 @@ using strata::ling32::LatentFmt;
 #if defined(STRATA_USE_HIP)
 // The HIP build has the expanded-form MLA under the names mla_exph_* (ling32_mla_exp_hip.cu: WMMA kernel, the cache format is an argument); this test's cache is the fp32 latent cache (cfmt 0).
 inline void mla_exp_convert_weights(const uint16_t* bf16_in, size_t n, uint16_t* fp16_out, cudaStream_t s) { mla_exph_convert_weights(bf16_in, n, fp16_out, s); }
-inline size_t mla_exp_workspace_bytes(int nmax, int H, int slab) { return mla_exph_workspace_bytes(nmax, H, slab); }
+inline size_t mla_exp_workspace_bytes(int nmax, int H, int slab, int = 0) { return mla_exph_workspace_bytes(nmax, H, slab); }   // no split-KV on the HIP path: total_max unused
 inline void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const uint16_t* wk16, const uint16_t* wv16, const float* gate, float* out, int N, int H, int pos0, float scale, void* ws,
                             size_t ws_bytes, int slab, cudaStream_t s) {
     mla_exph_prefill(q, cache, lat_stride, 0, wk16, wv16, gate, out, N, H, pos0, scale, ws, ws_bytes, slab, s);
@@ -116,6 +116,7 @@ Data make_data(int H, int N_cap, int kv_cap, unsigned seed) {
 }
 
 void run_case(const Data& d, int N, int pos0, int slab, bool also_exact_tc) {
+    if (g_mode == "dbg") std::fprintf(stderr, "run_case N=%d pos0=%d slab=%d\n", N, pos0, slab);
     const int H = d.H, NOPE = 128, ROPE = 64, R = 512, W = R + ROPE, V = 128;
     const float scale = 1.0f / std::sqrt(192.0f);
     float *qabs, *ctx, *ref, *ref2, *out, *ctx2;
@@ -134,12 +135,27 @@ void run_case(const Data& d, int N, int pos0, int slab, bool also_exact_tc) {
         mla_attn_fast(qabs, d.dq, d.dcache, dpos, ctx2, N, H, NOPE, ROPE, R, scale, LatentFmt::F32, pos0 + N, 2, ws, wsb, 0);
         mla_out(ctx2, d.dwv, d.dgate, ref2, N, H, V, R, 0);
     }
-    const size_t eb = mla_exp_workspace_bytes(N, H, slab);
+    const size_t eb = mla_exp_workspace_bytes(N, H, slab, pos0 + N);
     void* ews;
     CK(cudaMalloc(&ews, eb));
     mla_exp_prefill(d.dq, d.dcache, W, d.dwk16, d.dwv16, d.dgate, out, N, H, pos0, scale, ews, eb, slab, 0);
     CK(cudaDeviceSynchronize());
     std::vector<float> r(static_cast<size_t>(N) * H * V), r2(r.size()), o(r.size());
+    if (g_mode == "dbg") {   // U19: dump each (slab, slot) partial state region for the first tokens so a bad slot is visible next to the aggregate
+        const size_t kvb = static_cast<size_t>(H) * slab * (2 * 192 + 2 * 128) * 2;
+        const int nsp = [] { const char* e = std::getenv("STRATA_L32_MLA_SPLIT"); return e != nullptr ? std::atoi(e) : 1; }();
+        const int nsl = (pos0 + N + slab - 1) / slab;
+        const size_t sn = static_cast<size_t>(nsl) * nsp;
+        std::vector<float> hO(sn * static_cast<size_t>(N) * H * V), hM(sn * static_cast<size_t>(N) * H * 2);
+        CK(cudaMemcpy(hO.data(), static_cast<char*>(ews) + kvb, hO.size() * 4, cudaMemcpyDeviceToHost));
+        CK(cudaMemcpy(hM.data(), static_cast<char*>(ews) + kvb + hO.size() * 4, hM.size() * 4, cudaMemcpyDeviceToHost));
+        for (size_t s = 0; s < sn; ++s) {
+            std::fprintf(stderr, "    dbg slot %zu: t0 m=%.6g l=%.6g | t1 m=%.6g l=%.6g | O t0 d0=%.7g | O t1 d0=%.7g\n", s,
+                        hM[s * N * H * 2], hM[s * N * H * 2 + 1],
+                        hM[s * N * H * 2 + H * 2], hM[s * N * H * 2 + H * 2 + 1],
+                        hO[s * N * H * V], hO[s * N * H * V + H * V]);
+        }
+    }
     CK(cudaMemcpy(r.data(), ref, r.size() * 4, cudaMemcpyDeviceToHost));
     CK(cudaMemcpy(r2.data(), ref2, r.size() * 4, cudaMemcpyDeviceToHost));
     CK(cudaMemcpy(o.data(), out, r.size() * 4, cudaMemcpyDeviceToHost));
@@ -205,9 +221,11 @@ int main(int argc, char** argv) {
             mla_out(ctx, d.dwv, d.dgate, ref, N, H, V, R, 0);
         }, 2);
         std::printf("N=%d context=%d: absorbed exact tensor-core path (qabs + attention + out): %.2f ms\n", N, pos0 + N, t_abs);
-        for (int slab : {1024, 2048, 4096}) {
-            const size_t eb = mla_exp_workspace_bytes(N, H, slab);
+        const std::vector<int> slabs = [] { const char* e = std::getenv("STRATA_L32_MLA_BENCH_SLAB"); return e != nullptr ? std::vector<int>{std::atoi(e)} : std::vector<int>{1024, 2048, 4096}; }();   // split-KV workspaces are slots-times bigger; an env override keeps them within the free memory of a busy GPU
+        for (int slab : slabs) {
+            const size_t eb = mla_exp_workspace_bytes(N, H, slab, pos0 + N);
             void* ews;
+            std::fprintf(stderr, "bench slab=%d eb=%zuMB\n", slab, eb >> 20);   // split-KV makes the state regions slots-times bigger; keep the size visible
             CK(cudaMalloc(&ews, eb));
             const double t = time_ms([&] { mla_exp_prefill(d.dq, d.dcache, W, d.dwk16, d.dwv16, d.dgate, out, N, H, pos0, scale, ews, eb, slab, 0); }, 2);
             std::printf("  expanded, slab %d keys (workspace %.0f MB): %.2f ms  (x%.2f)\n", slab, eb / 1048576.0, t, t_abs / t);

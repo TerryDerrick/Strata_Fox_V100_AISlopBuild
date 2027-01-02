@@ -1122,11 +1122,13 @@ __global__ void mla_exp_qsplit_kernel(const float* __restrict__ q, __half* __res
 constexpr size_t kSmem70F = kStageBytes + 4 * 16 * sizeof(float);   // [Ks | Kl | Vs | Vl] + corr[4 warps][16]: 43,264 B, two blocks per SM
 
 // grid (Npad / 64, H), 128 threads (4 warps of 16 query rows).  SPLITX = E9b, opt-in here via STRATA_L32_MLA_SPLITX (the staged kernels have no such switch).
+// U19 (split-KV, flash-decoding): with nsplit > 1 each block of grid.z covers slab keys [z * npz * 32, min((z + 1) * npz, ntiles) * 32), nsplit == ntiles_all / nsplit rounded up, and writes an independent partial
+// (O at Oacc + slot * slot_o, m / l at ML + slot * slot_m); the host launches one slab per call and mla_exp_merge70_kernel folds the slots back exactly.  nsplit == 1 (default): z = 0, slot_o / slot_m add nothing, byte-identical.
 template <bool SPLITX>
 __global__ void __launch_bounds__(128, 2) mla_exp_attn70_kernel(const __half* __restrict__ Qhi, const __half* __restrict__ Qlo, int Npad, const __half* __restrict__ Khi,
                                                                 const __half* __restrict__ Klo, const __half* __restrict__ Vhi, const __half* __restrict__ Vlo,
                                                                 float* __restrict__ Oacc, float* __restrict__ ML, int N, int H, int pos0, int k0, int S, int nk_valid,
-                                                                int first, float scale) {
+                                                                int first, float scale, int nsplit, size_t slot_o, size_t slot_m) {
 #if defined(L32_MLA_VOLTA)
     constexpr int WARPS = 4;
     extern __shared__ __align__(16) unsigned char smem_raw[];
@@ -1140,11 +1142,16 @@ __global__ void __launch_bounds__(128, 2) mla_exp_attn70_kernel(const __half* __
     __half* Psl = Psh + WARPS * 16 * kPB;
     const int tid = threadIdx.x, lane = tid & 31, w = tid >> 5;
     const int h = blockIdx.y, row0 = static_cast<int>(gridDim.x - 1 - blockIdx.x) * 16 * WARPS;   // longest blocks first (C5)
-    if (row0 >= N) return;
+    if (row0 >= N && nsplit == 1) return;   // chain blocks past the tokens hold no state and exit; split mode must still write each of its tokens' per-slot m / l / O (it never reads them back, and the merge skips slots with m = -inf)
     const int t_last = min(N - 1, row0 + 16 * WARPS - 1);
     const int nvis = min(nk_valid, pos0 + t_last + 1 - k0);
-    const int ntiles = nvis > 0 ? (nvis + kBK - 1) / kBK : 0;
-    if (ntiles == 0 && !first) return;
+    const int ntiles_all = nvis > 0 ? (nvis + kBK - 1) / kBK : 0;   // this block's token window sees these tiles of the slab
+    const int z = static_cast<int>(blockIdx.z);                      // U19: this block covers tiles [j0, j1) of them, and writes slot z (z = 0, j0 = 0, j1 = all when nsplit == 1)
+    const int npz = (ntiles_all + nsplit - 1) / nsplit;
+    const int j0 = z * npz, j1 = min(ntiles_all, j0 + npz);
+    if (j1 == 0 && !first) return;
+    Oacc += static_cast<size_t>(z) * slot_o;
+    ML += static_cast<size_t>(z) * slot_m;
     const int t_first = row0 + w * 16;
     // score layout: this lane holds rows r0 and r0 + 2 of the warp's 16; lanes l, l^2, l^8, l^10 share them (4 keys each per 16-key tile)
     const int r0 = acc_r(lane, 0);
@@ -1212,11 +1219,11 @@ __global__ void __launch_bounds__(128, 2) mla_exp_attn70_kernel(const __half* __
 #if defined(L32_MLA_PHASE_TIMERS)
     MLA_PT_INIT();   // same P0 pattern as the staged kernel: [0] load [1] score [2] softmax [3] PV
 #endif
-    if (ntiles > 0) ldg_v(0);
-    for (int j = 0; j < ntiles; ++j) {
+    if (j1 > j0) ldg_v(j0);
+    for (int j = j0; j < j1; ++j) {
         ld_k(j);
         sts_v();                         // the V region is free: no score tiles are staged in it any more
-        if (j + 1 < ntiles) ldg_v(j + 1);
+        if (j + 1 < j1) ldg_v(j + 1);
         __syncthreads();                 // K(j) and V(j) are in shared memory
         MLA_PT(0);
         // ---- scores of the warp's 16 rows against 32 keys: Q from global (L1 / L2), K from shared memory
@@ -1388,6 +1395,15 @@ bool cur_dev_v70() {
     return ma == 7 && mi < 5;
 }
 
+// U19: key-splits per slab for the fragment kernel (STRATA_L32_MLA_SPLIT, default unset/1 = the chain path unchanged).  Chosen so (Npad/64)*H*split fills whole 160-slot waves: 1024 blocks * 2 = 12.8 waves of 160 beats 6.4.
+int split70() {
+    static const int v = [] {
+        const char* e = std::getenv("STRATA_L32_MLA_SPLIT");
+        return e != nullptr ? atoi(e) : 1;
+    }();
+    return v;
+}
+
 // once per device: may the sm_70 fragment kernel run?  No with STRATA_L32_MLA_FRAG=0, or when the accumulator-layout probe fails.  The probe
 // needs one synchronisation, so a stream under graph capture gets the staged kernel (and the probe waits for a later, uncaptured call).
 bool frag_path_ok(int dev, cudaStream_t s) {
@@ -1425,6 +1441,37 @@ __global__ void mla_exp_final_kernel(const float* __restrict__ Oacc, const float
     out[th * kVD + threadIdx.x] = Oacc[th * kVD + threadIdx.x] * mult * gv;   // planes carry true values; the output is already true here
 }
 
+#if L32_MLA_FRAG
+// U19 split-KV merge: one thread per (token, head, dim) folds the per-slot partials back with the same online-softmax recursion the chain used across slabs, so the result moves at ULP level, not by a scheme.  Slot g = c * nsplit + z holds m / l = -inf / 0 exactly when it held no key the token could see (the kernel masked and still wrote), so a plain max-test skips it.  grid (N, H), kVD threads.
+__global__ void mla_exp_merge70_kernel(const float* __restrict__ Os, const float* __restrict__ Ms, float* __restrict__ out, const float* __restrict__ gate,
+                                       int N, int H, int pos0, int total, int slab, int nsplit) {
+    const size_t th = static_cast<size_t>(blockIdx.x) * H + blockIdx.y;   // token t = blockIdx.x, head h = blockIdx.y
+    const int t = static_cast<int>(blockIdx.x), v = static_cast<int>(threadIdx.x);
+    const size_t so = static_cast<size_t>(N) * H * kVD, sm = static_cast<size_t>(N) * H * 2;
+    const float neg_inf = __int_as_float(static_cast<int>(0xff800000u));
+    float m = neg_inf, l = 0.f, num = 0.f;
+    for (int c = 0; c * slab < total; ++c) {
+        const int k0 = c * slab, nv = min(slab, total - k0);
+        const int nvis = min(nv, pos0 + t + 1 - k0);
+        if (nvis <= 0) continue;
+        const int ntl = (nvis + kBK - 1) / kBK, npz = (ntl + nsplit - 1) / nsplit;
+        for (int z = 0; z < nsplit; ++z) {
+            if (z * npz >= ntl) break;   // the attn kernel's slot z had no tiles for a token with nvis tiles (t <= t_last of its block, so npz here >= npz there; there j0 < ntiles_all held)
+            const size_t g = static_cast<size_t>(c) * nsplit + z;
+            const float mg = Ms[g * sm + th * 2], lg = Ms[g * sm + th * 2 + 1];
+            if (mg == neg_inf) continue;
+            const float mn = fmaxf(m, mg), e = __expf(mg - mn), cr = (m == neg_inf) ? 0.0f : __expf(m - mn);
+            num = num * cr + Os[g * so + th * kVD + v] * e;
+            l = l * cr + lg * e;
+            m = mn;
+        }
+    }
+    const float mult = l > 0.0f ? 1.0f / l : 0.0f;
+    const float gv = 1.0f / (1.0f + expf(-gate[th]));
+    out[th * kVD + v] = num * mult * gv;
+}
+#endif
+
 template <typename K>
 void set_smem_attr(K kern, size_t bytes, const char* name) { set_dyn_smem(kern, bytes, 0, name); }
 
@@ -1432,10 +1479,15 @@ void set_smem_attr(K kern, size_t bytes, const char* name) { set_dyn_smem(kern, 
 
 bool mla_exp_ok(int nope, int rope, int vhead, int kv_lora) { return nope == kNope && rope == kRope && vhead == kVD && kv_lora == kR; }
 
-// bytes of the workspace for chunks of up to nmax tokens, H heads, slab keys per slab
-size_t mla_exp_workspace_bytes(int nmax, int H, int slab) {
+// bytes of the workspace for chunks of up to nmax tokens, H heads, slab keys per slab.  total_max = the largest pos0 + N (keys) a call can see; only needed when U19 split-KV is on (one state region per (slab, slot) pair).
+size_t mla_exp_workspace_bytes(int nmax, int H, int slab, int total_max) {
     const size_t kv = static_cast<size_t>(H) * slab * (2 * kQK + 2 * kVD) * sizeof(__half);
-    const size_t st = static_cast<size_t>(nmax) * H * (kVD + 2) * sizeof(float);
+#if L32_MLA_FRAG
+    const size_t slots = split70() > 1 ? static_cast<size_t>(split70()) * static_cast<size_t>((std::max(total_max, nmax) + slab - 1) / slab) : 1;
+#else
+    const size_t slots = 1;
+#endif
+    const size_t st = slots * static_cast<size_t>(nmax) * H * (kVD + 2) * sizeof(float);
     size_t qp = 0;   // sm_70 fragment kernel: Q hi / lo planes [H][round64(nmax)][192], 256-byte aligned after the state
 #if L32_MLA_FRAG
     if (cur_dev_v70()) qp = 2 * static_cast<size_t>(H) * round64(nmax) * kQK * sizeof(__half) + 256;
@@ -1458,9 +1510,16 @@ void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const u
     __half* Klo = Khi + kpl;
     __half* Vhi = Klo + kpl;
     __half* Vlo = Vhi + vpl;
+#if L32_MLA_FRAG
+    const int splitz = split70();   // U19: > 1 = split-KV; every (slab, slot) keeps its own Oacc / ML region so the merge kernel can fold them exactly
+    const size_t slots = splitz > 1 ? static_cast<size_t>((pos0 + N + slab - 1) / slab) * splitz : 1;
+#else
+    const size_t slots = 1;
+#endif
     float* Oacc = reinterpret_cast<float*>(Vlo + vpl);
-    float* ML = Oacc + static_cast<size_t>(N) * H * kVD;
-    if (static_cast<size_t>(reinterpret_cast<char*>(ML + static_cast<size_t>(N) * H * 2) - p) > ws_bytes) { std::fprintf(stderr, "ling32: expanded MLA workspace too small\n"); std::abort(); }
+    float* ML = Oacc + slots * static_cast<size_t>(N) * H * kVD;   // all Oacc slots first, then all m / l slots
+    float* const state_end = ML + slots * static_cast<size_t>(N) * H * 2;
+    if (static_cast<size_t>(reinterpret_cast<char*>(state_end) - p) > ws_bytes) { std::fprintf(stderr, "ling32: expanded MLA workspace too small\n"); std::abort(); }
     const size_t proj_smem = (2 * kPBM * kPS + 256 * kPS) * sizeof(__half);
     int ccmaj = 0, ccmin = 0, dev = 0;
     cudaGetDevice(&dev);
@@ -1475,7 +1534,7 @@ void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const u
     __half* Qlo = nullptr;
 #if L32_MLA_FRAG
     if (v70) {
-        const uintptr_t qa = (reinterpret_cast<uintptr_t>(ML + static_cast<size_t>(N) * H * 2) + 255) & ~static_cast<uintptr_t>(255);
+        const uintptr_t qa = (reinterpret_cast<uintptr_t>(state_end) + 255) & ~static_cast<uintptr_t>(255);
         const size_t qpl = static_cast<size_t>(H) * Npad * kQK;
         const size_t need = static_cast<size_t>(qa - reinterpret_cast<uintptr_t>(p)) + 2 * qpl * sizeof(__half);
         if (need <= ws_bytes && frag_path_ok(dev, s)) {
@@ -1515,10 +1574,13 @@ void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const u
         mla_exp_rope_kernel<<<dim3(slab / 32, H), 256, 0, s>>>(cache, lat_stride, Khi, Klo, slab, k0, nvalid);
 #if L32_MLA_FRAG
         if (frag) {
+            const size_t so_n = static_cast<size_t>(N) * H * kVD, sm_n = static_cast<size_t>(N) * H * 2;
+            const size_t slot0 = splitz > 1 ? static_cast<size_t>(k0 / slab) * splitz : 0;   // this slab's first partial region; z inside adds the rest
+            const int first = (k0 == 0 || splitz > 1) ? 1 : 0;   // split mode never chains: every slot starts fresh and the merge folds
             if (splitx)
-                mla_exp_attn70_kernel<true><<<dim3(Npad / 64, H), 128, kSmem70F, s>>>(Qhi, Qlo, Npad, Khi, Klo, Vhi, Vlo, Oacc, ML, N, H, pos0, k0, slab, nvalid, k0 == 0 ? 1 : 0, scale);
+                mla_exp_attn70_kernel<true><<<dim3(Npad / 64, H, splitz), 128, kSmem70F, s>>>(Qhi, Qlo, Npad, Khi, Klo, Vhi, Vlo, Oacc + slot0 * so_n, ML + slot0 * sm_n, N, H, pos0, k0, slab, nvalid, first, scale, splitz, so_n, sm_n);
             else
-                mla_exp_attn70_kernel<false><<<dim3(Npad / 64, H), 128, kSmem70F, s>>>(Qhi, Qlo, Npad, Khi, Klo, Vhi, Vlo, Oacc, ML, N, H, pos0, k0, slab, nvalid, k0 == 0 ? 1 : 0, scale);
+                mla_exp_attn70_kernel<false><<<dim3(Npad / 64, H, splitz), 128, kSmem70F, s>>>(Qhi, Qlo, Npad, Khi, Klo, Vhi, Vlo, Oacc + slot0 * so_n, ML + slot0 * sm_n, N, H, pos0, k0, slab, nvalid, first, scale, splitz, so_n, sm_n);
         } else
 #endif
 #if defined(L32_MLA_NATIVE)
@@ -1536,6 +1598,12 @@ void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const u
     cudaStreamSynchronize(s);
     { unsigned long long ph[4]; cudaMemcpyFromSymbol(ph, g_mla_phase, sizeof ph);
       std::fprintf(stderr, "PHASE_CYCLES kload=%llu score=%llu softmax=%llu pv=%llu\n", ph[0], ph[1], ph[2], ph[3]); }
+#endif
+#if L32_MLA_FRAG
+    if (frag && splitz > 1) {
+        mla_exp_merge70_kernel<<<dim3(N, H), kVD, 0, s>>>(Oacc, ML, out, gate, N, H, pos0, total, slab, splitz);
+        check_cuda(cudaGetLastError(), "mla_exp_merge70_kernel launch");
+    } else
 #endif
     mla_exp_final_kernel<<<dim3(N, H), kVD, 0, s>>>(Oacc, ML, gate, out, H);
     check_cuda(cudaGetLastError(), "mla_exp_final_kernel launch");
