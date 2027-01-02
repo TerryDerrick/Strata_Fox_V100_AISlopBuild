@@ -35,6 +35,8 @@ GGML_TYPES: dict[int, str] = {
     143: "PTQ1_0", 144: "TQ2_T", 145: "TQK6", 146: "TQK7",
     # pair-trellis family added for Gyro-L (agentionai llama.cpp release/gyro-l)
     147: "TQP5", 148: "TQP6", 149: "TQP7",
+    # Strata-private: tools/ds4/official_to_gguf.py's FP8 trunk (MXFP8 rows, [ue8m0 scale][32 E4M3] = 33 B a 32 values)
+    200: "MXFP8",
 }
 
 # GGUF metadata value type ids
@@ -56,7 +58,7 @@ BLOCK_GEOMETRY: dict[str, tuple[int, int]] = {
     "Q6_K": (256, 210), "Q8_K": (256, 292),
     "IQ2_XXS": (256, 66), "IQ2_XS": (256, 74), "IQ3_XXS": (256, 98), "IQ1_S": (256, 50),
     "IQ4_NL": (32, 18), "IQ3_S": (256, 110), "IQ2_S": (256, 82), "IQ4_XS": (256, 136),
-    "IQ1_M": (256, 56), "Q1_0": (128, 18), "Q2_0": (64, 18), "MXFP4": (32, 17), "NVFP4": (64, 36),
+    "IQ1_M": (256, 56), "Q1_0": (128, 18), "Q2_0": (64, 18), "MXFP4": (32, 17), "NVFP4": (64, 36), "MXFP8": (32, 33),
     # fp16 scale + trellis stream (32 steps x 8 / 6 / 7 bits); PTQ1_0: 26 B of trits + fp16 scale
     "TQ2_T": (128, 34), "TQK6": (128, 26), "TQK7": (128, 30), "PTQ1_0": (128, 28),
     # TQP5/6/7: fp16 scale + 8*K bytes of a 64-step x K-bit circular stream (K = 5/6/7)

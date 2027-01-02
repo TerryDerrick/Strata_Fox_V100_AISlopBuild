@@ -18,6 +18,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <cuda_runtime.h>
 
 namespace strata::ds4::gguf {
@@ -29,8 +32,52 @@ constexpr int kFmtMXFP4 = 2;   // x3::ExpertLayout::fmt (and an expert's matrix 
 constexpr int kFmtQ8_0 = 3;    // x3::Mat::fmt: ggml's Q8_0, an FP16 scale and 32 int8 in 34 bytes (UD-Q4_K_XL's dense)
 constexpr int kFmtGG = 4;      // x3::Mat::fmt: ggml's low-bit block type m.K (ds4_iq.cuh's: IQ2_XXS ..
                                // Q4_K), [n][k / 256]
+constexpr int kFmtFP8 = 5;     // x3::Mat::fmt: the official checkpoint's FP8 trunk (tools/ds4/official_to_gguf.py's
+                               // GGUF type 200 "MXFP8" rows): raw = E4M3 codes [n][ld], sc = ue8m0 scales [n][sld] (one a
+                               // 32 codes of a row: the 32x32 block's scale on each of its rows), flags in m.K (below)
 constexpr int kMxBlock = 32, kMxBytes = 17, kQ8Bytes = 34;
+constexpr int kMx8Bytes = 33;    // a GGUF MXFP8 block: [ue8m0 scale][32 E4M3 codes]
 constexpr int kTypeMXFP4 = 39;   // ggml's type id
+constexpr int kTypeMXFP8 = 200;  // Strata-private GGUF type (official_to_gguf.py), loaded as dtype "MXFP8"
+
+// kFmtFP8's m.K flags (set by the loader from the matrix's scales and codes, ds4_model.cu mat_fp8):
+//   kFp8F16Exact: every weight (E4M3 value times its power-of-two scale) is an FP16 value - the prefill may decode the
+//                 matrix to FP16 rows (rows()) and take cuBLAS / the FP16 WMMA GEMM with no rounding of a weight.  True
+//                 when each block's exponent is within [-15, 7] (E4M3's values are multiples of 2^-9 below 448: times
+//                 2^-15 .. 2^7 they stay multiples of FP16's 2^-24 below 65504), or when the codes of the blocks outside
+//                 that range happen to fit.
+//   kFp8Tile32:   the scales are uniform over each aligned group of 32 rows (the official 32x32 blocks) - what the exact
+//                 FP8 WMMA GEMM (fp8_gemm) needs to scale a warp's 32 outputs by one number a k block.
+constexpr int kFp8F16Exact = 1, kFp8Tile32 = 2;
+
+/// How the prefill multiplies an FP8 matrix: DS4_FP8_PREFILL=auto (default: decoded FP16 rows + the usual GEMM where the
+/// weights are FP16-exact, fp8_gemm elsewhere), exact (fp8_gemm for every FP8 matrix: the A/B of the two), f16 (decoded
+/// FP16 rows for every FP8 matrix, rounding the weights that do not fit: a diagnostic only).
+/// (Inline, read once: the SYCL build compiles ds4_model.cu against this header with a gguf layer of its own.)
+inline int fp8_prefill_mode() {   // 0 auto, 1 exact, 2 f16
+    static const int mode = [] {
+        const char* v = std::getenv("DS4_FP8_PREFILL");
+        if (v == nullptr || *v == 0 || std::strcmp(v, "auto") == 0) return 0;
+        if (std::strcmp(v, "exact") == 0) return 1;
+        if (std::strcmp(v, "f16") == 0) return 2;
+        std::fprintf(stderr, "ds4: DS4_FP8_PREFILL=%s unknown (auto | exact | f16): auto\n", v);
+        return 0;
+    }();
+    return mode;
+}
+/// Whether the prefill may decode m to FP16 rows (gg::rows + a library GEMM) - always for the other formats.
+inline bool fp8_predecodable(const x3::Mat& m) {
+    if (m.fmt != kFmtFP8) return true;
+    const int mode = fp8_prefill_mode();
+    return mode == 2 || (mode == 0 && (m.K & kFp8F16Exact) != 0);
+}
+/// y[r][c] = sum over 32-wide k blocks b of scale(c, b) * (sum_j x16[r][32 b + j] * E4M3(c, 32 b + j)) (+ beta y), r < rows,
+/// c < m.n: the FP8 matrix's exact product - each block's FP16 products summed in F32, then scaled in F32 (a power of two:
+/// exact), never a scaled weight in FP16.  WMMA (sm_70+, kFp8Tile32 matrices) or a plain F32 kernel (any other device
+/// or matrix).  False (printed) when m is not an FP8 matrix or the launch fails.
+bool fp8_gemm(const x3::Mat& m, const uint16_t* x16, int ldx, int rows, float* y, int ldy, float beta, cudaStream_t s);
+/// (tests) 0: fp8_gemm picks (WMMA where it can), 1: always the plain F32 kernel.
+void fp8_gemm_force_simt(bool on);
 
 /// Bytes of an MXFP4 row of k values (k % 32 == 0), and of a matrix of n such rows.
 __host__ __device__ inline size_t mx_row_bytes(int64_t k) { return (size_t) (k / kMxBlock) * kMxBytes; }
@@ -63,8 +110,9 @@ bool type_on_chunk(int type);
 bool prepare(cudaStream_t s);
 
 /// x3::mv's contract for GGUF matrices (F32 activations): each job's m->fmt kFmtBF16 (raw = BF16 [n][ld], ld values a
-/// row), kFmtMXFP4 (raw = MXFP4 [n][k / 32] blocks, ld bytes a row; 0: mx_row_bytes(k)) - an expert's matrix in VRAM -
-/// or kFmtQ8_0 (raw = Q8_0 [n][k / 32] blocks, ld bytes a row; 0: q8_row_bytes(k)).
+/// row), kFmtMXFP4 (raw = MXFP4 [n][k / 32] blocks, ld bytes a row; 0: mx_row_bytes(k)) - an expert's matrix in VRAM -,
+/// kFmtQ8_0 (raw = Q8_0 [n][k / 32] blocks, ld bytes a row; 0: q8_row_bytes(k)) or kFmtFP8 (raw = E4M3 [n][ld] bytes,
+/// sc = ue8m0 [n][sld]: each 32-code block's F32 dot scaled in F32).
 bool mv(const x3::MvJob* jobs, int n, cudaStream_t s);
 /// The columns [c0, c0 + nc) of such a matrix: its rows c0 .. c0 + nc - 1, a contiguous range.
 x3::Mat view(const x3::Mat& m, int c0, int nc);

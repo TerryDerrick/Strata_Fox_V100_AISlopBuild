@@ -49,6 +49,10 @@ const TypeDesc* gguf_type_desc(uint32_t t) {
         {41, {"Q1_0",    128, 18}},
         {43, {"MXFP8",   32,  33}},
         {67, {"MXFP8",   32,  33}},
+        // Strata-private: tools/ds4/official_to_gguf.py's FP8 trunk - MXFP8 rows ([ue8m0 scale][32 E4M3 codes]), the
+        // official 32x32 block's scale on each of its 32 rows.  The same layout as 43 / 67, a number of its own so no
+        // ggml reader takes it for one of ggml's (ds4_model.cu mat_fp8 loads it; terminal/tools/gguf_reader.py knows it).
+        {200, {"MXFP8",  32,  33}},
     };
     auto it = kTypes.find(t);
     return it == kTypes.end() ? nullptr : &it->second;

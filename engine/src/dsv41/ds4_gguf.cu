@@ -238,6 +238,291 @@ __global__ void bf16_rows_kernel(const uint16_t* __restrict__ w, size_t ld, int 
     }
 }
 
+#if !defined(STRATA_METAL)   // (the FP8 trunk: CUDA and HIP - ds4_model.cu mat_fp8 refuses it on Metal and SYCL)
+// ---------------------------------------------------------------- FP8 matrices (the official checkpoint's trunk)
+// kFmtFP8 (ds4_gguf.cuh): E4M3 codes [n][ld] and ue8m0 scales [n][sld], one a 32 codes of a row.  A weight is
+// E4M3(code) * 2^(e - 127).  Two exact facts carry every kernel here:
+//  - an E4M3 code's low seven bits shifted left 7 into an FP16 word (the sign to bit 15) are an FP16 number 2^8 times
+//    smaller than the code's value, subnormals included (E4M3's exponent field sits where FP16's does, with a bias 8
+//    lower) - one shift and mask a code, no table, and FP16 -> F32 is exact.  (NaN codes 0x7f / 0xff would come out
+//    finite: the loader refuses them, and the repack tool does.)
+//  - the scale is a power of two, applied in F32 as 2^(e - 127 + 8) (folding the 2^8 back in): an F32 multiply by a
+//    power of two is exact, so each 32-block's F32 sum is scaled without rounding.  Never in FP16, whose range the scaled
+//    weights can leave (the official trunk's engram.wkv has blocks at 2^-19).  The loader refuses e > 246 (2^119), so
+//    (e + 8) << 23 is always a normal F32.
+struct Fp8Job {
+    const uint8_t* w;   // codes, ld bytes a row
+    const uint8_t* sc;  // scales, sld bytes a row
+    size_t ld, sld;
+    const float* x;
+    size_t xcs;
+    float* y;
+    size_t ycs;
+    const float* bias;
+    float alpha;
+    int k, n, ncol;
+};
+struct Fp8Jobs {
+    Fp8Job j[x3::kMaxMvJobs];
+};
+
+__device__ __forceinline__ float fp8_scale256(uint32_t e) { return __uint_as_float((e + 8u) << 23); }   // 2^(e - 119)
+__device__ __forceinline__ uint16_t e4m3_h256(uint32_t c) {   // code -> FP16 bits of value / 256
+    return (uint16_t) (((c << 8) & 0x8000u) | ((c << 7) & 0x3F80u));
+}
+// four codes (code i in byte i of w) -> two half2 of value / 256: (code 0, code 1) and (code 2, code 3)
+__device__ __forceinline__ void e4m3x4_h256(uint32_t w, uint32_t& lo, uint32_t& hi) {
+    const uint32_t p = __byte_perm(w, 0u, 0x4140u), q = __byte_perm(w, 0u, 0x4342u);   // c0 | c1 << 16, c2 | c3 << 16
+    lo = ((p << 8) & 0x80008000u) | ((p << 7) & 0x3F803F80u);
+    hi = ((q << 8) & 0x80008000u) | ((q << 7) & 0x3F803F80u);
+}
+__device__ __forceinline__ float2 h2bits_f2(uint32_t h) {
+    __half2 v;
+    memcpy(&v, &h, 4);
+    return __half22float2(v);
+}
+
+// grid (max rows / 8, jobs): a warp a row.  VEC: a lane 16 codes (one 16-byte load, half a 32-block: one scale) a step,
+// their F32 dot with each activation, then scaled in F32 into the row's sum; otherwise a code a lane a step, each
+// weight scaled (exactly) before its FMA.
+template <int NC, bool VEC>
+__global__ void __launch_bounds__(kThreads) fp8_mv_kernel(const Fp8Jobs J) {
+    const Fp8Job& b = J.j[blockIdx.y];
+    const int row = blockIdx.x * kWarps + (threadIdx.x >> 5), lane = threadIdx.x & 31;
+    if (row >= b.n) return;
+    const uint8_t* w = b.w + (size_t) row * b.ld;
+    const uint8_t* sc = b.sc + (size_t) row * b.sld;
+    float acc[NC];
+#pragma unroll
+    for (int c = 0; c < NC; ++c) acc[c] = 0.0f;
+    if (VEC) {
+        // (the next step's codes and scale are loaded before this step's decode: a row is only 3 - 16 steps a lane, and
+        //  the decode's ~50 integer / convert instructions would otherwise leave one load in flight per lane)
+        int i = lane * 16;
+        uint4 qn = make_uint4(0u, 0u, 0u, 0u);
+        uint32_t en = 0;
+        if (i < b.k) {
+            qn = __ldg((const uint4*) (w + i));
+            en = __ldg(sc + (i >> 5));
+        }
+        for (; i < b.k; i += 512) {
+            const uint4 q = qn;
+            const float s = fp8_scale256(en);
+            if (i + 512 < b.k) {
+                qn = __ldg((const uint4*) (w + i + 512));
+                en = __ldg(sc + ((i + 512) >> 5));
+            }
+            float wf[16];
+            const uint32_t qw[4] = {q.x, q.y, q.z, q.w};
+#pragma unroll
+            for (int t = 0; t < 4; ++t) {
+                uint32_t lo, hi;
+                e4m3x4_h256(qw[t], lo, hi);
+                const float2 a = h2bits_f2(lo), bb = h2bits_f2(hi);
+                wf[t * 4 + 0] = a.x;
+                wf[t * 4 + 1] = a.y;
+                wf[t * 4 + 2] = bb.x;
+                wf[t * 4 + 3] = bb.y;
+            }
+#pragma unroll
+            for (int c = 0; c < NC; ++c)
+                if (c < b.ncol) {
+                    const float4* xp = (const float4*) (b.x + c * b.xcs + i);
+                    float p = 0.0f;
+#pragma unroll
+                    for (int t = 0; t < 4; ++t) {
+                        const float4 xv = __ldg(xp + t);
+                        p = fmaf(wf[t * 4 + 0], xv.x, p);
+                        p = fmaf(wf[t * 4 + 1], xv.y, p);
+                        p = fmaf(wf[t * 4 + 2], xv.z, p);
+                        p = fmaf(wf[t * 4 + 3], xv.w, p);
+                    }
+                    acc[c] = fmaf(p, s, acc[c]);   // (p * s exact: s a power of two)
+                }
+        }
+    } else {
+        for (int i = lane; i < b.k; i += 32) {
+            const float wf = __half2float(__ushort_as_half(e4m3_h256(w[i]))) * fp8_scale256(sc[i >> 5]);   // exact
+#pragma unroll
+            for (int c = 0; c < NC; ++c)
+                if (c < b.ncol) acc[c] = fmaf(wf, b.x[c * b.xcs + i], acc[c]);
+        }
+    }
+#pragma unroll
+    for (int c = 0; c < NC; ++c)
+        if (c < b.ncol) {
+            const float v = warp_sum(acc[c]);
+            if (lane == 0) b.y[c * b.ycs + row] = b.alpha * v + (b.bias != nullptr ? b.bias[row] : 0.0f);
+        }
+}
+
+// dst[r][c] = W[r][c] as FP16 (exact when the matrix is kFp8F16Exact: the prefill decodes only those) or BF16 (always
+// exact: an E4M3 value's four significant bits times a power of two in F32 range is a BF16 value)
+__global__ void fp8_rows_kernel(const uint8_t* __restrict__ w, size_t ld, const uint8_t* __restrict__ sc, size_t sld, int k,
+                                int n, uint16_t* __restrict__ dst, bool bf16) {
+    const size_t total = (size_t) n * (size_t) k;
+    for (size_t i = (size_t) blockIdx.x * blockDim.x + threadIdx.x; i < total; i += (size_t) gridDim.x * blockDim.x) {
+        const size_t r = i / (size_t) k, c = i - r * (size_t) k;
+        const float v = __half2float(__ushort_as_half(e4m3_h256(w[r * ld + c]))) * fp8_scale256(sc[r * sld + c / 32]);
+        dst[i] = bf16 ? strata::ds4::bf16_rn(v) : __half_as_ushort(__float2half_rn(v));
+    }
+}
+
+struct Fp8GemmArgs {
+    const uint8_t* w;
+    const uint8_t* sc;
+    size_t ld, sld;
+    const uint16_t* x;   // FP16 activations [rows][ldx]
+    size_t ldx;
+    float* y;
+    size_t ldy;
+    float beta;
+    int rows, n, k;
+};
+
+// The plain F32 product (any device, any FP8 matrix - per-row scales too): a 256-thread block a 32 x 32 tile of y (32
+// rows, 32 outputs), one 32-wide k block a step through shared memory; a thread's four outputs (rows ty, ty + 8, ..)
+// sum the block's 32 products in F32 and add that sum times the block's scale (F32, exact).
+__global__ void __launch_bounds__(256) fp8_gemm_simt_kernel(const Fp8GemmArgs a) {
+    __shared__ float xs[32][33];
+    __shared__ float ws[32][33];
+    __shared__ float ss[32];
+    const int tid = (int) threadIdx.x, tx = tid & 31, ty = tid >> 5;
+    const int r0 = (int) blockIdx.y * 32, c0 = (int) blockIdx.x * 32;
+    float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (int kb = 0; kb < a.k / 32; ++kb) {
+        for (int t = tid; t < 32 * 32; t += 256) {
+            const int r = t >> 5, j = t & 31;
+            xs[r][j] = r0 + r < a.rows ? __half2float(__ushort_as_half(a.x[(size_t) (r0 + r) * a.ldx + kb * 32 + j])) : 0.0f;
+            ws[r][j] = c0 + r < a.n ? __half2float(__ushort_as_half(e4m3_h256(a.w[(size_t) (c0 + r) * a.ld + kb * 32 + j]))) : 0.0f;
+        }
+        if (tid < 32) ss[tid] = c0 + tid < a.n ? fp8_scale256(a.sc[(size_t) (c0 + tid) * a.sld + kb]) : 0.0f;
+        __syncthreads();
+#pragma unroll
+        for (int q = 0; q < 4; ++q) {
+            float p = 0.0f;
+#pragma unroll
+            for (int j = 0; j < 32; ++j) p = fmaf(xs[ty + 8 * q][j], ws[tx][j], p);
+            acc[q] = fmaf(p, ss[tx], acc[q]);
+        }
+        __syncthreads();
+    }
+    const int c = c0 + tx;
+    if (c >= a.n) return;
+#pragma unroll
+    for (int q = 0; q < 4; ++q) {
+        const int r = r0 + ty + 8 * q;
+        if (r < a.rows) {
+            float* yp = a.y + (size_t) r * a.ldy + c;
+            *yp = a.beta == 0.0f ? acc[q] : acc[q] + a.beta * *yp;
+        }
+    }
+}
+
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
+// The tensor-core product (sm_70+, kFp8Tile32 matrices: the official 32x32 blocks): a 128-thread block a 64 x 64 tile of
+// y, warp (wm, wn) its 32 rows x 32 outputs - one scale block's outputs, so each 32-wide k block is two m16n16k16 FP16
+// MMAs into a zeroed F32 fragment, then that fragment times the block's one scale (F32, exact) added to the warp's sums.
+// The weights go to shared memory as value / 256 in FP16 (exact, e4m3x4_h256) and the 2^8 rides in the scale.  Rows are
+// padded to 40 halves (80 B) so the fragment loads' 16-byte rows fall in different banks.  (An exactness fallback, the
+// path of the few matrices whose scaled weights leave FP16 - the official trunk's engram.wkv: not tuned further.)
+constexpr int kF8Ld = 40;
+template <bool VX>
+__global__ void __launch_bounds__(128) fp8_gemm_wmma_kernel(const Fp8GemmArgs a) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
+    namespace wm = nvcuda::wmma;
+    __shared__ __align__(32) unsigned char smem[4 * 32 * 36 * 4];   // A + B tiles (10,240 B), then the warps' output tiles
+    __half* As = reinterpret_cast<__half*>(smem);
+    __half* Bs = As + 64 * kF8Ld;
+    const int tid = (int) threadIdx.x, warp = tid >> 5, lane = tid & 31, wmi = warp >> 1, wn = warp & 1;
+    const int r0 = (int) blockIdx.y * 64, c0 = (int) blockIdx.x * 64;
+    const bool wact = c0 + wn * 32 < a.n;   // (n % 32 == 0: a warp's 32 outputs are all there or none)
+    wm::fragment<wm::accumulator, 16, 16, 16, float> acc[2][2];
+#pragma unroll
+    for (int i = 0; i < 2; ++i)
+#pragma unroll
+        for (int j = 0; j < 2; ++j) wm::fill_fragment(acc[i][j], 0.0f);
+    for (int kb = 0; kb < a.k / 32; ++kb) {
+        // A: 64 rows x 32 halves = 256 pieces of 8 halves, two a thread
+#pragma unroll
+        for (int t = tid; t < 256; t += 128) {
+            const int r = t >> 2, q = t & 3;
+            uint4 v = make_uint4(0u, 0u, 0u, 0u);
+            if (r0 + r < a.rows) {
+                const uint16_t* xp = a.x + (size_t) (r0 + r) * a.ldx + kb * 32 + q * 8;
+                if (VX) {
+                    v = __ldg((const uint4*) xp);
+                } else {
+                    uint16_t h[8];
+#pragma unroll
+                    for (int e = 0; e < 8; ++e) h[e] = xp[e];
+                    memcpy(&v, h, 16);
+                }
+            }
+            *reinterpret_cast<uint4*>(As + r * kF8Ld + q * 8) = v;
+        }
+        // B: 64 outputs x 32 codes = 128 pieces of 16 codes, one a thread, decoded to 16 halves
+        {
+            const int c = tid >> 1, q = tid & 1;
+            uint4 o0 = make_uint4(0u, 0u, 0u, 0u), o1 = o0;
+            if (c0 + c < a.n) {
+                const uint4 w4 = __ldg((const uint4*) (a.w + (size_t) (c0 + c) * a.ld + kb * 32 + q * 16));
+                e4m3x4_h256(w4.x, o0.x, o0.y);
+                e4m3x4_h256(w4.y, o0.z, o0.w);
+                e4m3x4_h256(w4.z, o1.x, o1.y);
+                e4m3x4_h256(w4.w, o1.z, o1.w);
+            }
+            *reinterpret_cast<uint4*>(Bs + c * kF8Ld + q * 16) = o0;
+            *reinterpret_cast<uint4*>(Bs + c * kF8Ld + q * 16 + 8) = o1;
+        }
+        __syncthreads();
+        if (wact) {
+            const float s = fp8_scale256(__ldg(a.sc + (size_t) (c0 + wn * 32) * a.sld + kb));
+            wm::fragment<wm::matrix_b, 16, 16, 16, __half, wm::col_major> fb[2][2];
+#pragma unroll
+            for (int j = 0; j < 2; ++j)
+#pragma unroll
+                for (int h = 0; h < 2; ++h) wm::load_matrix_sync(fb[j][h], Bs + (wn * 32 + j * 16) * kF8Ld + h * 16, kF8Ld);
+#pragma unroll
+            for (int i = 0; i < 2; ++i) {
+                wm::fragment<wm::matrix_a, 16, 16, 16, __half, wm::row_major> fa[2];
+#pragma unroll
+                for (int h = 0; h < 2; ++h) wm::load_matrix_sync(fa[h], As + (wmi * 32 + i * 16) * kF8Ld + h * 16, kF8Ld);
+#pragma unroll
+                for (int j = 0; j < 2; ++j) {
+                    wm::fragment<wm::accumulator, 16, 16, 16, float> t;
+                    wm::fill_fragment(t, 0.0f);
+                    wm::mma_sync(t, fa[0], fb[j][0], t);
+                    wm::mma_sync(t, fa[1], fb[j][1], t);
+#pragma unroll
+                    for (int e = 0; e < t.num_elements; ++e) acc[i][j].x[e] = fmaf(t.x[e], s, acc[i][j].x[e]);
+                }
+            }
+        }
+        __syncthreads();
+    }
+    // (the loop's last barrier: nobody reads As / Bs any more - the warps' output tiles reuse the bytes)
+    float* O = reinterpret_cast<float*>(smem) + warp * 32 * 36;
+    if (!wact) return;
+#pragma unroll
+    for (int i = 0; i < 2; ++i)
+#pragma unroll
+        for (int j = 0; j < 2; ++j) wm::store_matrix_sync(O + i * 16 * 36 + j * 16, acc[i][j], 36, wm::mem_row_major);
+    __syncwarp();
+    for (int t = lane; t < 32 * 32; t += 32) {
+        const int rr = t >> 5, cc = t & 31, gr = r0 + wmi * 32 + rr;
+        if (gr < a.rows) {
+            float* yp = a.y + (size_t) gr * a.ldy + c0 + wn * 32 + cc;
+            const float v = O[rr * 36 + cc];
+            *yp = a.beta == 0.0f ? v : v + a.beta * *yp;
+        }
+    }
+#endif
+}
+#endif
+
+#endif  // !STRATA_METAL
+
 // ---------------------------------------------------------------- MXFP4 experts
 __device__ __forceinline__ float e8m0_half(uint32_t e) {   // 2^(e - 128), ggml's GGML_E8M0_TO_FP32_HALF
     return __uint_as_float(e < 2 ? 0x00200000u << e : (e - 1) << 23);
@@ -1595,9 +1880,10 @@ bool type_on_chunk(int type) {
 }
 
 namespace {
-size_t row_stride(const x3::Mat& m) {   // values (BF16) or bytes (MXFP4, Q8_0, a low-bit type) a row
+size_t row_stride(const x3::Mat& m) {   // values (BF16) or bytes (MXFP4, Q8_0, a low-bit type, FP8 codes) a row
     if (m.ld > 0) return (size_t) m.ld;
     return m.fmt == kFmtMXFP4 ? mx_row_bytes(m.k)
+           : m.fmt == kFmtFP8  ? (size_t) m.k
            : m.fmt == kFmtQ8_0 ? q8_row_bytes(m.k)
            : m.fmt == kFmtGG   ? type_row_bytes(m.K, m.k)
                                : (size_t) m.k;
@@ -1680,6 +1966,22 @@ void mv_launch(int f, const BfJobs& J, int nj, int max_n, int max_k, bool vec, c
         }
     }
 }
+#if !defined(STRATA_METAL)
+template <int NC>
+void fp8_mv_launch(const Fp8Jobs& J, int nj, int max_n, bool vec, cudaStream_t s) {
+    const dim3 grid((unsigned) ((max_n + kWarps - 1) / kWarps), (unsigned) nj);
+    if (vec) strata_ds4_launch(fp8_mv_kernel<NC, true>, grid, kThreads, 0, s, J);
+    else strata_ds4_launch(fp8_mv_kernel<NC, false>, grid, kThreads, 0, s, J);
+}
+void fp8_mv_set(const Fp8Jobs& J, int nj, int max_n, int max_c, bool vec, cudaStream_t s) {
+    if (nj == 0) return;
+    if (max_c <= 1) fp8_mv_launch<1>(J, nj, max_n, vec, s);
+    else if (max_c <= 2) fp8_mv_launch<2>(J, nj, max_n, vec, s);
+    else if (max_c <= 4) fp8_mv_launch<4>(J, nj, max_n, vec, s);
+    else if (max_c <= 8) fp8_mv_launch<8>(J, nj, max_n, vec, s);
+    else fp8_mv_launch<16>(J, nj, max_n, vec, s);
+}
+#endif
 void mv_set(int f, const BfJobs& J, int nj, int max_n, int max_k, int max_c, bool vec, cudaStream_t s) {
     if (nj == 0) return;
     if (max_c <= 1) mv_launch<1>(f, J, nj, max_n, max_k, vec, s);
@@ -1697,6 +1999,10 @@ x3::Mat view(const x3::Mat& m, int c0, int nc) {
     v.ld = (int) ld;
     v.raw = m.fmt != kFmtBF16 ? (const void*) ((const uint8_t*) m.raw + (size_t) c0 * ld)
                               : (const void*) ((const uint16_t*) m.raw + (size_t) c0 * ld);
+    if (m.fmt == kFmtFP8) {   // (its scales are a second array: their rows move with the codes')
+        v.sld = m.sld > 0 ? m.sld : m.k / 32;
+        v.sc = m.sc + (size_t) c0 * (size_t) v.sld;
+    }
     v.n = nc;
     return v;
 }
@@ -1739,9 +2045,43 @@ bool mv(const x3::MvJob* jobs, int n, cudaStream_t s) {
     int nij = 0;
     QuantItems QI;   // the int8 roundings of this call's jobs, one launch (identical inputs once)
     QI.n = 0;
+#if !defined(STRATA_METAL)
+    Fp8Jobs F8 = {};   // the FP8 ones (the official trunk): a launch of their own
+    int nf8 = 0, max_n8 = 0, max_c8 = 1;
+    bool vec8 = true;
+#endif
     for (int i = 0; i < n; ++i) {
         const x3::MvJob& q = jobs[i];
         const x3::Mat& m = *q.m;
+#if !defined(STRATA_METAL)
+        if (m.fmt == kFmtFP8) {
+            if (m.raw == nullptr || m.sc == nullptr || q.xf == nullptr || q.y == nullptr || q.ncol < 1 ||
+                q.ncol > x3::kMaxMvCols || m.k <= 0 || m.n <= 0 || m.k % 32 != 0) {
+                std::fprintf(stderr, "ds4 gguf mv: FP8 job %d unsupported (k %d n %d, %d activations)\n", i, m.k, m.n, q.ncol);
+                g_errors.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+            Fp8Job& b = F8.j[nf8++];
+            b.w = (const uint8_t*) m.raw;
+            b.sc = m.sc;
+            b.ld = row_stride(m);
+            b.sld = m.sld > 0 ? (size_t) m.sld : (size_t) (m.k / 32);
+            b.x = q.xf;
+            b.xcs = q.xf_cs;
+            b.y = q.y;
+            b.ycs = q.y_cs;
+            b.bias = q.bias;
+            b.alpha = q.alpha;
+            b.k = m.k;
+            b.n = m.n;
+            b.ncol = q.ncol;
+            max_n8 = std::max(max_n8, m.n);
+            max_c8 = std::max(max_c8, q.ncol);
+            vec8 = vec8 && ((uintptr_t) b.w & 15u) == 0 && b.ld % 16 == 0 && m.k % 16 == 0 && ((uintptr_t) b.x & 15u) == 0 &&
+                   (q.ncol == 1 || b.xcs % 4 == 0);
+            continue;
+        }
+#endif
         if (m.fmt == kFmtGG) {   // the activations rounded to int8 (job i's rows of the scratch), then ds4_iq's GEMV
             Scratch* sc = scratch(s);
             if (sc == nullptr || m.raw == nullptr || q.xf == nullptr || q.y == nullptr || q.ncol < 1 ||
@@ -1814,6 +2154,9 @@ bool mv(const x3::MvJob* jobs, int n, cudaStream_t s) {
     }
     quant_flush(QI, s);
     for (int f = 0; f < 3; ++f) mv_set(f, J[f], nj[f], max_n[f], max_k[f], max_c[f], vec[f], s);
+#if !defined(STRATA_METAL)
+    fp8_mv_set(F8, nf8, max_n8, max_c8, vec8, s);
+#endif
 #if defined(STRATA_METAL)
     if (ds4_dbg("DS4_DBG_Q8") && nj[2] > 0) {   // DBG: the Q8_0 matvec's first job against a host recompute
         ds4_metal_flush();
@@ -1891,6 +2234,16 @@ void rows(const x3::Mat& m, uint16_t* dst, bool bf16, cudaStream_t s) {
         if (!iq::dequant_rows(m.K, m.raw, row_stride(m), m.k, m.n, dst, bf16, s)) fail("rows: a low-bit type not covered");
         return;
     }
+#if !defined(STRATA_METAL)
+    if (m.fmt == kFmtFP8 && m.raw != nullptr && m.sc != nullptr) {   // FP8: exact as BF16; as FP16 when kFp8F16Exact
+        const size_t total8 = (size_t) m.n * (size_t) m.k;
+        const unsigned blocks8 = (unsigned) std::min<size_t>((total8 + 255) / 256, 65535);
+        strata_ds4_launch(fp8_rows_kernel, blocks8, 256, 0, s, (const uint8_t*) m.raw, row_stride(m), m.sc,
+                          (size_t) (m.sld > 0 ? m.sld : m.k / 32), m.k, m.n, dst, bf16);
+        check("rows");
+        return;
+    }
+#endif
     if ((m.fmt != kFmtBF16 && m.fmt != kFmtQ8_0) || m.raw == nullptr) {
         fail("rows: not a BF16 or Q8_0 matrix");
         return;
@@ -1901,6 +2254,71 @@ void rows(const x3::Mat& m, uint16_t* dst, bool bf16, cudaStream_t s) {
     if (m.fmt == kFmtQ8_0) strata_ds4_launch(q8_rows_kernel, blocks, 256, 0, s, (const uint8_t*) m.raw, ld, m.k, m.n, dst, bf16);
     else strata_ds4_launch(bf16_rows_kernel, blocks, 256, 0, s, (const uint16_t*) m.raw, ld, m.k, m.n, dst, bf16);
     check("rows");
+}
+
+namespace {
+std::atomic<bool> g_fp8_force_simt{false};
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
+bool fp8_wmma_device() {   // sm_70+ (the WMMA kernel's arch), per device, cached
+    static std::atomic<int> cc[64];   // 0 unknown, 1 no, 2 yes
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
+    int v = cc[dev].load(std::memory_order_relaxed);
+    if (v == 0) {
+        int major = 0;
+        cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev);
+        v = major >= 7 ? 2 : 1;
+        cc[dev].store(v, std::memory_order_relaxed);
+    }
+    return v == 2;
+}
+#endif
+}  // namespace
+
+void fp8_gemm_force_simt(bool on) { g_fp8_force_simt.store(on, std::memory_order_relaxed); }
+
+bool fp8_gemm(const x3::Mat& m, const uint16_t* x16, int ldx, int rows, float* y, int ldy, float beta, cudaStream_t s) {
+    if (rows <= 0) return true;
+#if defined(STRATA_METAL)
+    (void) m, (void) x16, (void) ldx, (void) y, (void) ldy, (void) beta, (void) s;
+    fail("fp8_gemm: the FP8 trunk has no Metal kernels");
+    return false;
+#else
+    if (m.fmt != kFmtFP8 || m.raw == nullptr || m.sc == nullptr || x16 == nullptr || y == nullptr || m.k % 32 != 0 ||
+        m.n % 32 != 0) {
+        fail("fp8_gemm: not an FP8 matrix of whole 32 x 32 blocks");
+        return false;
+    }
+    Fp8GemmArgs a;
+    a.w = (const uint8_t*) m.raw;
+    a.sc = m.sc;
+    a.ld = row_stride(m);
+    a.sld = (size_t) (m.sld > 0 ? m.sld : m.k / 32);
+    a.x = x16;
+    a.ldx = (size_t) ldx;
+    a.y = y;
+    a.ldy = (size_t) ldy;
+    a.beta = beta;
+    a.rows = rows;
+    a.n = m.n;
+    a.k = m.k;
+#if !defined(STRATA_USE_HIP)
+    const bool w16 = ((uintptr_t) a.w & 15u) == 0 && a.ld % 16 == 0;
+    if (!g_fp8_force_simt.load(std::memory_order_relaxed) && (m.K & kFp8Tile32) != 0 && w16 && fp8_wmma_device()) {
+        const dim3 grid((unsigned) ((m.n + 63) / 64), (unsigned) ((rows + 63) / 64));
+        if (((uintptr_t) x16 & 15u) == 0 && ldx % 8 == 0) strata_ds4_launch(fp8_gemm_wmma_kernel<true>, grid, 128, 0, s, a);
+        else strata_ds4_launch(fp8_gemm_wmma_kernel<false>, grid, 128, 0, s, a);
+        const cudaError_t e = cudaPeekAtLastError();
+        check("fp8_gemm (wmma)");
+        return e == cudaSuccess;
+    }
+#endif
+    const dim3 grid((unsigned) ((m.n + 31) / 32), (unsigned) ((rows + 31) / 32));
+    strata_ds4_launch(fp8_gemm_simt_kernel, grid, 256, 0, s, a);
+    const cudaError_t e = cudaPeekAtLastError();
+    check("fp8_gemm");
+    return e == cudaSuccess;
+#endif
 }
 
 namespace {

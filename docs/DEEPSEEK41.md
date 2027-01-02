@@ -19,6 +19,38 @@ strata launch --family deepseek41 --model GSQ-RCO-IQ1_S --yes --no-tui
 
 The dense trunk is ~5.8 GiB and stays pinned on the GPU, while hot experts fill remaining VRAM and cold experts spill automatically to host RAM or SSD.
 
+## Official precision (`Official-FP8`)
+
+DeepSeek's own weights, not re-quantized: the FP8 trunk (E4M3, one ue8m0 scale per 32x32 block) and the FP4 routed experts (E2M1, one ue8m0 scale per 32 values).
+
+```sh
+strata launch --family deepseek41 --model Official-FP8 --plan
+strata launch --family deepseek41 --model Official-FP8 --yes --no-tui
+```
+
+| | Size | What it is |
+| --- | ---: | --- |
+| Download | 475.25 GiB | the 48 official shards (`deepseek-ai/DeepSeek-V4.1-Flash-1214`), `config.json`, the index, and the 5.8 MB first shard of the GSQ-RCO IQ1_S build (tokenizer, chat template and Engram hash tables), into `<models>/deepseek41/official` |
+| Repacked model | 278.31 GiB | `DeepSeek-V4.1-Flash-1214-Official-FP8.gguf`: 268.95 GiB of experts as MXFP4, the FP8 trunk as MXFP8 rows, BF16/F32 tensors as they are |
+| Engram | 189.13 GiB | read from the official shards 47-48 where they lie (`--engram <47>,<48>`) |
+| GPU trunk | 8.13 GiB | the FP8 matrices (6.57) + the LM head (1.23) + small tensors; the embedding table stays in pinned host memory |
+
+Setup downloads the shards, then runs the repack once (`tools/ds4/official_to_gguf.py --verify`). The repack is lossless and streams one shard at a time, with a few hundred MB of RAM:
+- **Experts:** the FP4 codes and their scale bytes become ggml MXFP4 blocks by a nibble permutation. This is byte-identical to the DSpark-3 GGUF's MXFP4 copy of the same official experts.
+- **Trunk:** each 32x32 block's scale is repeated on its 32 rows (Strata-private GGUF type 200, `MXFP8`), so the trunk takes 1/32 more bytes.
+- **Verify:** `--verify` decodes sample tensors from both files and asserts bit equality.
+
+Disk: about 800 GB while both the shards and the GGUF are there. Shards 1-46 can be deleted by hand after the repack has verified; 47-48 are the Engram table.
+
+**Placement:** the trunk stays on the GPU, and the experts go VRAM, then RAM, then the SSD. On cards of 32 GB or less, the drafter runs `auto` and vision runs on the CPU, so more VRAM goes to experts. For a 32 GB card with 192 GB of RAM, the plan is about 20.8 GiB of experts in VRAM, 179 GiB in RAM and 69 GiB streamed from the SSD.
+
+**Context:** the default 131,072 stands. On a 32 GB card, trunk + drafter trunk + KV + reserve come to about 11.2 GiB. The plan lowers the context only when the experts would get less than 2 GiB of VRAM.
+
+**Engine:** the FP8 trunk runs on CUDA and HIP; Metal and SYCL refuse it with the reason.
+- **Decode:** exact. Each weight is the E4M3 value decoded exactly, and each 32-value block's F32 dot product is scaled in F32.
+- **Prefill, default:** a matrix whose scaled weights are all FP16 values is decoded to FP16 rows for the usual GEMM. A matrix with weights outside FP16's range takes an exact FP8 kernel (WMMA on sm_70+, F32 elsewhere): in the official checkpoint, the Engram `wkv` has blocks at 2^-19.
+- **`DS4_FP8_PREFILL`:** `auto` (the default), `exact` (the FP8 kernel for every matrix, for an A/B) or `f16` (diagnostic only: rounds the weights that do not fit FP16).
+
 ## Built-in companions
 
 - **Engram table (3-format auto-selection):** Strata automatically selects the best local Engram table beside the model in priority order:

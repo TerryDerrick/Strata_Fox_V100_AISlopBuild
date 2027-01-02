@@ -2634,6 +2634,106 @@ struct Model::Impl {
         }
         return v;
     }
+    // The official checkpoint's FP8 trunk (tools/ds4/official_to_gguf.py: GGUF type 200, dtype "MXFP8" - [n][k / 32] blocks
+    // of [ue8m0 scale][32 E4M3 codes]) onto the device as gg::kFmtFP8: the codes [n][k] (16-byte rows when k % 16 == 0,
+    // what the matvec's 16-code loads and the WMMA tiles read) and the scales [n][k / 32], two arrays cut from the blocks
+    // here on the host - no value changes.  Whole, or part `part` of its outputs (cols: a range of rows) or of its inputs
+    // (a range of each row, whole 32-blocks), as mat_bf16 cuts a Q8_0 matrix.  The flags the prefill reads (m.K):
+    // kFp8F16Exact when every weight is an FP16 value (block exponent in [-15, 7], or the codes of the blocks outside it
+    // fit), kFp8Tile32 when the scales repeat over each aligned 32 rows (the official 32x32 blocks; fp8_gemm's WMMA path).
+    // Refused: E4M3 NaN codes (0x7f / 0xff - the kernels' shift decode does not keep them) and scales past 2^119 (e > 246:
+    // the kernels fold 2^8 into the scale's exponent).  Metal and SYCL have no FP8 kernels: refused there with the reason.
+    bool mat_fp8(Dev& d, const std::string& pre, const Tensor& t, x3::Mat& m, std::string& err, size_t* acct, int part,
+                 int np, bool cols) {
+#if defined(STRATA_METAL) || defined(STRATA_DS4_SYCL)
+        (void) d, (void) t, (void) m, (void) acct, (void) part, (void) np, (void) cols;
+        err = pre + ": an FP8 (official checkpoint) matrix - this engine build has no FP8 kernels (CUDA and HIP have)";
+        return false;
+#else
+        if (t.shape.size() != 2 || t.shape[1] % 32 != 0) {
+            err = pre + ": an MXFP8 tensor that is not a matrix of whole 32-blocks";
+            return false;
+        }
+        int n = (int) t.shape[0], k = (int) t.shape[1];
+        const size_t rb = (size_t) (k / 32) * gg::kMx8Bytes;
+        std::vector<uint8_t> w((size_t) n * rb);
+        if (t.bytes != w.size() || !pk.read(t, w.data())) {
+            err = pre + ": read failed";
+            return false;
+        }
+        int r0 = 0, kb0 = 0;   // the part's first row / first 32-block
+        if (np > 1) {
+            const int whole = cols ? n : k, wd = whole / np;
+            if (whole % np != 0 || wd % 32 != 0) {
+                err = pre + ": " + std::to_string(whole) + (cols ? " outputs" : " inputs") + " do not split in " +
+                      std::to_string(np) + " parts of 32";
+                return false;
+            }
+            if (cols) r0 = part * wd, n = wd;
+            else kb0 = part * wd / 32, k = wd;
+        }
+        const int nb = k / 32;
+        std::vector<uint8_t> codes((size_t) n * k), scales((size_t) n * nb);
+        bool exact = true, tile32 = n % 32 == 0;
+        for (int r = 0; r < n; ++r) {
+            const uint8_t* src = w.data() + (size_t) (r0 + r) * rb + (size_t) kb0 * gg::kMx8Bytes;
+            for (int b = 0; b < nb; ++b) {
+                const uint8_t* blk = src + (size_t) b * gg::kMx8Bytes;
+                const uint8_t e = blk[0];
+                if (e > 246) {
+                    err = pre + ": a block scale of 2^" + std::to_string((int) e - 127) + " (past 2^119: not a weight)";
+                    return false;
+                }
+                scales[(size_t) r * nb + b] = e;
+                uint8_t* cd = codes.data() + (size_t) r * k + (size_t) b * 32;
+                std::memcpy(cd, blk + 1, 32);
+                const int x = (int) e - 127;
+                for (int j = 0; j < 32; ++j) {
+                    if ((cd[j] & 0x7f) == 0x7f) {
+                        err = pre + ": an E4M3 NaN code in the weights";
+                        return false;
+                    }
+                }
+                if (exact && (x < -15 || x > 7)) {   // (the codes decide: each must be an FP16 value once scaled)
+                    for (int j = 0; j < 32 && exact; ++j) {
+                        const int c = cd[j] & 0x7f, ce = c >> 3, cm = c & 7;
+                        if (c == 0) continue;
+                        // value = M * 2^q with M an integer: normal (8 + cm) 2^(ce - 10), subnormal cm 2^-9
+                        int M = ce == 0 ? cm : 8 + cm, q = ce == 0 ? -9 : ce - 10;
+                        while ((M & 1) == 0) M >>= 1, ++q;
+                        int bits = 0;
+                        for (int v = M; v > 0; v >>= 1) ++bits;
+                        const int top = q + x + bits - 1;   // the scaled value's highest bit
+                        // an FP16 value: its top bit at most 2^15 (four significant bits there are at most 61,440, under
+                        // 65,504) and its lowest bit at or above 2^-24; four bits always fit FP16's eleven
+                        exact = top <= 15 && q + x >= -24;
+                    }
+                }
+            }
+            if (tile32 && (r & 31) != 0 &&
+                std::memcmp(scales.data() + (size_t) r * nb, scales.data() + (size_t) (r & ~31) * nb, (size_t) nb) != 0)
+                tile32 = false;
+        }
+        uint8_t *dc = nullptr, *ds = nullptr;
+        if (!dalloc(d, dc, codes.size(), err, acct) || !dalloc(d, ds, scales.size(), err, acct)) return false;
+        cudaSetDevice(d.id);
+        CK(cudaMemcpy(dc, codes.data(), codes.size(), cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(ds, scales.data(), scales.size(), cudaMemcpyHostToDevice));
+        m = x3::Mat{};
+        m.fmt = gg::kFmtFP8;
+        m.raw = dc;
+        m.sc = ds;
+        m.k = k;
+        m.n = n;
+        m.ld = k;
+        m.sld = nb;
+        m.K = (exact ? gg::kFp8F16Exact : 0) | (tile32 ? gg::kFp8Tile32 : 0);
+        if (!exact && d.mi == 0)
+            std::fprintf(stderr, "ds4: %s: FP8 weights outside FP16's exact range - its prompt product is the exact FP8 kernel%s\n",
+                         pre.c_str(), tile32 ? " (tensor cores)" : " (F32)");
+        return true;
+#endif
+    }
     // an EXL3 matrix onto the device: whole, or (np > 1) part `part` of its columns (cols) or of its rows - a standalone
     // matrix of its own (the rotations' 128-blocks stay whole)
     // (rot: split128's - an EXL3 matrix's uneven 128-block shares going round the members; a GGUF's BF16 / Q8_0 matrix
@@ -2642,6 +2742,8 @@ struct Model::Impl {
              bool cols = true, int rot = 0) {
         if (const Tensor* tw = pk.get(pre + ".weight"); tw != nullptr && (tw->dtype == "BF16" || tw->dtype == "Q8_0" || tw->dtype == "Q4_K" || tw->dtype == "Q5_K" || tw->dtype == "Q6_K"))
             return mat_bf16(d, pre, *tw, m, err, acct, part, np, cols);
+        if (const Tensor* tw = pk.get(pre + ".weight"); tw != nullptr && tw->dtype == "MXFP8")   // (the official FP8 trunk)
+            return mat_fp8(d, pre, *tw, m, err, acct, part, np, cols);
         const Tensor* tr = pk.get(pre + ".trellis");
         const Tensor* su = pk.get(pre + ".suh");
         const Tensor* sv = pk.get(pre + ".svh");
@@ -4896,6 +4998,15 @@ struct Model::Impl {
     bool gemm(Dev& d, Chunk& c, const x3::Mat& m, const uint16_t* x16, int ldx, int rows, float* y, int ldy, float beta,
               std::string& err) {
         if (rows <= 0) return true;
+#if !defined(STRATA_METAL) && !defined(STRATA_DS4_SYCL)
+        if (!gg::fp8_predecodable(m)) {   // an FP8 matrix whose weights FP16 rows would round (or DS4_FP8_PREFILL=exact)
+            if (!gg::fp8_gemm(m, x16, ldx, rows, y, ldy, beta, d.st)) {
+                err = "the FP8 prompt product (fp8_gemm) failed";
+                return false;
+            }
+            return true;
+        }
+#endif
 #if defined(STRATA_USE_HIP)   // (wmma_gemm.cu is part of the AMD builds only: a CUDA build has no such kernel and keeps cuBLAS)
         static const bool pf = strata::ds4::dense_pfgemm_default(env_tri("STRATA_DENSE_PFGEMM"), defaults_026());
 #endif
@@ -4943,7 +5054,8 @@ struct Model::Impl {
         if (rows <= 0) return true;
 #if !defined(STRATA_METAL)
         const size_t need = (size_t) m.n * (size_t) m.k * sizeof(uint16_t);
-        if (scratch != nullptr && need > 0 && need <= scratch_bytes && ((uintptr_t) scratch & 15u) == 0) {
+        if (scratch != nullptr && need > 0 && need <= scratch_bytes && ((uintptr_t) scratch & 15u) == 0 &&
+            gg::fp8_predecodable(m)) {   // (an FP8 matrix FP16 rows would round: gemm() takes fp8_gemm)
             uint16_t* w16 = reinterpret_cast<uint16_t*>(scratch);
             dequant_mat_f16(m, w16, d.st);
             return gemm_f16_predecoded(d, c, w16, m.n, m.k, x16, ldx, rows, y, ldy, beta, err);
@@ -13159,7 +13271,7 @@ struct Model::Impl {
                 const size_t eg_need = (size_t) l.eg_wkv.n * (size_t) l.eg_wkv.k * sizeof(uint16_t);
                 uint8_t* scr = c.moe_scratch_bytes >= c.attn_scratch_bytes ? c.moe_scratch : c.attn_scratch;
                 const size_t scr_b = std::max(c.moe_scratch_bytes, c.attn_scratch_bytes);
-                if (scr != nullptr && eg_need > 0 && eg_need <= scr_b &&
+                if (scr != nullptr && eg_need > 0 && eg_need <= scr_b && gg::fp8_predecodable(l.eg_wkv) &&
                     (T > 256 || (size_t) l.eg_wkv.n * (size_t) l.eg_wkv.k > c.w16_elems)) {
                     eg_w16 = reinterpret_cast<uint16_t*>(scr);
                     dequant_mat_f16(l.eg_wkv, eg_w16, s);
@@ -13295,7 +13407,7 @@ struct Model::Impl {
                         const size_t iqb_need = (size_t) l.i_wq_b.n * (size_t) l.i_wq_b.k * sizeof(uint16_t);
                         uint8_t* scr = c.moe_scratch_bytes >= c.attn_scratch_bytes ? c.moe_scratch : c.attn_scratch;
                         const size_t scr_b = std::max(c.moe_scratch_bytes, c.attn_scratch_bytes);
-                        if (scr != nullptr && iqb_need > 0 && iqb_need <= scr_b &&
+                        if (scr != nullptr && iqb_need > 0 && iqb_need <= scr_b && gg::fp8_predecodable(l.i_wq_b) &&
                             (T > c.AI || (size_t) l.i_wq_b.n * (size_t) l.i_wq_b.k > c.w16_elems)) {
                             iqb_w16 = reinterpret_cast<uint16_t*>(scr);
                             dequant_mat_f16(l.i_wq_b, iqb_w16, s);
@@ -13401,7 +13513,7 @@ struct Model::Impl {
         // and wo_b ONCE per layer instead of once per attention slab (16x less dequant traffic, 0 extra VRAM).
         if (NHL > 0 && c.moe_scratch != nullptr) {
             const size_t wq_bytes = align256((size_t) l.wq_b.n * (size_t) l.wq_b.k * sizeof(uint16_t));
-            if (wq_bytes > 0 && wq_bytes <= c.moe_scratch_bytes &&
+            if (wq_bytes > 0 && wq_bytes <= c.moe_scratch_bytes && gg::fp8_predecodable(l.wq_b) &&
                 (T > c.A || (size_t) l.wq_b.n * (size_t) l.wq_b.k > c.w16_elems)) {
                 wqb_w16 = reinterpret_cast<uint16_t*>(c.moe_scratch);
                 dequant_mat_f16(l.wq_b, wqb_w16, s);
@@ -13410,7 +13522,7 @@ struct Model::Impl {
                     bool fits_woa = true;
                     for (int gi = 0; gi < OG; ++gi) {
                         const size_t gb = align256((size_t) l.wo_a[gi].n * (size_t) l.wo_a[gi].k * sizeof(uint16_t));
-                        if (gb == 0 || off_woa + gb > c.moe_scratch_bytes) {
+                        if (gb == 0 || off_woa + gb > c.moe_scratch_bytes || !gg::fp8_predecodable(l.wo_a[gi])) {
                             fits_woa = false;
                             break;
                         }

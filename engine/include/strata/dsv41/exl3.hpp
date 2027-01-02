@@ -42,6 +42,11 @@ struct Mat {
     // values a row; 0: k), the EXL3 fields unused - the engine sends it to its own kernels, never to these
     int fmt = 0;
     const void* raw = nullptr;
+    // fmt 5 (ds4_gguf.cuh kFmtFP8, the official checkpoint's FP8 trunk): raw = E4M3 codes [n][ld] bytes and sc = their
+    // ue8m0 scales [n][sld] bytes (one a 32 codes of a row; sld = k / 32) - a second array, so a view of rows
+    // c0 .. c0 + nc - 1 moves both pointers.  Unused (nullptr / 0) by every other format.
+    const uint8_t* sc = nullptr;
+    int sld = 0;
 };
 
 /// Trellis bytes of a k x n matrix at K bits.
