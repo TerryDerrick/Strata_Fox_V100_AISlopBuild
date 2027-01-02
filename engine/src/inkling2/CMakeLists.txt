@@ -1,8 +1,25 @@
 # engine/src/inkling2/CMakeLists.txt - Standalone & integrated CMake build for `strata-inkling` (component `inkling2`)
 # MIT License - Copyright (c) 2026 Strata contributors
 cmake_minimum_required(VERSION 3.24)
+# BM-P1: the ONE engine version, `project(strata VERSION x.y.z[.w] ...)` of engine/CMakeLists.txt (the line strata-engine, Hy4 and Ling take theirs from),
+# read here for the standalone build as well as the integrated one, so `strata-inkling --version` names the release it is packaged in (it said 0.1.83,
+# the #ifndef fallback of ink_main.cpp, in every standalone build).  -DSTRATA_INK_VERSION=x.y.z overrides it; 0.1.83 stays the fallback when the line
+# cannot be read (a source tree without engine/CMakeLists.txt).
+set(_ink_ver_default "0.1.83")
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../../CMakeLists.txt")
+  file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../../CMakeLists.txt" _ink_proj_lines REGEX "^[ \t]*project\\(strata[ \t]+VERSION[ \t]+[0-9]")
+  if(_ink_proj_lines)
+    list(GET _ink_proj_lines 0 _ink_proj_line)
+    if(_ink_proj_line MATCHES "VERSION[ \t]+([0-9]+(\\.[0-9]+)*)")
+      set(_ink_ver_default "${CMAKE_MATCH_1}")
+    endif()
+  endif()
+endif()
+if(NOT DEFINED STRATA_INK_VERSION OR "${STRATA_INK_VERSION}" STREQUAL "")
+  set(STRATA_INK_VERSION "${_ink_ver_default}")
+endif()
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-  project(strata_inkling VERSION 0.1.101 LANGUAGES C CXX)
+  project(strata_inkling VERSION ${STRATA_INK_VERSION} LANGUAGES C CXX)
   set(CMAKE_CXX_STANDARD 20)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
   set(CMAKE_CXX_EXTENSIONS OFF)
@@ -185,6 +202,10 @@ add_executable(strata-inkling
   ${CMAKE_CURRENT_SOURCE_DIR}/ink_main.cpp
 )
 target_link_libraries(strata-inkling PRIVATE strata_inkling_core)
+# the version `strata-inkling --version` prints (INKLING_VERSION of ink_main.cpp), unless a release script already passes it in CMAKE_CXX_FLAGS (the Mac build)
+if(NOT "${CMAKE_CXX_FLAGS}" MATCHES "INKLING_VERSION")
+  target_compile_definitions(strata-inkling PRIVATE INKLING_VERSION="${STRATA_INK_VERSION}")
+endif()
 if(COMMAND strata_utf8_manifest)
   strata_utf8_manifest(strata-inkling)
 endif()

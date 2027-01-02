@@ -7,8 +7,10 @@ What a Fox release is (tools/fork/fork.json):
   * engines and Control one version part above upstream's (0.1.100 -> 0.1.100.1), so the updater prefers them over upstream's equal numbers;
   * rebuilt here: the Windows installer (NSIS setup.exe + .sig), the Windows Control zip, and every Windows CUDA engine family that has a build script in the
     tree (strata-engine, q4-lite, ling32, nemochonk, glimmer, dsv41, hy4), each for cuda12 and cuda13;
-  * carried from upstream's release of the same version, by url and hash: every other engine package (Linux, Mac, AMD, Intel, aarch64, and Inkling, which has no
-    Windows build script in the tree).  Upstream's feed key stays trusted for them (tools/fork/fork_keys.py);
+  * carried from upstream's release of the same version, by url and hash: every other engine package (Linux, Mac, AMD, Intel, aarch64, and Inkling).
+    Upstream's feed key stays trusted for them (tools/fork/fork_keys.py);
+  * opt-in (BM-P1): `plan --with-inkling` rebuilds the Windows CUDA Inkling packages too (tools/packaging/inkling/build_windows.py, cuda12 and cuda13) instead of
+    carrying upstream's; the plan records it (fox_with_inkling) and build / assemble follow the plan.  Without the flag nothing changes;
   * not in a Fox release: the AppImage, the dmg, the Mac app and the Linux / Mac Control (this PC cannot build them; those users keep upstream's Strata).
   * signed with the fork's own feed key and app updater key.
 
@@ -58,6 +60,20 @@ FAMILIES = {
     "dsv41": "strata-dsv41",
     "hy4": "strata-hy4",
 }
+#: families rebuilt only when the plan asks for them (`plan --with-inkling`): without the flag they stay carried from upstream, as before
+OPT_FAMILIES = {
+    "inkling": "strata-inkling",
+}
+
+
+def families(plan: dict | None = None) -> dict:
+    """The families this release rebuilds: FAMILIES, plus the opt-in ones the plan names (fox_with_inkling)."""
+    fams = dict(FAMILIES)
+    if plan and plan.get("fox_with_inkling"):
+        fams["inkling"] = OPT_FAMILIES["inkling"]
+    return fams
+
+
 HARNESS_REPO = "https://github.com/deepseek-ai/deepseek-harness.git"
 UA = {"User-Agent": "strata-fox-release"}
 
@@ -316,9 +332,9 @@ def cmd_doctor(a) -> int:
 
 
 # ------------------------------------------------------------------------------------------------ plan
-def carried_rules(feeds: list[dict], up_repo: str, up_tag: str) -> list[dict]:
+def carried_rules(feeds: list[dict], up_repo: str, up_tag: str, fams: dict | None = None) -> list[dict]:
     """One exact rule (the whole file name as the prefix) per upstream package this release does not rebuild: its repo and release from its url."""
-    rebuilt = tuple("%s-" % p for p in FAMILIES.values())
+    rebuilt = tuple("%s-" % p for p in (fams or FAMILIES).values())
     rules = {}
     for f in feeds:
         for member in ("engine", "shape_engines"):
@@ -367,7 +383,8 @@ def cmd_plan(a):
         fork_seq = json.loads(ours)["sequence"] if ours else 0
         seq[name] = max(int(f["sequence"]), int(fork_seq)) + 1
     keys = json.loads((w.key_dir / "feed" / "feed-key.pub.json").read_text(encoding="utf-8"))["keys"]
-    required = ["%s-{engine_version}-windows-x86_64-cuda-%s.tar.gz" % (p, v) for p in FAMILIES.values() for v in VARIANTS]
+    fams = families({"fox_with_inkling": True} if getattr(a, "with_inkling", False) else None)
+    required = ["%s-{engine_version}-windows-x86_64-cuda-%s.tar.gz" % (p, v) for p in fams.values() for v in VARIANTS]
     plan = {
         "_about": "Strata Fox release plan, written by tools/fork/release_fox.py plan. Carried rules: upstream's packages by url and hash.",
         "app_version": m["product_version"], "terminal_version": m.get("terminal_version", m["product_version"]),
@@ -376,7 +393,7 @@ def cmd_plan(a):
         "tagger": FORK.get("tagger") or {"name": FORK["repo"].split("/")[0], "email": "%s@users.noreply.github.com" % FORK["repo"].split("/")[0]},
         "previous": {"tag": up_tag, "feeds_dir": str(live)},
         "feed_sequence_min": seq,
-        "carried": carried_rules(feeds, up, up_tag),
+        "carried": carried_rules(feeds, up, up_tag, fams),
         "required_packages": required,
         "planned_families": m.get("planned_families", []),
         "release_key_id": keys[0]["key_id"],
@@ -386,6 +403,8 @@ def cmd_plan(a):
         "expected_main": [git("rev-parse", "origin/main", check=False) or commit],
         "docker_flavors": [],
     }
+    if getattr(a, "with_inkling", False):
+        plan["fox_with_inkling"] = True           # build and assemble read it: the Windows CUDA Inkling packages are rebuilt, not carried
     w.plan.write_text(json.dumps(plan, indent=1) + "\n", encoding="utf-8")
     run([sys.executable, "-I", "tools/packaging/release/release_plan.py", str(w.plan), "--manifest", str(w.src / RELEASE_JSON)], w.log("plan"), w.src)
     w.mark("plan")
@@ -429,6 +448,9 @@ def engine_step(w: Work, plan: dict, family: str, variant: str, live_feed: dict)
         line = 'call "%s" >nul && %s' % (vc, subprocess.list2cmdline([sys.executable, "-I", "tools/packaging/hy4/build_cuda.py", "--variant", variant,
                                                                            "--platform", "windows-x86_64", "--out", str(out), "--build-dir", str(bld)]))
         run(None, log, w.src, env, shell_line=line)
+    elif family == "inkling":
+        run(py + ["tools/packaging/inkling/build_windows.py", "--variant", variant, "--vcvars", vc, "--cuda-root", root,
+                  "--out", str(out), "--build-dir", str(bld), "--commit", c12], log, w.src, env)
     pkg = single_package(out, plan["engine_version"], variant)
     run(py + ["tools/packaging/release/verify_pkg_manifest.py", str(pkg), "--plan", str(w.plan)], log, w.src)
     w.mark(step)
@@ -513,7 +535,7 @@ def cmd_build(a):
     live = json.loads((Path(plan["previous"]["feeds_dir"]) / "strata-feed.json").read_text(encoding="utf-8"))
     only = set(a.only.split(",")) if a.only else None
     variants = a.variants.split(",") if a.variants else list(VARIANTS)
-    for fam in FAMILIES:
+    for fam in families(plan):
         for v in variants:
             if only is None or fam in only or "engines" in only:
                 engine_step(w, plan, fam, v, live)
@@ -570,7 +592,7 @@ def cmd_assemble(a):
         if d.exists():
             shutil.rmtree(d)
     pkgs = []
-    for fam in FAMILIES:
+    for fam in families(plan):
         for v in VARIANTS:
             step = "engine-%s-%s" % (fam, v)
             if not w.done(step):
@@ -629,8 +651,10 @@ def main(argv=None) -> int:
             p.add_argument("--key-dir", required=True, help="the folder tools/fork/fork_keys.py made (outside the repository)")
             p.add_argument("--force", action="append", default=[], help="run a step again even though it is marked done (a step name, or all)")
         if name == "build":
-            p.add_argument("--only", default="", help="comma list of: " + ", ".join(list(FAMILIES) + ["engines", "control", "app"]))
+            p.add_argument("--only", default="", help="comma list of: " + ", ".join(list(FAMILIES) + ["engines", "control", "app"]) + " (and inkling when the plan was made with --with-inkling)")
             p.add_argument("--variants", default="", help="cuda12,cuda13 (default both)")
+        if name == "plan":
+            p.add_argument("--with-inkling", action="store_true", help="opt-in: rebuild the Windows CUDA Inkling packages (tools/packaging/inkling/build_windows.py) instead of carrying upstream's; build and assemble follow the plan")
         if name == "publish":
             p.add_argument("--flip", action="store_true", help="make the reviewed draft public and latest")
     a = ap.parse_args(argv)

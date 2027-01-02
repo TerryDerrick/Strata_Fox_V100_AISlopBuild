@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <mutex>
 
 namespace strata::hy4_flash::own {
@@ -57,6 +58,15 @@ struct MlaDevArgs {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Visibility resolver (causal, sliding window, sparse gathered list, sparse bitmask)
+
+// BM-R30: FP32 -> FP16 with saturation at +-65504 (the clamp the indexer uses, pack_f16x2_clamped).  __floats2half2_rn turns |x| >= 65520 into
+// inf, and one inf in Q or K makes the whole score row NaN (inf * 0 in the MMA, inf - inf in the softmax).  For every |x| < 65520 the clamp
+// changes nothing (|x| <= 65504 is untouched; 65504 < |x| < 65520 rounds to 65504 either way), so the result is bit-identical wherever the old
+// conversion was finite; only would-be infs become +-65504.
+__device__ __forceinline__ __half2 f2h2_sat(float a, float b) {
+    constexpr float kSat = 65504.0f;
+    return __floats2half2_rn(fminf(fmaxf(a, -kSat), kSat), fminf(fmaxf(b, -kSat), kSat));
+}
 
 __device__ __forceinline__ int live_n_kv(const MlaDevArgs& a, int t) {
     if (a.d_n_kv_q != nullptr) return min(__ldg(a.d_n_kv_q + t), a.n_kv_max);
@@ -180,8 +190,8 @@ struct KvHalfLoader<kMlaLegacyF32, CS> {
                     ? (lat + static_cast<std::int64_t>(pr) * kR + c * 4)
                     : (pe  + static_cast<std::int64_t>(pr) * kP + (c - 128) * 4);
                 const float4 fv = __ldg(reinterpret_cast<const float4*>(src));
-                const __half2 h0 = __floats2half2_rn(fv.x, fv.y);
-                const __half2 h1 = __floats2half2_rn(fv.z, fv.w);
+                const __half2 h0 = f2h2_sat(fv.x, fv.y);
+                const __half2 h1 = f2h2_sat(fv.z, fv.w);
                 h4 = make_uint2(*reinterpret_cast<const std::uint32_t*>(&h0),
                                 *reinterpret_cast<const std::uint32_t*>(&h1));
             }
@@ -426,7 +436,7 @@ mla_hmma_sm75_k(const MlaDevArgs a) {
                         : (a.q_rope + static_cast<std::int64_t>(t) * a.qr_tok + static_cast<std::int64_t>(h) * a.qr_head + (k - kR));
                     v = *reinterpret_cast<const float2*>(src);
                 }
-                const __half2 h2 = __floats2half2_rn(v.x, v.y);
+                const __half2 h2 = f2h2_sat(v.x, v.y);
                 qh[ks][part_i] = *reinterpret_cast<const std::uint32_t*>(&h2);
             }
         }
@@ -627,9 +637,21 @@ __device__ __forceinline__ void mma884_mla(float (&d)[8], uint2 a, uint2 b) {
                  : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]), "+f"(d[4]), "+f"(d[5]), "+f"(d[6]), "+f"(d[7])
                  : "r"(a.x), "r"(a.y), "r"(b.x), "r"(b.y));
 }
+// BM-R31: the same HMMA.884 with a ROW-major B fragment: lane holds key (lane & 3) and 4 consecutive columns 4 (lane >> 4) + 0..3 of its quad-pair,
+// i.e. one 8-byte load from the key-major Cs instead of four scalar loads and two packs.  A and the accumulator layout are those of mma884_mla.
+__device__ __forceinline__ void mma884_mla_rr(float (&d)[8], uint2 a, uint2 b) {
+    asm volatile("mma.sync.aligned.m8n8k4.row.row.f32.f16.f16.f32 {%0,%1,%2,%3,%4,%5,%6,%7}, {%8,%9}, {%10,%11}, {%0,%1,%2,%3,%4,%5,%6,%7};\n"
+                 : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]), "+f"(d[4]), "+f"(d[5]), "+f"(d[6]), "+f"(d[7])
+                 : "r"(a.x), "r"(a.y), "r"(b.x), "r"(b.y));
+}
 #endif
 
-template <int FMT>
+// ROWB (BM-R31, STRATA_HY4_FLASH_MLA70_ROWB=1): P@V B fragments through mma884_mla_rr.  Every output element gets the same 16 products in the same
+// k-steps (only the operand routing differs), so the partials are expected to be bit-identical to ROWB = false; the owner's byte-compare decides
+// the default.  The quad-pair column blocks move: quad-pair column cq of group cg is latent column 64 w + 32 (qp >> 1) + 8 cg + cq (instead of
+// 64 w + 16 cg + 8 (qp >> 1) + cq), which puts the two k_c0 halves of a 16-lane phase 16 banks apart (580-half rows are 2 banks apart per key):
+// conflict-free LDS.64.  The epilogue uses the same column map.
+template <int FMT, bool ROWB = false>
 __global__ void __launch_bounds__(kThreads, 2)
 mla_hmma_sm70_k(const MlaDevArgs a) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700 && __CUDA_ARCH__ < 750
@@ -685,8 +707,8 @@ mla_hmma_sm70_k(const MlaDevArgs a) {
                     ? (a.q_abs  + static_cast<std::int64_t>(t) * a.qa_tok + static_cast<std::int64_t>(h) * a.qa_head + c * 4)
                     : (a.q_rope + static_cast<std::int64_t>(t) * a.qr_tok + static_cast<std::int64_t>(h) * a.qr_head + (c - 128) * 4);
                 const float4 fv = __ldg(reinterpret_cast<const float4*>(src));
-                const __half2 h0_2 = __floats2half2_rn(fv.x, fv.y);
-                const __half2 h1_2 = __floats2half2_rn(fv.z, fv.w);
+                const __half2 h0_2 = f2h2_sat(fv.x, fv.y);
+                const __half2 h1_2 = f2h2_sat(fv.z, fv.w);
                 h4 = make_uint2(*reinterpret_cast<const std::uint32_t*>(&h0_2),
                                 *reinterpret_cast<const std::uint32_t*>(&h1_2));
             }
@@ -808,6 +830,11 @@ mla_hmma_sm70_k(const MlaDevArgs a) {
                     const uint2 pa = *reinterpret_cast<const uint2*>(p_row + 4 * kk);
 #pragma unroll
                     for (int cg = 0; cg < 4; ++cg) {
+                        if constexpr (ROWB) {
+                            const uint2 vb = *reinterpret_cast<const uint2*>(Cs + (4 * kk + gg) * kCs70 + 64 * w + 32 * (qp >> 1) + 8 * cg + 4 * hh);
+                            mma884_mla_rr(acc[cg], pa, vb);
+                            continue;
+                        }
                         const int col = 64 * w + 16 * cg + k_c0 + tl;
                         const __half* cb = Cs + (4 * kk) * kCs70 + col;
                         const unsigned short h0_s = __half_as_ushort(cb[0 * kCs70]);
@@ -848,7 +875,7 @@ mla_hmma_sm70_k(const MlaDevArgs a) {
             float* o = a.latent_out + hi * kR;
 #pragma unroll
             for (int cg = 0; cg < 4; ++cg) {
-                const int col0 = 64 * w + 16 * cg + k_c0 + (gg & 2);
+                const int col0 = ROWB ? 64 * w + 32 * (qp >> 1) + 8 * cg + (gg & 2) : 64 * w + 16 * cg + k_c0 + (gg & 2);
                 *reinterpret_cast<float2*>(o + col0)     = make_float2(acc[cg][rr_off + 0] * mult, acc[cg][rr_off + 1] * mult);
                 *reinterpret_cast<float2*>(o + col0 + 4) = make_float2(acc[cg][rr_off + 4] * mult, acc[cg][rr_off + 5] * mult);
             }
@@ -862,7 +889,7 @@ mla_hmma_sm70_k(const MlaDevArgs a) {
                 float* o = a.part + base * kR;
 #pragma unroll
                 for (int cg = 0; cg < 4; ++cg) {
-                    const int col0 = 64 * w + 16 * cg + k_c0 + (gg & 2);
+                    const int col0 = ROWB ? 64 * w + 32 * (qp >> 1) + 8 * cg + (gg & 2) : 64 * w + 16 * cg + k_c0 + (gg & 2);
                     *reinterpret_cast<float2*>(o + col0)     = make_float2(acc[cg][rr_off + 0], acc[cg][rr_off + 1]);
                     *reinterpret_cast<float2*>(o + col0 + 4) = make_float2(acc[cg][rr_off + 4], acc[cg][rr_off + 5]);
                 }
@@ -1086,14 +1113,28 @@ bool launch_sm75_fmt(const MlaDevArgs& d, cudaStream_t st) {
     return cudaGetLastError() == cudaSuccess;
 }
 
+// BM-R31: STRATA_HY4_FLASH_MLA70_ROWB=1 selects the row-major-B P@V of mla_hmma_sm70_k (default 0 until the box's byte-compare confirms it)
+inline bool mla70_rowb_env() {
+    static const bool on = [] {
+        const char* e = std::getenv("STRATA_HY4_FLASH_MLA70_ROWB");
+        return e != nullptr && e[0] == '1';
+    }();
+    return on;
+}
+
 template <int FMT>
 bool launch_sm70_fmt(const MlaDevArgs& d, cudaStream_t st) {
     constexpr std::size_t smem = mla_sm70_smem_bytes();
-    ensure_mla_carveout(mla_hmma_sm70_k<FMT>, smem);
     const dim3 grid(static_cast<unsigned>(d.n_tok),
                     static_cast<unsigned>(d.n_head / 16),
                     static_cast<unsigned>(d.n_split));
-    mla_hmma_sm70_k<FMT><<<grid, kThreads, smem, st>>>(d);
+    if (mla70_rowb_env()) {
+        ensure_mla_carveout(mla_hmma_sm70_k<FMT, true>, smem);
+        mla_hmma_sm70_k<FMT, true><<<grid, kThreads, smem, st>>>(d);
+    } else {
+        ensure_mla_carveout(mla_hmma_sm70_k<FMT>, smem);
+        mla_hmma_sm70_k<FMT><<<grid, kThreads, smem, st>>>(d);
+    }
     g_mla_sm70_launches.fetch_add(1, std::memory_order_relaxed);
     return cudaGetLastError() == cudaSuccess;
 }

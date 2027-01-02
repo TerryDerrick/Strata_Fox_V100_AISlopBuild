@@ -3566,6 +3566,115 @@ __device__ __forceinline__ void sk_unpack64_g_to_u32(const uint8_t* pl, int g, u
     }
 }
 
+// ---- BM-R60 (STRATA_INK_SK_WORD_LOADS=1, default 0): the same S_K group bytes through aligned 4-byte words ----
+// In the 4-lane decode kernels below each lane reads its 16..64-byte group of one row, and the rows of a warp are 8 different rows. S_K superblocks
+// are 4k+2 bytes (70..262), so a group is only 2-byte aligned and ld32_u splits every 32-bit word into two 16-bit loads: 16 LDG.U16 per 32-byte
+// group, each warp instruction touching 32 different 32-byte sectors (8 rows x 4 groups) for 64 useful bytes, the L1 tag-lookup throttle that the
+// Ling32 MLA work measured on the V100 (stall_lg). ld_words_a2 reads the same bytes as N + 1 aligned LDG.32 (the last one predicated off when the
+// group happens to be 4-byte aligned) and rebuilds each word with one funnel shift: 9 instead of 16 loads for a 32-byte group, 17 instead of 32 for
+// S8_K. Bit-identical: every returned word equals ld32_u of the same address (little-endian bytes p..p+3), so w[], the dp4a sums and their order are
+// unchanged. The extra word lies in the same aligned 4-byte word as the group's last real bytes, so it never crosses a page or an allocation end.
+template <int N>
+__device__ __forceinline__ void ld_words_a2(const uint8_t* p, uint32_t (&q)[N]) {
+    const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    const uint32_t* w = reinterpret_cast<const uint32_t*>(a & ~(uintptr_t)3);
+    const uint32_t sh = (uint32_t)(a & 2u) << 3;   // 0 (4-byte aligned) or 16
+    uint32_t cur = w[0];
+#pragma unroll
+    for (int i = 0; i < N; ++i) {
+        uint32_t nxt = 0u;
+        if (i + 1 < N || sh != 0u) nxt = w[i + 1];
+        q[i] = __funnelshift_r(cur, nxt, sh);
+        cur = nxt;
+    }
+}
+
+// sk_unpack64_g_to_u32 with the loads of ld_words_a2 (same w[] bit for bit; S1_5 keeps its byte loads)
+template <int FMT>
+__device__ __forceinline__ void sk_unpack64_g_to_u32_wl(const uint8_t* pl, int g, uint32_t (&w)[16]) {
+    if constexpr (FMT == FMT_S2_K) {
+        uint32_t qw[4];
+        ld_words_a2<4>(pl + g * 16, qw);
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const uint32_t q = qw[i];
+            const uint32_t b0 = q & 0xFFu, b1 = (q >> 8) & 0xFFu, b2 = (q >> 16) & 0xFFu, b3 = q >> 24;
+            w[4*i + 0] = (b0 & 3u) | (((b0 >> 2) & 3u) << 8) | (((b0 >> 4) & 3u) << 16) | (((b0 >> 6) & 3u) << 24);
+            w[4*i + 1] = (b1 & 3u) | (((b1 >> 2) & 3u) << 8) | (((b1 >> 4) & 3u) << 16) | (((b1 >> 6) & 3u) << 24);
+            w[4*i + 2] = (b2 & 3u) | (((b2 >> 2) & 3u) << 8) | (((b2 >> 4) & 3u) << 16) | (((b2 >> 6) & 3u) << 24);
+            w[4*i + 3] = (b3 & 3u) | (((b3 >> 2) & 3u) << 8) | (((b3 >> 4) & 3u) << 16) | (((b3 >> 6) & 3u) << 24);
+        }
+    } else if constexpr (FMT == FMT_S3_K) {
+        uint32_t qw[4], hw[2];
+        ld_words_a2<4>(pl + g * 16, qw);
+        ld_words_a2<2>(pl + 64 + g * 8, hw);
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const uint32_t q = qw[i];
+            const uint32_t h = (hw[i >> 1] >> (16 * (i & 1))) & 0xFFFFu;   // == ld16_u(hp + i * 2)
+            const uint32_t b0 = q & 0xFFu, b1 = (q >> 8) & 0xFFu, b2 = (q >> 16) & 0xFFu, b3 = q >> 24;
+            const uint32_t h0 = h & 0xFFu, h1 = h >> 8;
+            w[4*i + 0] = (b0 & 3u) | (((b0 >> 2) & 3u) << 8) | (((b0 >> 4) & 3u) << 16) | (((b0 >> 6) & 3u) << 24)
+                       | ((h0 & 1u) << 2) | (((h0 >> 1) & 1u) << 10) | (((h0 >> 2) & 1u) << 18) | (((h0 >> 3) & 1u) << 26);
+            w[4*i + 1] = (b1 & 3u) | (((b1 >> 2) & 3u) << 8) | (((b1 >> 4) & 3u) << 16) | (((b1 >> 6) & 3u) << 24)
+                       | (((h0 >> 4) & 1u) << 2) | (((h0 >> 5) & 1u) << 10) | (((h0 >> 6) & 1u) << 18) | (((h0 >> 7) & 1u) << 26);
+            w[4*i + 2] = (b2 & 3u) | (((b2 >> 2) & 3u) << 8) | (((b2 >> 4) & 3u) << 16) | (((b2 >> 6) & 3u) << 24)
+                       | ((h1 & 1u) << 2) | (((h1 >> 1) & 1u) << 10) | (((h1 >> 2) & 1u) << 18) | (((h1 >> 3) & 1u) << 26);
+            w[4*i + 3] = (b3 & 3u) | (((b3 >> 2) & 3u) << 8) | (((b3 >> 4) & 3u) << 16) | (((b3 >> 6) & 3u) << 24)
+                       | (((h1 >> 4) & 1u) << 2) | (((h1 >> 5) & 1u) << 10) | (((h1 >> 6) & 1u) << 18) | (((h1 >> 7) & 1u) << 26);
+        }
+    } else if constexpr (FMT == FMT_S4_K) {
+        uint32_t qw[8];
+        ld_words_a2<8>(pl + g * 32, qw);
+#pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            const uint32_t q = qw[i];
+            w[2*i + 0] = (q & 0x0Fu) | (((q >> 4) & 0x0Fu) << 8) | (((q >> 8) & 0x0Fu) << 16) | (((q >> 12) & 0x0Fu) << 24);
+            w[2*i + 1] = ((q >> 16) & 0x0Fu) | (((q >> 20) & 0x0Fu) << 8) | (((q >> 24) & 0x0Fu) << 16) | (((q >> 28) & 0x0Fu) << 24);
+        }
+    } else if constexpr (FMT == FMT_S5_K) {
+        uint32_t qw[8], hw[2];
+        ld_words_a2<8>(pl + g * 32, qw);
+        ld_words_a2<2>(pl + 128 + g * 8, hw);
+#pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            const uint32_t q = qw[i];
+            const uint32_t hb = (hw[i >> 2] >> (8 * (i & 3))) & 0xFFu;   // == hp[i]
+            w[2*i + 0] = (q & 0x0Fu) | (((q >> 4) & 0x0Fu) << 8) | (((q >> 8) & 0x0Fu) << 16) | (((q >> 12) & 0x0Fu) << 24)
+                       | ((hb & 1u) << 4) | (((hb >> 1) & 1u) << 12) | (((hb >> 2) & 1u) << 20) | (((hb >> 3) & 1u) << 28);
+            w[2*i + 1] = ((q >> 16) & 0x0Fu) | (((q >> 20) & 0x0Fu) << 8) | (((q >> 24) & 0x0Fu) << 16) | (((q >> 28) & 0x0Fu) << 24)
+                       | (((hb >> 4) & 1u) << 4) | (((hb >> 5) & 1u) << 12) | (((hb >> 6) & 1u) << 20) | (((hb >> 7) & 1u) << 28);
+        }
+    } else if constexpr (FMT == FMT_S6_K) {
+        uint32_t qw[8], hw[4];
+        ld_words_a2<8>(pl + g * 32, qw);
+        ld_words_a2<4>(pl + 128 + g * 16, hw);
+#pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            const uint32_t q = qw[i];
+            const uint32_t h16 = (hw[i >> 1] >> (16 * (i & 1))) & 0xFFFFu;   // == ld16_u(hp + i * 2)
+            w[2*i + 0] = (q & 0x0Fu) | (((q >> 4) & 0x0Fu) << 8) | (((q >> 8) & 0x0Fu) << 16) | (((q >> 12) & 0x0Fu) << 24)
+                       | ((h16 & 3u) << 4) | (((h16 >> 2) & 3u) << 12) | (((h16 >> 4) & 3u) << 20) | (((h16 >> 6) & 3u) << 28);
+            w[2*i + 1] = ((q >> 16) & 0x0Fu) | (((q >> 20) & 0x0Fu) << 8) | (((q >> 24) & 0x0Fu) << 16) | (((q >> 28) & 0x0Fu) << 24)
+                       | (((h16 >> 8) & 3u) << 4) | (((h16 >> 10) & 3u) << 12) | (((h16 >> 12) & 3u) << 20) | (((h16 >> 14) & 3u) << 28);
+        }
+    } else if constexpr (FMT == FMT_S8_K) {
+        ld_words_a2<16>(pl + g * 64, w);
+    } else {
+        sk_unpack64_g_to_u32<FMT>(pl, g, w);
+    }
+}
+// the unpack a 4-lane decode helper uses: WL = the word-load form above (only the STRATA_INK_SK_WORD_LOADS=1 kernel instances set it)
+template <int FMT, bool WL>
+__device__ __forceinline__ void sk_unpack64_g_sel(const uint8_t* pl, int g, uint32_t (&w)[16]) {
+    if constexpr (WL) sk_unpack64_g_to_u32_wl<FMT>(pl, g, w);
+    else              sk_unpack64_g_to_u32<FMT>(pl, g, w);
+}
+inline bool ink_sk_word_loads() {
+    static const bool on = [] { const char* e = std::getenv("STRATA_INK_SK_WORD_LOADS"); return e && e[0] == '1'; }();
+    return on;
+}
+
 __device__ __forceinline__ int32_t dp64_i8_smem(const uint32_t (&w)[16], const InkQ8_1_G64& xb) {
     const uint4* x4 = reinterpret_cast<const uint4*>(xb.qs);
     uint4 v = x4[0];
@@ -3584,7 +3693,7 @@ __device__ __forceinline__ int32_t dp64_i8_smem(const uint32_t (&w)[16], const I
     return s0 + s1;
 }
 
-template <int FMT, int MAX_M>
+template <int FMT, int MAX_M, bool WL = false>
 __device__ __forceinline__ void sk_gu_fused_4lane(
     const uint8_t* gr, const uint8_t* ur,
     const InkQ8_1_G64* const (&xp)[MAX_M],
@@ -3604,13 +3713,13 @@ __device__ __forceinline__ void sk_gu_fused_4lane(
             uint32_t w[16];
             // Sequential gate then up unpack reuses w[16] (halves live weight regs: 32 -> 16, bit-exact)
             const float eg = f16_to_f32(ld16_u(bg)) * ((float)bg[2 + g] * (1.0f / 255.0f));
-            sk_unpack64_g_to_u32<FMT>(bg + 6, g, w);
+            sk_unpack64_g_sel<FMT, WL>(bg + 6, g, w);
             const int32_t ig = dp64_i8_smem(w, xb);
             if constexpr (HAS_HALF) g0 = fmaf(eg, xb.d * (float)ig - HALF * xb.s, g0);
             else                    g0 = fmaf(eg, xb.d * (float)ig, g0);
 
             const float eu = f16_to_f32(ld16_u(bu)) * ((float)bu[2 + g] * (1.0f / 255.0f));
-            sk_unpack64_g_to_u32<FMT>(bu + 6, g, w);
+            sk_unpack64_g_sel<FMT, WL>(bu + 6, g, w);
             const int32_t iu = dp64_i8_smem(w, xb);
             if constexpr (HAS_HALF) u0 = fmaf(eu, xb.d * (float)iu - HALF * xb.s, u0);
             else                    u0 = fmaf(eu, xb.d * (float)iu, u0);
@@ -3625,7 +3734,7 @@ __device__ __forceinline__ void sk_gu_fused_4lane(
             const uint8_t* bu = ur + s * SB;
             uint32_t w[16];
             const float eg = f16_to_f32(ld16_u(bg)) * ((float)bg[2 + g] * (1.0f / 255.0f));
-            sk_unpack64_g_to_u32<FMT>(bg + 6, g, w);
+            sk_unpack64_g_sel<FMT, WL>(bg + 6, g, w);
 #pragma unroll
             for (int m = 0; m < MAX_M; ++m) {
                 if (m < n_e) {
@@ -3636,7 +3745,7 @@ __device__ __forceinline__ void sk_gu_fused_4lane(
                 }
             }
             const float eu = f16_to_f32(ld16_u(bu)) * ((float)bu[2 + g] * (1.0f / 255.0f));
-            sk_unpack64_g_to_u32<FMT>(bu + 6, g, w);
+            sk_unpack64_g_sel<FMT, WL>(bu + 6, g, w);
 #pragma unroll
             for (int m = 0; m < MAX_M; ++m) {
                 if (m < n_e) {
@@ -3659,7 +3768,7 @@ __device__ __forceinline__ void sk_gu_fused_4lane(
 
 // INK-20 (#6671 / #6960): One token's paired S_K down rows kept out-of-line so M=1 decode and
 // multi-token speculative verify execute the exact same FMA contraction sequence (0 ulp drift).
-template <int FMT>
+template <int FMT, bool WL = false>
 __device__ __noinline__ void sk_dn_paired2_one(const uint8_t* pr, const InkQ8_1_G64* h0, int g, float& o0, float& o1) {
     constexpr int SB = ink_sb_bytes(FMT);
     constexpr float HALF = ink_sk_half(FMT);
@@ -3673,7 +3782,7 @@ __device__ __noinline__ void sk_dn_paired2_one(const uint8_t* pr, const InkQ8_1_
         const bool is_r1 = (sub_g >= 18);
         const InkQ8_1_G64& xb = h0[is_r1 ? (sub_g - 18) : sub_g];
         uint32_t w[16];
-        sk_unpack64_g_to_u32<FMT>(blk + 6, g, w);
+        sk_unpack64_g_sel<FMT, WL>(blk + 6, g, w);   // WL: BM-R60's word loads (off by default: upstream's unpack)
         const int32_t isum = dp64_i8_smem(w, xb);
         const float term = HAS_HALF ? (eff * (xb.d * (float)isum - HALF * xb.s)) : (eff * xb.d * (float)isum);
         if (is_r1) y1 += term; else y0 += term;
@@ -3683,7 +3792,7 @@ __device__ __noinline__ void sk_dn_paired2_one(const uint8_t* pr, const InkQ8_1_
     o0 = y0; o1 = y1;
 }
 
-template <int FMT, int MAX_M>
+template <int FMT, int MAX_M, bool WL = false>
 __device__ __forceinline__ void sk_dn_paired2_4lane(
     const uint8_t* pr,
     const InkQ8_1_G64* const (&hp)[MAX_M],
@@ -3693,10 +3802,10 @@ __device__ __forceinline__ void sk_dn_paired2_4lane(
     constexpr float HALF = ink_sk_half(FMT);
     constexpr bool HAS_HALF = (FMT != FMT_S8_K && FMT != FMT_S1_5);
     if (n_e == 1) {
-        sk_dn_paired2_one<FMT>(pr, hp[0], g, a0[0], a1[0]);
+        sk_dn_paired2_one<FMT, WL>(pr, hp[0], g, a0[0], a1[0]);
     } else if (MAX_M <= 16) {
 #pragma unroll 1
-        for (int m = 0; m < n_e; ++m) sk_dn_paired2_one<FMT>(pr, hp[m], g, a0[m], a1[m]);
+        for (int m = 0; m < n_e; ++m) sk_dn_paired2_one<FMT, WL>(pr, hp[m], g, a0[m], a1[m]);
         return;
     } else {
 #pragma unroll 1
@@ -3707,7 +3816,7 @@ __device__ __forceinline__ void sk_dn_paired2_4lane(
             const bool is_r1 = (sub_g >= 18);
             const int xg = is_r1 ? (sub_g - 18) : sub_g;
             uint32_t w[16];
-            sk_unpack64_g_to_u32<FMT>(blk + 6, g, w);
+            sk_unpack64_g_sel<FMT, WL>(blk + 6, g, w);
 #pragma unroll
             for (int m = 0; m < MAX_M; ++m) {
                 if (m < n_e) {
@@ -3877,7 +3986,7 @@ __global__ void __launch_bounds__(128) k_ink_moe_dn_sk(
 }
 
 // Per-format specialized S_K decode/verify kernels (eliminates the 7-way runtime switch that forced REG:255 STACK:32..72!)
-template <int FMT, int MAX_M>
+template <int FMT, int MAX_M, bool WL = false>
 __global__ void __launch_bounds__(128, (FMT == FMT_S1_5 ? 2 : (MAX_M == 1 ? 6 : (MAX_M <= 4 ? 5 : 2)))) k_ink_moe_gu_sk_fmt(
     const uint8_t* __restrict__ sec4_base,
     const InkExpertDev* __restrict__ experts,
@@ -3927,7 +4036,7 @@ __global__ void __launch_bounds__(128, (FMT == FMT_S1_5 ? 2 : (MAX_M == 1 ? 6 : 
                 xp[m] = (m < n_e) ? (x_sk + (size_t)tb.tok_idx[row0 + off_m + m] * (kInkHidden / 64)) : nullptr;
         }
         if (feat < kInkInter) {
-            sk_gu_fused_4lane<FMT, MAX_M>(gr, ur, xp, n_e, g, ag, au);
+            sk_gu_fused_4lane<FMT, MAX_M, WL>(gr, ur, xp, n_e, g, ag, au);
             if (g == 0) {
 #pragma unroll
                 for (int m = 0; m < MAX_M; ++m) {
@@ -3939,7 +4048,7 @@ __global__ void __launch_bounds__(128, (FMT == FMT_S1_5 ? 2 : (MAX_M == 1 ? 6 : 
     }
 }
 
-template <int FMT, int MAX_M>
+template <int FMT, int MAX_M, bool WL = false>
 __global__ void __launch_bounds__(128, (FMT == FMT_S1_5 ? 2 : (MAX_M == 1 ? 6 : (MAX_M <= 4 ? 5 : 2)))) k_ink_moe_dn_sk_fmt(
     const uint8_t* __restrict__ sec4_base,
     const InkExpertDev* __restrict__ experts,
@@ -3987,7 +4096,7 @@ __global__ void __launch_bounds__(128, (FMT == FMT_S1_5 ? 2 : (MAX_M == 1 ? 6 : 
                 hp[m] = (m < n_e) ? (h_sk + (size_t)(row0 + off_m + m) * (kInkInter / 64)) : nullptr;
         }
         if (pair_r < kInkHidden / 2) {
-            sk_dn_paired2_4lane<FMT, MAX_M>(pr, hp, n_e, g, a0, a1);
+            sk_dn_paired2_4lane<FMT, MAX_M, WL>(pr, hp, n_e, g, a0, a1);
             if (g == 0) {
 #pragma unroll
                 for (int m = 0; m < MAX_M; ++m) {
@@ -5426,6 +5535,16 @@ inline void launch_ink_moe_gu_sk_mask(
     const uint8_t* sec4_base, const InkExpertDev* experts, InkMoeTables tb,
     const InkQ8_1_G64* x_sk, float* h_f32) {
     if (mask == 0) { k_ink_moe_gu_sk<MAX_M><<<grid, 128, 0, st>>>(sec4_base, experts, tb, x_sk, h_f32); return; }
+    if (ink_sk_word_loads()) {   // BM-R60: the same kernels with aligned word loads (bit-identical results; S1_5 has no word-load form)
+        if (mask & (1u << FMT_S1_5)) k_ink_moe_gu_sk_fmt<FMT_S1_5, MAX_M><<<grid, 128, 0, st>>>(sec4_base, experts, tb, x_sk, h_f32);
+        if (mask & (1u << FMT_S2_K)) k_ink_moe_gu_sk_fmt<FMT_S2_K, MAX_M, true><<<grid, 128, 0, st>>>(sec4_base, experts, tb, x_sk, h_f32);
+        if (mask & (1u << FMT_S3_K)) k_ink_moe_gu_sk_fmt<FMT_S3_K, MAX_M, true><<<grid, 128, 0, st>>>(sec4_base, experts, tb, x_sk, h_f32);
+        if (mask & (1u << FMT_S4_K)) k_ink_moe_gu_sk_fmt<FMT_S4_K, MAX_M, true><<<grid, 128, 0, st>>>(sec4_base, experts, tb, x_sk, h_f32);
+        if (mask & (1u << FMT_S5_K)) k_ink_moe_gu_sk_fmt<FMT_S5_K, MAX_M, true><<<grid, 128, 0, st>>>(sec4_base, experts, tb, x_sk, h_f32);
+        if (mask & (1u << FMT_S6_K)) k_ink_moe_gu_sk_fmt<FMT_S6_K, MAX_M, true><<<grid, 128, 0, st>>>(sec4_base, experts, tb, x_sk, h_f32);
+        if (mask & (1u << FMT_S8_K)) k_ink_moe_gu_sk_fmt<FMT_S8_K, MAX_M, true><<<grid, 128, 0, st>>>(sec4_base, experts, tb, x_sk, h_f32);
+        return;
+    }
     if (mask & (1u << FMT_S1_5)) k_ink_moe_gu_sk_fmt<FMT_S1_5, MAX_M><<<grid, 128, 0, st>>>(sec4_base, experts, tb, x_sk, h_f32);
     if (mask & (1u << FMT_S2_K)) k_ink_moe_gu_sk_fmt<FMT_S2_K, MAX_M><<<grid, 128, 0, st>>>(sec4_base, experts, tb, x_sk, h_f32);
     if (mask & (1u << FMT_S3_K)) k_ink_moe_gu_sk_fmt<FMT_S3_K, MAX_M><<<grid, 128, 0, st>>>(sec4_base, experts, tb, x_sk, h_f32);
@@ -5441,6 +5560,16 @@ inline void launch_ink_moe_dn_sk_mask(
     const uint8_t* sec4_base, const InkExpertDev* experts, InkMoeTables tb,
     const InkQ8_1_G64* h_sk, const float* topk_w, float* y_pair) {
     if (mask == 0) { k_ink_moe_dn_sk<MAX_M><<<grid, 128, 0, st>>>(sec4_base, experts, tb, h_sk, topk_w, y_pair); return; }
+    if (ink_sk_word_loads()) {   // BM-R60: see launch_ink_moe_gu_sk_mask
+        if (mask & (1u << FMT_S1_5)) k_ink_moe_dn_sk_fmt<FMT_S1_5, MAX_M><<<grid, 128, 0, st>>>(sec4_base, experts, tb, h_sk, topk_w, y_pair);
+        if (mask & (1u << FMT_S2_K)) k_ink_moe_dn_sk_fmt<FMT_S2_K, MAX_M, true><<<grid, 128, 0, st>>>(sec4_base, experts, tb, h_sk, topk_w, y_pair);
+        if (mask & (1u << FMT_S3_K)) k_ink_moe_dn_sk_fmt<FMT_S3_K, MAX_M, true><<<grid, 128, 0, st>>>(sec4_base, experts, tb, h_sk, topk_w, y_pair);
+        if (mask & (1u << FMT_S4_K)) k_ink_moe_dn_sk_fmt<FMT_S4_K, MAX_M, true><<<grid, 128, 0, st>>>(sec4_base, experts, tb, h_sk, topk_w, y_pair);
+        if (mask & (1u << FMT_S5_K)) k_ink_moe_dn_sk_fmt<FMT_S5_K, MAX_M, true><<<grid, 128, 0, st>>>(sec4_base, experts, tb, h_sk, topk_w, y_pair);
+        if (mask & (1u << FMT_S6_K)) k_ink_moe_dn_sk_fmt<FMT_S6_K, MAX_M, true><<<grid, 128, 0, st>>>(sec4_base, experts, tb, h_sk, topk_w, y_pair);
+        if (mask & (1u << FMT_S8_K)) k_ink_moe_dn_sk_fmt<FMT_S8_K, MAX_M, true><<<grid, 128, 0, st>>>(sec4_base, experts, tb, h_sk, topk_w, y_pair);
+        return;
+    }
     if (mask & (1u << FMT_S1_5)) k_ink_moe_dn_sk_fmt<FMT_S1_5, MAX_M><<<grid, 128, 0, st>>>(sec4_base, experts, tb, h_sk, topk_w, y_pair);
     if (mask & (1u << FMT_S2_K)) k_ink_moe_dn_sk_fmt<FMT_S2_K, MAX_M><<<grid, 128, 0, st>>>(sec4_base, experts, tb, h_sk, topk_w, y_pair);
     if (mask & (1u << FMT_S3_K)) k_ink_moe_dn_sk_fmt<FMT_S3_K, MAX_M><<<grid, 128, 0, st>>>(sec4_base, experts, tb, h_sk, topk_w, y_pair);

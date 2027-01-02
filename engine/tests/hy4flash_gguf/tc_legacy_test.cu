@@ -1364,6 +1364,14 @@ bool test_and_bench_mla(int cc, cudaStream_t st) {
         std::vector<float> got_b(got_h.size());
         CK_CUDA(cudaMemcpy(got_h.data(), d_out_hmma, got_h.size() * sizeof(float), cudaMemcpyDeviceToHost));
         CK_CUDA(cudaMemcpy(got_b.data(), d_out_base, got_b.size() * sizeof(float), cudaMemcpyDeviceToHost));
+        // BM-R31: HY4_TC_DUMP=<file> appends every case's HMMA latent output (raw FP32 bytes), so two runs (STRATA_HY4_FLASH_MLA70_ROWB=0 / 1)
+        // can be byte-compared (fc /b a.bin b.bin)
+        if (const char* dump = std::getenv("HY4_TC_DUMP")) {
+            if (FILE* f = std::fopen(dump, "ab")) {
+                std::fwrite(got_h.data(), sizeof(float), got_h.size(), f);
+                std::fclose(f);
+            }
+        }
         ErrStats es = compare_vecs(got_h, got_b);
         const bool pass = (es.max_abs < 1e-3 && es.cosine >= 0.9999);
         if (!pass) all_ok = false;
