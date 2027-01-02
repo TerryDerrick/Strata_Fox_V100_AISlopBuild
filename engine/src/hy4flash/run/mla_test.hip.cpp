@@ -1,5 +1,8 @@
 // mla_test.hip.cpp - unit tests + timings for mla_attn.hip.cpp (Hy4-Flash MLA attention, HIP / CUDA)
-// usage: mla_test [--model <Hy4-Flash-SQ-64.strata>] [--perf] [--noreal] [--layers 5,2]
+// usage: mla_test [--model <Hy4-Flash-SQ-64.strata>] [--perf] [--noreal] [--layers 5,2] [--sm70-ab]
+//   --sm70-ab (BM-V6): the native sm_70 attention kernels (g_mla_sm70_native = 1) against the default ones on the same data, FP16 and Q8 KV, with timings
+//   (needs a compute-capability 7.0 GPU; elsewhere both runs take the default kernels and the check is trivially identical).  HY4_SM70_NATIVE=1 in the
+//   environment makes every other test of this program (the double-precision reference checks) run on the native kernels.
 #include "hy4_gpu.h"
 
 #include <algorithm>
@@ -481,16 +484,94 @@ static void perf_case(const PerfCfg& pc, bool check_vs_simple) {
     }
 }
 
+// ---- BM-V6: native sm_70 kernels vs the default ones, same inputs (no reference: both are checked against the reference by the normal tests) ----
+struct AbCfg { int NH, M, Tk, mode; bool q8; const char* name; };
+static bool sm70_ab_case(const AbCfg& pc) {
+    const int NH = pc.NH, M = pc.M, Tk = pc.Tk;
+    std::mt19937_64 rng(777 + Tk + M);
+    std::uniform_real_distribution<float> ud(-1.f, 1.f);
+    const int ring = pc.mode == MLA_WINDOW ? 512 + 2048 : 0;
+    const int slots = ring ? ring : (Tk + 15) / 16 * 16;
+    const size_t cbytes = mla_cache_bytes(slots, pc.q8);
+    std::vector<uint8_t> cache(cbytes, 0);
+    if (pc.q8) {
+        for (int r = 0; r < slots; ++r) {
+            uint8_t* row = cache.data() + (size_t)r * MLA_ROW_Q8_BYTES;
+            for (int i = 0; i < 512; ++i) row[i] = (uint8_t)(int8_t)((int)(rng() % 255) - 127);
+            for (int g8 = 0; g8 < 8; ++g8) { uint16_t h = f2h(0.004f + 0.008f * (float)(rng() % 100) / 100.f); memcpy(row + 512 + 2 * g8, &h, 2); }
+            for (int i = 0; i < 64; ++i) { uint16_t h = f2h(ud(rng) * 1.5f); memcpy(row + 528 + 2 * i, &h, 2); }
+        }
+    } else {
+        for (size_t i = 0; i < (size_t)slots * 576; ++i) { uint16_t h = f2h(ud(rng) * 1.5f); memcpy(cache.data() + 2 * i, &h, 2); }
+    }
+    std::vector<uint16_t> qa((size_t)M * NH * 576);
+    for (auto& x : qa) x = f2h(ud(rng) * 0.5f);
+    std::vector<float> sinks(NH);
+    for (auto& x : sinks) x = ud(rng);
+    Dev<uint8_t> d_cache;
+    d_cache.up(cache);
+    Dev<uint16_t> d_qa, d_ctx((size_t)M * NH * 512);
+    d_qa.up(qa);
+    Dev<float> d_sink;
+    d_sink.up(sinks);
+    MlaAttnArgs a;
+    a.M = M; a.NH = NH; a.p0 = Tk - M; a.mode = pc.mode; a.window = 512; a.ring = ring; a.cache_slots = slots; a.scale = 0.0625f; a.kv_q8 = pc.q8;
+    Dev<int32_t> d_keys, d_nkeys;
+    if (pc.mode == MLA_LIST) {
+        const int kmax = 2048;
+        std::vector<int32_t> keys((size_t)M * kmax), nk(M, kmax);
+        for (int t = 0; t < M; ++t)
+            for (int g = 0; g < 512; ++g) {
+                const int grp = (int)(rng() % (uint64_t)((Tk - M) / 4));
+                for (int u = 0; u < 4; ++u) keys[(size_t)t * kmax + g * 4 + u] = grp * 4 + u;
+            }
+        d_keys.up(keys); d_nkeys.up(nk);
+        a.keys = d_keys.p; a.nkeys = d_nkeys.p; a.kmax = kmax;
+    }
+    const size_t wsb = mla_workspace_bytes(a);
+    Dev<uint8_t> d_ws(wsb ? wsb : 16);
+    hipStream_t s = 0;
+    g_mla_force_simple = 0;
+    auto run = [&] { mla_attend(s, (const __half*)d_qa.p, (const __half*)d_cache.p, d_sink.p, (__half*)d_ctx.p, a, d_ws.p, d_ws.n); };
+    std::vector<uint16_t> c_def, c_nat;
+    const int reps = M >= 64 ? 5 : 50;
+    g_mla_sm70_native = 0;
+    const double ms_def = time_ms(reps, run);
+    run();
+    CK(hipDeviceSynchronize());
+    d_ctx.down(c_def);
+    g_mla_sm70_native = 1;
+    const double ms_nat = time_ms(reps, run);
+    run();
+    CK(hipDeviceSynchronize());
+    d_ctx.down(c_nat);
+    g_mla_sm70_native = -1;
+    double mx = 0, me = 0;
+    size_t nbits = 0;
+    for (size_t i = 0; i < c_def.size(); ++i) {
+        const double x = h2f(c_def[i]), y = h2f(c_nat[i]);
+        mx = std::max(mx, std::fabs(x));
+        me = std::max(me, std::fabs(x - y));
+        nbits += c_def[i] != c_nat[i];
+    }
+    const double rel = me / std::max(mx, 1e-30);
+    const bool ok = std::isfinite(rel) && rel < 3e-3;
+    printf("  AB %-24s %s NH=%2d M=%4d Tk=%6d  default %.3f ms  native %.3f ms  (%.2fx)  max|ctx|=%.4f max_diff=%.3e rel=%.3e  differing halves %zu/%zu  %s\n", pc.name,
+           pc.q8 ? "q8  " : "fp16", NH, M, Tk, ms_def, ms_nat, ms_def / std::max(ms_nat, 1e-9), mx, me, rel, nbits, c_def.size(), ok ? "PASS" : "FAIL");
+    return ok;
+}
+
 int main(int argc, char** argv) {
     std::string model;
     bool perf = false, noref_real = false;
     std::vector<int> layers = {5, 2};
-    bool quick = false;
+    bool quick = false, sm70_ab = false;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--model" && i + 1 < argc) model = argv[++i];
         else if (a == "--perf") perf = true;
         else if (a == "--quick") quick = true;
+        else if (a == "--sm70-ab") sm70_ab = true;
         else if (a == "--noreal") noref_real = true;
         else if (a == "--layers" && i + 1 < argc) { layers.clear(); std::string s = argv[++i]; size_t p = 0; while (p < s.size()) { size_t q = s.find(',', p); layers.push_back(atoi(s.substr(p, q - p).c_str())); if (q == std::string::npos) break; p = q + 1; } }
     }
@@ -498,6 +579,26 @@ int main(int argc, char** argv) {
     CK(hipGetDeviceProperties(&prop, 0));
     printf("device %s %s CUs=%d\n", prop.name, gpu_arch(prop), prop.multiProcessorCount);
     int fails = 0;
+    if (sm70_ab) {
+        printf("== BM-V6 sm70 native vs default (HY4_SM70_NATIVE) ==\n");
+        if (!(prop.major == 7 && prop.minor == 0)) printf("  note: not a compute-capability 7.0 GPU, both runs take the default kernels\n");
+        const AbCfg ab[] = {
+            {32, 1, 4096, MLA_CAUSAL, false, "decode causal"},
+            {32, 1, 32768, MLA_CAUSAL, false, "decode causal 32K"},
+            {64, 1, 8192, MLA_WINDOW, false, "decode window"},
+            {32, 1, 32768, MLA_LIST, false, "decode list 2048"},
+            {32, 8, 8192, MLA_CAUSAL, false, "verify M=8"},
+            {32, 16, 32768, MLA_LIST, false, "verify M=16 list"},
+            {32, 1, 32768, MLA_CAUSAL, true, "decode causal 32K"},
+            {32, 8, 32768, MLA_LIST, true, "verify M=8 list"},
+            {32, 256, 3000, MLA_CAUSAL, false, "prefill chunk 256"},
+            {32, 2048, 8192, MLA_CAUSAL, false, "prefill 2048 @8K"},
+            {64, 2048, 8192, MLA_WINDOW, false, "prefill window 2048"},
+        };
+        for (auto& c : ab) fails += !sm70_ab_case(c);
+        printf("%s (fails=%d)\n", fails ? "SOME TESTS FAILED" : "ALL PASSED", fails);
+        return fails ? 1 : 0;
+    }
     std::mt19937_64 rng(1234);
     const double TOL = 2e-3;
     for (int simple = 1; simple >= 0; --simple) {
