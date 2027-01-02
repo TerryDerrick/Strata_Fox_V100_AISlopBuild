@@ -3,7 +3,7 @@
 // The GPU computes one output row with a warp: lane l holds 8 consecutive weights (l * 8 .. l * 8 + 7) of every 256-weight superblock, accumulates
 //     s = 0; for j in 0..7: s = fma(q_j, x_j, s);   acc = fma(eff, s, acc)       (eff = D * (scale_byte[l / 8] / 255))
 // over the superblocks, and the 32 lane sums are added by the butterfly  for o in 16, 8, 4, 2, 1: v[l] += v[l ^ o].
-// This file does the same arithmetic with the 32 lanes as SIMD lanes (AVX2 + FMA; a scalar fmaf fallback), so a slab computed here equals the GPU's result
+// This file does the same arithmetic with the 32 lanes as SIMD lanes (AVX2 + FMA in ling32_cpu_expert_avx2.cpp, picked at run time by CPUID; a scalar fmaf fallback), so a slab computed here equals the GPU's result
 // bit for bit and the greedy tokens stay identical when the CPU takes part (tested against the kernels in tests/ling32/ling32_cpu_expert_test.cu).
 #pragma once
 
@@ -18,5 +18,17 @@ void sk_transpose_x(const float* x, int K, float* xT);
 
 // out[r] for rows r0 .. r1 - 1 of the S_K matrix at W (row r at W + r * nsb * superblock bytes), code 4 / 5 / 6 / 8, against the activation xT (nsb * 256 values).
 void sk_rows_exact(const uint8_t* W, int code, int nsb, int r0, int r1, const float* xT, float* out);
+
+// The kernels behind sk_rows_exact, for the tests and A/B runs (all bit-identical): Scalar = the fmaf loop (every CPU), Avx2Ref = AVX2 with the scalar unpack, Avx2Fast = AVX2 with the
+// vector unpack (codes 4 / 5 / 6; code 8 takes Avx2Ref), Auto = Avx2Fast when the CPU runs it, else Scalar.  Returns false (out untouched) when an AVX2 kernel was asked for and the
+// build or the CPU lacks it.
+enum class CpuSkKernel { Auto, Scalar, Avx2Ref, Avx2Fast };
+bool sk_rows_kernel(CpuSkKernel k, const uint8_t* W, int code, int nsb, int r0, int r1, const float* xT, float* out);
+// true when the AVX2 kernels were compiled in (ling32_cpu_expert_avx2.cpp) AND this CPU + OS run AVX2 / FMA / F16C (CPUID + XGETBV)
+bool sk_cpu_has_avx2();
+
+// ling32_cpu_expert_avx2.cpp (internal): false when the file was built without AVX2
+bool sk_rows_avx2_compiled();
+bool sk_rows_avx2(const uint8_t* W, int code, int nsb, int r0, int r1, const float* xT, float* out, bool fast);
 
 }  // namespace strata::ling32

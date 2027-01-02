@@ -66,12 +66,24 @@ add_library(ling32_core STATIC
   ling32_file.cpp
   ling32_selfcheck.cpp
   ling32_cpu_expert.cpp
+  ling32_cpu_expert_avx2.cpp
   ling32_vision.cpp)
 target_include_directories(ling32_core PUBLIC ${engine_root}/include ${_zstd_inc})
 target_link_libraries(ling32_core PUBLIC ${_zstd_link} Threads::Threads)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND NOT MSVC)
   set_source_files_properties(${engine_root}/src/quant/sk_codecs.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
-  set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/ling32_cpu_expert.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c;-ffp-contract=off")
+  # the CPU expert kernels (BM-V1b): only the AVX2 file gets the wide flags; the baseline file (scalar kernel, CPUID dispatch) must run on any x86-64
+  set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/ling32_cpu_expert.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+  set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/ling32_cpu_expert_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c;-ffp-contract=off")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND MSVC)
+  # BM-V1b: MSVC used to get no flag at all, and the guard needed __FMA__ (which MSVC never defines), so --cpu-coexec ran the scalar loop on Windows.  /arch:AVX2 on the AVX2
+  # file only (it defines __AVX2__; FMA / F16C intrinsics need no flag); /fp:precise spelled out because the bit-identity needs NO contraction (MSVC contracts only under
+  # /fp:contract or /fp:fast); clang-cl / icx default to contraction, hence -ffp-contract=off for them
+  if(CMAKE_CXX_COMPILER_ID MATCHES "^(Clang|IntelLLVM)$")
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/ling32_cpu_expert_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2;/clang:-mfma;/clang:-mf16c;/clang:-ffp-contract=off")
+  else()
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/ling32_cpu_expert_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2;/fp:precise")
+  endif()
 endif()
 
 add_executable(strata-ling32 ling32_main.cpp)
@@ -104,6 +116,7 @@ target_link_libraries(ling32_vision_cpu_test PRIVATE ling32_core)
 target_include_directories(ling32_vision_cpu_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 ling32_cpu_test(ling32_tier_planner_test ${_fixture})
+ling32_cpu_test(ling32_cpu_expert_simd_test)   # BM-V1b: the scalar / AVX2-ref / AVX2-fast CPU expert kernels against each other, bit for bit (no GPU)
 if(Python3_FOUND)
   set_tests_properties(ling32_reader_test ling32_tier_planner_test PROPERTIES FIXTURES_REQUIRED ling32_fixture)
   set_tests_properties(ling32_codec_test PROPERTIES FIXTURES_REQUIRED "ling32_fixture;ling32_codec_vectors")
@@ -242,6 +255,9 @@ elseif(LING32_CUDA OR LING32_HIP)
   add_executable(ling32_bench ${_tests_dir}/ling32_bench.cu)
   target_link_libraries(ling32_bench PRIVATE ling32_gpu)
   set_target_properties(ling32_bench PROPERTIES CUDA_RUNTIME_LIBRARY Shared)
+  add_executable(ling32_v3_test ${_tests_dir}/ling32_v3_test.cu)   # BM-V3: the sm_70 tile (STRATA_L32_V3) against the default sm_70 path (bit for bit) and float64; no model; run on the V100
+  target_link_libraries(ling32_v3_test PRIVATE ling32_gpu)
+  set_target_properties(ling32_v3_test PROPERTIES CUDA_RUNTIME_LIBRARY Shared)
   add_executable(ling32_moebw ${_tests_dir}/ling32_moebw.cu)   # routed-expert decode GEMV bandwidth lab (rotating cold expert sets, kernel variants)
   target_link_libraries(ling32_moebw PRIVATE ling32_gpu)
   set_target_properties(ling32_moebw PROPERTIES CUDA_RUNTIME_LIBRARY Shared)

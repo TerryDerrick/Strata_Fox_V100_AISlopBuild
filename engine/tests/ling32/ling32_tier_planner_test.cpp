@@ -166,6 +166,46 @@ int main(int argc, char** argv) {
             CHECK(p.ok && p.vram_ranks >= last);
             last = p.vram_ranks;
         }
+        // BM-S5d: a V100 32 GB in a 128 GB Windows PC (about 120 GiB free).  Pin cap min(120 - 8, 64 - 0.5) = 63.5 GiB; without the switch main cuts the RAM budget to it.  The pool layout keeps
+        // EVERY expert in RAM (the card pool is a cache), so tier B needs the whole Section 4 (73 GiB here, 75 GiB for the real pack) in the RAM tier.
+        CHECK(windows_pin_cap(120 * GiB, 128 * GiB) == 63 * GiB + 512 * MiB);
+        CHECK(windows_pin_cap(12 * GiB, 192 * GiB) == 4 * GiB);
+        CHECK(windows_pin_cap(6 * GiB, 64 * GiB) == 0);
+        CHECK(windows_pageable_cap(120 * GiB) == 112 * GiB);
+        CHECK(windows_pageable_cap(7 * GiB) == 0);
+        hw.vram_bytes = 32 * GiB; hw.ram_bytes = 120 * GiB;
+        rq = TierRequestOpts{};
+        rq.ram_budget = windows_pin_cap(120 * GiB, 128 * GiB);   // the old rule: the pin cap is the whole budget, the experts beyond it spill to the SSD
+        TierPlan c0 = plan_tier(hw, rq, rt, sz);
+        std::printf("pin cap as budget: %s\n", c0.describe().c_str());
+        CHECK(c0.ok && c0.mode == TierMode::C && c0.ssd_bytes > 0 && c0.ram_pageable_bytes == 0 && c0.ram_pin_cap == 0);
+        // the same PC with STRATA_L32_PAGEABLE_TAIL=1: budget = free - 8 GiB, pin cap 63.5: tier B, pinned front + pageable tail, no SSD
+        rq.ram_budget = windows_pageable_cap(120 * GiB);
+        rq.pin_cap = windows_pin_cap(120 * GiB, 128 * GiB);
+        TierPlan b1 = plan_tier(hw, rq, rt, sz);
+        std::printf("pageable tail:     %s\n", b1.describe().c_str());
+        CHECK(b1.ok && b1.mode == TierMode::B && b1.ssd_bytes == 0 && b1.ring_slots == 0);
+        CHECK(b1.ram_pin_cap == rq.pin_cap - b1.host_fixed);
+        CHECK(b1.ram_pageable_bytes > 0 && b1.ram_pageable_bytes + b1.ram_pin_cap == b1.ram_prefix_bytes);
+        CHECK(b1.describe().find("pageable tail") != std::string::npos && !b1.notes.empty());
+        // the pageable tail does not change anything else of the plan: the same plan as a plain 48 GiB budget, fields for fields
+        TierRequestOpts rq0 = rq;
+        rq0.pin_cap = 0;
+        TierPlan b0 = plan_tier(hw, rq0, rt, sz);
+        CHECK(b0.mode == b1.mode && b0.dyn_slots == b1.dyn_slots && b0.vram_ranks == b1.vram_ranks && b0.ram_prefix_bytes == b1.ram_prefix_bytes && b0.ram_pageable_bytes == 0 && b0.ram_pin_cap == 0);
+        CHECK(b0.describe().find("pageable") == std::string::npos);   // no cap: the log line is the old one
+        // a pin cap above the tier: nothing pageable, the old log line
+        rq.pin_cap = 200 * GiB;
+        TierPlan b2 = plan_tier(hw, rq, rt, sz);
+        CHECK(b2.ok && b2.mode == TierMode::B && b2.ram_pageable_bytes == 0 && b2.describe() == b0.describe());
+        // tier C with a cap: the ring is pinned too, so the front is the cap minus host_fixed and the ring
+        hw.vram_bytes = 8 * GiB;
+        rq.ram_budget = 40 * GiB;
+        rq.pin_cap = 20 * GiB;
+        TierPlan c1 = plan_tier(hw, rq, rt, sz);
+        std::printf("tier C + tail:     %s\n", c1.describe().c_str());
+        CHECK(c1.ok && c1.mode == TierMode::C && c1.ring_bytes > 0);
+        CHECK(c1.ram_pin_cap == 20 * GiB - c1.host_fixed - c1.ring_bytes && c1.ram_pageable_bytes + c1.ram_pin_cap == c1.ram_prefix_bytes);
     }
     if (argc > 1) {   // the fixture's real Section 3
         Ling32File f;

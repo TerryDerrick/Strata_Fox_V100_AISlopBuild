@@ -29,8 +29,11 @@ using strata::nemochonk::iq::kvalues_mxfp4x2;
 
 constexpr float kIq1Delta = 0.125f;
 
+// BM-V1b: MSVC /arch:AVX2 defines __AVX2__ but never __F16C__ (nor __FMA__), so the Windows build took the bit-twiddling fallback below for every FP16 scale.  F16C is
+// implied by the AVX2 level (detect_x86_simd checks CPUID F16C before it returns Avx2) and MSVC compiles the intrinsic without a flag.  Bit-identical: both conversions are
+// exact for every finite half (the fallback's subnormal branch is mant * 2^-24, exact in float) and for +-inf; only a signalling-NaN scale would come out quieted by vcvtph2ps.
 inline float fp16_to_f32_fast(uint16_t h) noexcept {
-#if defined(__F16C__)
+#if defined(__F16C__) || defined(_MSC_VER)
     return _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128(static_cast<int>(h))));
 #else
     const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;

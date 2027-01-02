@@ -631,7 +631,8 @@ struct ExpertStore::Impl {
 #else
         if (rp) {
             const std::vector<uint64_t> cuts = warm_cuts();
-            host = host_region(rp, "the warm prefix in RAM", &cuts, 0, host_pinned_bytes, host_pageable, err);
+            // BM-S5d: a pageable-tail plan (STRATA_L32_PAGEABLE_TAIL=1) gives the pin cap: no doomed cudaHostAlloc of the whole tier, the registration starts at the cap
+            host = host_region(rp, "the warm prefix in RAM", &cuts, 0, host_pinned_bytes, host_pageable, err, plan.ram_pageable_bytes ? plan.ram_pin_cap : 0);
             if (!host) return false;
         }
 #endif
@@ -991,7 +992,9 @@ struct ExpertStore::Impl {
     // commit limit is RAM + page file): above that cudaHostAlloc fails with "out of memory" (measured: 34 GiB on a 63 GB PC).  Then the region is ordinary pages (VirtualAlloc / aligned malloc) and the largest
     // front part the system accepts is registered with cudaHostRegister, as ONE range cut at `cuts` (slab ends) or a multiple of `unit`, so that no copy straddles the border; the rest stays unpinned (copies from it
     // are staged by the driver: slower, still correct).  One log line says what happened.  Returns null only when even ordinary pages cannot be had.
-    uint8_t* host_region(uint64_t bytes, const char* what, const std::vector<uint64_t>* cuts, uint64_t unit, uint64_t& pinned, bool& pageable, std::string& err) {
+    // pin_hint (BM-S5d, a pageable-tail plan): the planner already knows the driver pins at most this much, so the region goes straight to ordinary pages and the registration starts at the hint
+    // (instead of a cudaHostAlloc of the whole region that fails, then registrations stepping down from the whole size: each try page-locks tens of GiB before it is refused).
+    uint8_t* host_region(uint64_t bytes, const char* what, const std::vector<uint64_t>* cuts, uint64_t unit, uint64_t& pinned, bool& pageable, std::string& err, uint64_t pin_hint = 0) {
         constexpr uint64_t kGiBh = 1ull << 30;
         // test hooks (fixtures are far below the real limits): STRATA_L32_PIN_FAIL=1 refuses the cudaHostAlloc, STRATA_L32_PIN_LIMIT_MIB=N refuses every registration above N MiB
         const bool force_fail = [] { const char* e = std::getenv("STRATA_L32_PIN_FAIL"); return e && e[0] == '1'; }();
@@ -999,11 +1002,12 @@ struct ExpertStore::Impl {
         const uint64_t min_pin = (force_fail || limit_mib) ? (1ull << 20) : kGiBh;
         void* p = nullptr;
         l32::trace("tier store: cudaHostAlloc %.2f GiB for %s", bytes / double(kGiBh), what);
-        const cudaError_t e = force_fail ? cudaErrorMemoryAllocation : cudaHostAlloc(&p, static_cast<size_t>(bytes), cudaHostAllocPortable);
+        const bool hinted = pin_hint > 0 && pin_hint < bytes;
+        const cudaError_t e = (force_fail || hinted) ? cudaErrorMemoryAllocation : cudaHostAlloc(&p, static_cast<size_t>(bytes), cudaHostAllocPortable);
         l32::trace("tier store: cudaHostAlloc for %s %s", what, e == cudaSuccess ? "succeeded" : "refused");
         if (e == cudaSuccess) { pinned = bytes; pageable = false; return static_cast<uint8_t*>(p); }
         (void)cudaGetLastError();
-        const std::string why = cudaGetErrorString(e);
+        const std::string why = hinted ? std::string("the plan's pin cap, STRATA_L32_PAGEABLE_TAIL") : std::string(cudaGetErrorString(e));
 #if defined(_WIN32)
         p = VirtualAlloc(nullptr, static_cast<SIZE_T>(bytes), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 #else
@@ -1015,7 +1019,7 @@ struct ExpertStore::Impl {
         }
         pageable = true;
         pinned = 0;
-        uint64_t cand = bytes;
+        uint64_t cand = hinted ? pin_hint : bytes;
         for (int tries = 0; tries < 24 && cand >= min_pin; ++tries) {
             uint64_t c = cand;
             if (cuts) {

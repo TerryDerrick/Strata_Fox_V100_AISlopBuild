@@ -177,6 +177,7 @@ struct RunOpts {
     bool fast_jobs = false;             // --fast-jobs: jobs mode with last-position logits only (speed and identity runs)
     std::string tier = "auto";
     double vram_budget_gib = 0, ram_budget_gib = 0, hw_vram_gib = 0, hw_ram_gib = 0;
+    double pin_cap_gib = 0;   // BM-S5d: the pin cap of a pageable-tail plan (set by main on Windows with STRATA_L32_PAGEABLE_TAIL=1; --plan --hw-pin-gib N for a dry run)
     int tier_pool = -1;                 // --tier-pool on|off|auto: one preloaded LRU pool on the card instead of a static hot prefix + a small pool (auto: cards up to 30 GiB)
     bool turbo_ssd = false, prefetch = true, miss_stage = true, miss_explicit = false, plan_table = false, plan_only = false;   // miss_stage: misses are DMA-copied into a card slot (measured 3x faster than reading them in place)
     int prefetch_width = -1, io_qd = 16, prefill_budget = 192;
@@ -377,6 +378,7 @@ TierRequestOpts make_request(const RunOpts& o) {
     rq.tier = o.tier == "vram" ? TierRequest::Vram : o.tier == "hybrid" ? TierRequest::Hybrid : o.tier == "nvme" ? TierRequest::Nvme : TierRequest::Auto;
     rq.vram_budget = static_cast<uint64_t>(o.vram_budget_gib * kGiB);
     rq.ram_budget = static_cast<uint64_t>(o.ram_budget_gib * kGiB);
+    rq.pin_cap = static_cast<uint64_t>(o.pin_cap_gib * kGiB);
     rq.turbo_ssd = o.turbo_ssd;
     rq.prefetch = o.prefetch;
     rq.prefetch_width = o.prefetch_width;
@@ -809,6 +811,10 @@ int cmd_run(const RunOpts& o_in) {
             std::printf("Windows integrated GPU: GPU allocation cap probed %.1f GiB (device + pinned host draw from it): card budget %.1f GiB, RAM tier budget %.1f GiB (registered pages, 8 GiB of RAM stay free)\n", cap / double(kGiBu), plan_vram / double(kGiBu), plan_ram / double(kGiBu));
         }
         uint64_t win_pin_cap = 0;   // Windows with a discrete card: how much RAM the planner may give the pinned RAM tier
+        uint64_t win_pageable_cap = 0;   // BM-S5d: the same without the half-RAM term (free RAM - 8 GiB): the ceiling of a pinned front + pageable tail
+        // STRATA_L32_PAGEABLE_TAIL=1 (BM-S5d, default off): above the pin cap the RAM tier goes on as ordinary pages (a pinned front + a pageable tail, copies from the tail staged by the driver) instead of
+        // the remainder going to the SSD tier.  For 64 - 128 GB PCs, where half the RAM does not hold the experts the card does not: tier B with a staged tail instead of tier C (the SSD at a few GB/s).
+        const bool pageable_tail = [] { const char* e = std::getenv("STRATA_L32_PAGEABLE_TAIL"); return e && e[0] == '1'; }();
 #if defined(_WIN32)
         RunOpts plan_opts = o;   // the options of the first plan (the RAM budget cut to the pin cap below): the replan after --mtp-auto dropped the sidecar starts from this copy, not from the plain options
         if (!win_igpu && o.tier != "vram") {
@@ -819,11 +825,11 @@ int cmd_run(const RunOpts& o_in) {
             MEMORYSTATUSEX ms;
             ms.dwLength = sizeof ms;
             if (GlobalMemoryStatusEx(&ms)) {
-                constexpr uint64_t kGiBu = 1ull << 30;
-                const uint64_t freeb = ms.ullAvailPhys > 8 * kGiBu ? ms.ullAvailPhys - 8 * kGiBu : 0;
-                const uint64_t half = ms.ullTotalPhys / 2 > kGiBu / 2 ? ms.ullTotalPhys / 2 - kGiBu / 2 : 0;
-                win_pin_cap = std::min<uint64_t>(freeb, half);
+                win_pin_cap = windows_pin_cap(ms.ullAvailPhys, ms.ullTotalPhys);   // min(free - 8 GiB, RAM / 2 - 0.5 GiB) (ling32_tier_planner.hpp)
+                win_pageable_cap = windows_pageable_cap(ms.ullAvailPhys);
             }
+            // STRATA_L32_WIN_PIN_CAP_GIB=N (BM-S5d test hook): take N GiB as the pin cap, to rehearse a 64 / 96 / 128 GB PC on a bigger one (with --ram-budget-gib for its free RAM)
+            if (const char* e = std::getenv("STRATA_L32_WIN_PIN_CAP_GIB"); e && e[0] && std::atof(e) > 0) win_pin_cap = static_cast<uint64_t>(std::atof(e) * double(1ull << 30));
         }
 #endif
         if (!o.map_experts && (!integrated || asked || (win_igpu && o.tier != "vram"))) {
@@ -832,7 +838,12 @@ int cmd_run(const RunOpts& o_in) {
             RunOpts plan_opts = o;
 #endif
             if (win_igpu && o.tier != "vram" && o.ram_budget_gib <= 0 && win_ram_budget > 0) plan_opts.ram_budget_gib = win_ram_budget / double(1ull << 30);
-            if (win_pin_cap > 0) {
+            if (win_pin_cap > 0 && pageable_tail) {   // BM-S5d: the budget is the free RAM (pinned front + pageable tail); the planner splits the tier at the pin cap
+                const double cap_gib = std::max(win_pin_cap, win_pageable_cap) / double(1ull << 30);
+                if (plan_opts.ram_budget_gib <= 0 || plan_opts.ram_budget_gib > cap_gib) plan_opts.ram_budget_gib = cap_gib;
+                plan_opts.pin_cap_gib = win_pin_cap / double(1ull << 30);
+                std::printf("Windows: STRATA_L32_PAGEABLE_TAIL=1: the RAM tier is planned within %.1f GiB, of it at most %.1f GiB pinned (the rest ordinary pages)\n", plan_opts.ram_budget_gib, plan_opts.pin_cap_gib);
+            } else if (win_pin_cap > 0) {
                 const double cap_gib = win_pin_cap / double(1ull << 30);
                 if (plan_opts.ram_budget_gib <= 0 || plan_opts.ram_budget_gib > cap_gib) {
                     if (plan_opts.ram_budget_gib > cap_gib) std::printf("Windows: --ram-budget-gib %.1f is above what the GPU driver can pin here; the RAM tier is planned at %.1f GiB\n", plan_opts.ram_budget_gib, cap_gib);
@@ -1774,6 +1785,7 @@ int main(int argc, char** argv) {
         else if (a == "--tier") o.tier = nx();
         else if (a == "--vram-budget-gib") o.vram_budget_gib = std::atof(nx().c_str());
         else if (a == "--ram-budget-gib") o.ram_budget_gib = std::atof(nx().c_str());
+        else if (a == "--hw-pin-gib") o.pin_cap_gib = std::atof(nx().c_str());   // --plan dry run of a pageable-tail plan (BM-S5d)
         else if (a == "--turbo-ssd") o.turbo_ssd = true;
         else if (a == "--turbo-ssd-threshold") o.turbo_threshold = static_cast<float>(std::atof(nx().c_str()));
         else if (a == "--prefetch") o.prefetch = nx() != "off";

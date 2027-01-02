@@ -104,7 +104,23 @@ struct TierRequestOpts {
     uint64_t mtp_expert_bytes = 0; // of it: Section 4 (the 512 experts), which the store serves as pool slots (mtp_in_pool) instead of keeping them on the card
     bool mtp_in_pool = false;
     int pool = -1;                 // --tier-pool on|off|auto (-1): the card holds ONE LRU pool of expert slots, preloaded with the best-ranked experts, instead of a static hot prefix + a small pool (auto: cards up to 30 GiB)
+    uint64_t pin_cap = 0;          // BM-S5d: what the GPU driver page-locks for this process (Windows with a discrete card: windows_pin_cap below); 0 = no cap known / the budget is already cut to it.
+                                   // With a cap, ram_budget may exceed it: the RAM tier is then a pinned front of at most pin_cap (minus host_fixed and the ring) plus a PAGEABLE tail (ram_pageable_bytes)
 };
+
+// BM-S5d: the Windows RAM figures of ling32_main.cpp in one place (and under test).  The driver page-locks at most about half of the system RAM (15.3 GiB pinned fine of 31.6 GiB on the Strix, 15.8 GiB
+// stalls; a 34 GiB cudaHostAlloc failed on a 63 GB PC), and 8 GiB of RAM stay free for Windows: the pin cap is min(free - 8 GiB, RAM / 2 - 0.5 GiB).  The pageable ceiling drops the half-RAM term: ordinary
+// pages are limited by the free RAM only (commit limit = RAM + page file, and the 8 GiB floor keeps the box from paging).
+inline uint64_t windows_pin_cap(uint64_t avail_phys, uint64_t total_phys) {
+    constexpr uint64_t kG = 1ull << 30;
+    const uint64_t freeb = avail_phys > 8 * kG ? avail_phys - 8 * kG : 0;
+    const uint64_t half = total_phys / 2 > kG / 2 ? total_phys / 2 - kG / 2 : 0;
+    return freeb < half ? freeb : half;
+}
+inline uint64_t windows_pageable_cap(uint64_t avail_phys) {
+    constexpr uint64_t kG = 1ull << 30;
+    return avail_phys > 8 * kG ? avail_phys - 8 * kG : 0;
+}
 
 // what the engine itself needs on the card besides the expert slabs
 struct TierSizes {
@@ -140,6 +156,8 @@ struct TierPlan {
     uint64_t ring_bytes = 0;
     uint64_t vram_fixed = 0, vram_total_planned = 0, host_fixed = 0, ram_total_planned = 0;
     uint64_t vram_budget = 0, ram_budget = 0;
+    uint64_t ram_pin_cap = 0;            // BM-S5d: the pinned part the store may register (host_fixed and the ring taken off); 0 = no cap, the whole RAM tier is pinned
+    uint64_t ram_pageable_bytes = 0;     // BM-S5d: the tail of the RAM tier above ram_pin_cap: ordinary pages, copies staged by the driver (0 without a cap)
 
     std::string describe() const {
         char b[1400];
@@ -149,9 +167,23 @@ struct TierPlan {
                       ram_prefix_bytes / 1073741824.0, ring_slots ? (std::string(", ring ") + std::to_string(ring_slots) + " slots").c_str() : "", ssd_bytes / 1073741824.0,
                       turbo_ssd ? ", TURBO-SSD" : "", vram_total_planned / 1073741824.0, vram_budget / 1073741824.0, vram_fixed / 1073741824.0, ram_total_planned / 1073741824.0,
                       ram_budget / 1073741824.0, ok ? "" : " [NOT FEASIBLE]");
-        return b;
+        if (!ram_pageable_bytes) return b;
+        char t[200];
+        std::snprintf(t, sizeof t, "; RAM tier %.2f GiB pinned + %.2f GiB pageable tail (BM-S5d)", (ram_prefix_bytes - ram_pageable_bytes) / 1073741824.0, ram_pageable_bytes / 1073741824.0);
+        return std::string(b) + t;
     }
 };
+
+// BM-S5d: split the RAM tier of a B / C plan into the pinned front the driver gives (rq.pin_cap minus what else is pinned: host_fixed, the SSD ring) and a pageable tail
+inline void apply_pin_cap(TierPlan& p, const TierRequestOpts& rq) {
+    if (!rq.pin_cap) return;
+    const uint64_t other = p.host_fixed + p.ring_bytes;
+    p.ram_pin_cap = rq.pin_cap > other ? rq.pin_cap - other : 0;
+    p.ram_pageable_bytes = p.ram_prefix_bytes > p.ram_pin_cap ? p.ram_prefix_bytes - p.ram_pin_cap : 0;
+    if (p.ram_pageable_bytes)
+        p.notes.push_back("the RAM tier is larger than what the GPU driver pins: the front " + std::to_string(p.ram_pin_cap >> 20) + " MiB is pinned, the tail " + std::to_string(p.ram_pageable_bytes >> 20) +
+                          " MiB is ordinary pages (copies staged by the driver: slower than pinned, faster than the SSD)");
+}
 
 inline TierPlan plan_tier(const TierHardware& hw, const TierRequestOpts& rq, const RankTable& rt, const TierSizes& sz) {
     constexpr uint64_t GiB = 1ull << 30, MiB = 1ull << 20;
@@ -264,6 +296,7 @@ inline TierPlan plan_tier(const TierHardware& hw, const TierRequestOpts& rq, con
         p.ring_slots = 0;
         p.ram_total_planned = p.host_fixed + rest;
         p.ok = true;
+        apply_pin_cap(p, rq);
         return p;
     }
     // Mode C
@@ -282,6 +315,7 @@ inline TierPlan plan_tier(const TierHardware& hw, const TierRequestOpts& rq, con
     p.ram_total_planned = p.host_fixed + p.ring_bytes + p.ram_prefix_bytes;
     p.ok = true;
     if (p.ssd_bytes == 0) p.notes.push_back("everything fits the card and the RAM: Mode C degenerates to Mode B (no SSD reads)");
+    apply_pin_cap(p, rq);
     return p;
 }
 

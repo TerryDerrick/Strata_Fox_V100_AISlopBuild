@@ -5,7 +5,11 @@
 #include "glimmer_cpu_ffn.hpp"
 #include "nc_iq_tables.hpp"
 
-#if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512VL__) && defined(__AVX512DQ__) && defined(__AVX512VNNI__)
+// BM-V1b: MSVC /arch:AVX512 defines __AVX512F/BW/VL/DQ__ but never __AVX512VNNI__ (no /arch level names VNNI; cl 19.44 checked), so on MSVC this whole file compiled to the
+// `return false` stubs at the bottom and an AVX-512 CPU ran the AVX2 kernels.  MSVC compiles the VNNI intrinsics without a flag, and nothing here runs unless
+// detect_x86_simd saw AVX512VNNI in CPUID, so _MSC_VER stands in for the macro.  The AVX-512 kernels are NOT bit-identical to the AVX2 ones (other accumulation widths), so
+// the Windows default stays AVX2: resolve_simd caps Auto at Avx2 on MSVC unless STRATA_GLIMMER_CPU_SIMD=avx512 (glimmer_cpu_ffn_base.cpp).
+#if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512VL__) && defined(__AVX512DQ__) && (defined(__AVX512VNNI__) || defined(_MSC_VER))
 
 #include <immintrin.h>
 #include <algorithm>
