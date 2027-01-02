@@ -230,3 +230,7 @@ BR L31: 218 219 250 251 222 223 254 255
 - The pair geometry is GONE. mla_exp_attn70k_kernel: kEWarps=4 warps, warp w owns 16 WHOLE tokens x full 192 dims x all keys, staged/read back once at the same site (the failure mode of relabel attempts 1-3 is structurally impossible now). Gate: PASS 9/9 (worst 3.34e-06, fp-noise).
 - Bench x2 vs locked golden 88.5/86.7/86.2: run1 88.93/86.76/86.34, run2 88.96/86.83/86.38 -> PARITY (the native kernel is now structurally the default path for 4 warps; the pair design never covered 64 tokens/block with full-key rows anyway).
 - Standing ruling 'keep only if measurably faster': NOT faster; the native kernel stays in-tree under L32_MLA_NATIVE regardless, and no bench ever runs the pair version (deleted). Native mode is selected at v70 by the launcher; default build remains golden.
+
+## U10 - occupancy probe FAILED, register-pipelined K WON (2027-01-02)
+- Lever 1 (half-staged Q, SMALLTILE, 2 blocks/SM): PASS 9/9 but bench 140/142/147 - way slower (half-staging re-stages Q per tile; tiny tiles halve K amortization). Reverted, not committed.
+- Lever 3 (K preloaded into registers for tile j+1 during softmax/PV, symmetric with V): PASS 9/9, bench x2: 86.33/84.11/83.87 and 86.33/84.13/83.89 -> FIRST native kernel that measurably beats the golden 88.5/86.7/86.2 (~2.5%). The old worry that K-through-registers changed results was the projection race C7 fixed; the gate confirms bit-clean.
