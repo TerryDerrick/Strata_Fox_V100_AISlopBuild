@@ -224,6 +224,7 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
     static_assert(!PREFETCH || (CH * KP) % THREADS == 0 && CH * 4 == THREADS, "prefetch layout");
     uint4 pk[PPT], pv[PPT];
     float pa = 0.0f, pb = 0.0f;
+    long long prow = -1;   // BM-R1: cell t / 4's pool row, stored to S.row with the prefetched pieces (the scores mask row -1)
     auto row_of = [&](int c0, int c) -> long long {          // as S.row below; -1 past the chunk's cells
         if (c >= min(CH, n - c0)) return -1;
         const int cell = ids[c0 + c];
@@ -241,6 +242,7 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
             }
             const int c = t / 4, g = t % 4;
             const long long r = row_of(c0, c);
+            prow = r;
             pa = r >= 0 ? __half2float(__ushort_as_half(p.k_scale[r * (HD / KV_Q8_GROUP) + g])) : 0.0f;
             pb = r >= 0 ? __half2float(__ushort_as_half(p.v_scale[r * (HD / KV_Q8_GROUP) + g])) : 0.0f;
         }
@@ -258,6 +260,7 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
             }
             S.ks[t / 4][t % 4] = pa;
             S.vs[t / 4][t % 4] = pb;
+            if ((t & 3) == 0) S.row[t / 4] = prow;
             __syncthreads();
         } else {
         if (t < CH) {
@@ -417,10 +420,12 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
                 sc[3] = fmaf(tg[3], s1, sc[3]);
             }
             const int c = cb + 2 * tig;
-            S.s[gid][c] = c < nh ? sc[0] * qdown : -INFINITY;
-            S.s[gid][c + 1] = c + 1 < nh ? sc[1] * qdown : -INFINITY;
-            S.s[gid + 8][c] = c < nh ? sc[2] * qdown : -INFINITY;
-            S.s[gid + 8][c + 1] = c + 1 < nh ? sc[3] * qdown : -INFINITY;
+            // BM-R1: a cell whose page is not resident (row -1) is masked as the decode kernel masks it (it scored 0 before)
+            const bool ok0 = c < nh && S.row[c] >= 0, ok1 = c + 1 < nh && S.row[c + 1] >= 0;
+            S.s[gid][c] = ok0 ? sc[0] * qdown : -INFINITY;
+            S.s[gid][c + 1] = ok1 ? sc[1] * qdown : -INFINITY;
+            S.s[gid + 8][c] = ok0 ? sc[2] * qdown : -INFINITY;
+            S.s[gid + 8][c + 1] = ok1 ? sc[3] * qdown : -INFINITY;
         }
         __syncthreads();
         if constexpr (PREFETCH) {   // the scores are done with K: V goes over it (read after the softmax's barrier)
@@ -5106,12 +5111,18 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
         {
             constexpr int PER = CH / 8;
             const int r = t >> 3, sub = t & 7;
+            // BM-R1: a cell whose page is not resident (row -1) is masked as the decode kernel masks it; it used to score 0 (its K
+            // gathered as zeros) and take a share of the softmax.  One warp-wide ballot of the chunk's rows (lane = cell; the rows past
+            // the chunk's cells are -1 as well) instead of a per-element row test: a per-element 64-bit load and compare pushed the fp16
+            // instance over 128 registers (4 bytes of spill).  Unchanged output while every page is resident
+            static_assert(CH == 32, "the validity ballot takes one cell per lane");
+            const uint32_t vmask = __ballot_sync(0xffffffffu, S.row[rbuf][lane] >= 0) & (nh >= 32 ? 0xffffffffu : ((1u << nh) - 1u));
             float x[PER], mx = -INFINITY;
 #pragma unroll
             for (int j = 0; j < PER; ++j) {
                 const int c = sub * PER + j;
                 const float sum4 = ((S.part[0][r][c] + S.part[1][r][c]) + S.part[2][r][c]) + S.part[3][r][c];
-                x[j] = c < nh ? sum4 * qdown : -INFINITY;
+                x[j] = ((vmask >> c) & 1u) != 0u ? sum4 * qdown : -INFINITY;
                 mx = fmaxf(mx, x[j]);
             }
 #pragma unroll
