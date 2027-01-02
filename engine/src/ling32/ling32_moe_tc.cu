@@ -401,7 +401,7 @@ static void launch_moe_tc(const MoeTcWork& w, const uint8_t* sec4, const ExpertD
     }
 #else
     if constexpr ((MODE & 1) == 0) {   // BM-V3 (opt-in, sm_70): the two-term modes through ling32_volta.cuh, one weight stage, same tile widths and code classes as below
-        if (const int v3 = volta_v3_active()) {
+        if (const int v3 = volta_v3_active(s)) {
             const int tn = tn_for(P, w.n_exp);
             if (tn == 64) launch_moe_v3<DN, MODE, 64>(v3, w, sec4, desc, layer_base, slab_ptrs, P, top_k, rows, K, x, out, s);
             else if (tn == 32) launch_moe_v3<DN, MODE, 32>(v3, w, sec4, desc, layer_base, slab_ptrs, P, top_k, rows, K, x, out, s);

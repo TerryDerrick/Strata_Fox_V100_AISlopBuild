@@ -139,7 +139,12 @@ extern int g_tc_mode;   // precision of the tensor-core paths: bit 0 = three-ter
 // per 16-k MMA, like every other card); 2 = V3 with the old WMMA chain (bit-identical to 0).  -1 (the start value) = read STRATA_L32_V3 once.  Ignored on any other compute capability
 // and for tc_mode 1 / 3 (three-term split).  Tests set it directly.
 extern int g_volta_v3;
-int volta_v3_active();   // the value above as it applies to the current device (0 unless the device is cc 7.0)
+// The value above as it applies to the current device: 0 unless the device is cc 7.0 AND the BM2-6l fragment-map probe passed.  The first non-zero call on a device runs the probe
+// (ling32_wmma70_probe.cuh) on stream s and waits for it; a failure is logged once and the default sm_70 path is used.
+int volta_v3_active(cudaStream_t s = nullptr);
+int volta_v3_probe_state();   // current device: -1 not cc 7.0 (or HIP), 0 not run yet, 1 passed, 2 failed
+void volta_v3_probe_reset();  // test hook: forget the probe results (the next V3 launch probes again)
+extern int g_volta_v3_probe_fail;   // test hook: non-zero = treat the probe as failed (exercises the fallback)
 // BM2-5l: inside the V3 tile, S4_K weights are decoded with the LOP3 magic-number form (ling32_dev.cuh decode8_s4_lop3): the same fp16 bits as the default decode, proven for all 2^32
 // payload words by ling32_bm2_test.  On by default inside V3 (V3 itself is opt-in); STRATA_L32_S4_LOP3=0 turns it off (A/B).  -1 (the start value) = read the variable once; tests set it directly.
 extern int g_s4_lop3;

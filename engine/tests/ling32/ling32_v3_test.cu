@@ -82,8 +82,13 @@ int main() {
     cudaDeviceProp prop{};
     CK(cudaGetDeviceProperties(&prop, 0));
     g_volta_v3 = 1;
-    const bool volta = volta_v3_active() != 0;
-    std::printf("ling32_v3_test: %s, cc %d.%d: %s\n", prop.name, prop.major, prop.minor, volta ? "V3 tile active (STRATA_L32_V3 path)" : "not cc 7.0: the V3 tile is never taken, checking that g_volta_v3 changes nothing");
+    const bool volta = volta_v3_active() != 0;   // on cc 7.0 the first call runs the BM2-6l fragment-map probe
+    std::printf("ling32_v3_test: %s, cc %d.%d: %s\n", prop.name, prop.major, prop.minor, volta ? "V3 tile active (STRATA_L32_V3 path)" : "V3 tile not taken (not cc 7.0, or the fragment-map probe failed): checking that g_volta_v3 changes nothing");
+    {   // BM2-6l: the probe's verdict.  A failed probe turns V3 off by itself (the comparisons below would then compare the default path with itself), so on cc 7.0 it is a FAIL here.
+        const int ps = volta_v3_probe_state();
+        std::printf("  BM2-6l WMMA fragment-map probe: %s\n", ps < 0 ? "not applicable (not cc 7.0)" : ps == 1 ? "ok" : ps == 2 ? "FAILED (V3 falls back to the default sm_70 path)" : "not run");
+        if (prop.major == 7 && prop.minor == 0) check(ps == 1, "BM2-6l fragment-map probe passed on cc 7.0");
+    }
     std::printf("  BM2-5l S4 LOP3 decode inside V3: %s (STRATA_L32_S4_LOP3)\n", s4_lop3_on() ? "on" : "off");
     std::mt19937 rng(20270102);
     std::normal_distribution<float> nd(0.f, 1.f);
@@ -289,6 +294,18 @@ int main() {
             cudaFree(dW); cudaFree(dq); cudaFree(dsc); cudaFree(dx); cudaFree(dout);
         }
         g_s8p1_nr = 1;
+    }
+    if (volta) {   // BM2-6l fallback: a failed probe (forced through the test hook) must switch V3 off, once, with the log line
+        std::printf("[BM2-6l: forced probe failure -> the default sm_70 path]\n");
+        g_volta_v3_probe_fail = 1;
+        volta_v3_probe_reset();
+        g_volta_v3 = 1;
+        const int a = volta_v3_active();
+        const int b = volta_v3_active();
+        check(a == 0 && b == 0 && volta_v3_probe_state() == 2, "a failed probe turns V3 off (volta_v3_active() == 0, state 2)");
+        g_volta_v3_probe_fail = 0;
+        volta_v3_probe_reset();
+        check(volta_v3_active() == 1 && volta_v3_probe_state() == 1, "a passing probe after the reset turns it back on");
     }
     g_volta_v3 = 0;
     g_tc_mode = 0;

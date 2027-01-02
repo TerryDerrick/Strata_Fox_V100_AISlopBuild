@@ -3,6 +3,7 @@
 // Built without fast-math: the float steps are IEEE, so the FWHT and the Q8_1 quantiser reproduce the CPU functions bit for bit.
 #include "ling32_dev.cuh"
 #include "ling32_volta.cuh"
+#include "ling32_wmma70_probe.cuh"
 
 #include <cuda_fp16.h>
 #if !defined(STRATA_USE_HIP)
@@ -609,15 +610,75 @@ bool s4_lop3_on() {
 }
 
 int g_volta_v3 = -1;
-int volta_v3_active() {
+int g_volta_v3_probe_fail = 0;
+#if !defined(STRATA_USE_HIP)
+namespace {
+// BM2-6l: one warp runs the fragment-map probe of ling32_wmma70_probe.cuh; *ok_out = 1 when every map V3 relies on holds
+__global__ void volta_v3_probe_kernel(int* __restrict__ ok_out) {
+#if defined(L32_VOLTA_PATH)
+    __shared__ __align__(16) __half sm[4 * 256];
+    __shared__ __align__(16) float mf[256];
+    const bool ok = wmma70_probe_warp(static_cast<int>(threadIdx.x), sm, mf);
+    if (threadIdx.x == 0) *ok_out = ok ? 1 : 0;
+#else
+    if (threadIdx.x == 0) *ok_out = 0;
+#endif
+}
+std::atomic<int> g_v3_probe[16] = {};   // per device: 0 not run yet, 1 passed, 2 failed
+// May the V3 tile run on the current (cc 7.0) device?  The first call runs the probe on stream s and waits for it (one synchronisation, once per device).  A stream under graph
+// capture cannot synchronise: that call takes the default sm_70 path and the probe waits for a later, uncaptured call (the engine captures a shape only after running it once
+// uncaptured, so in practice the probe has run by then).  A failed probe is logged once and the default sm_70 path is used from then on.
+bool v3_probe_ok(cudaStream_t s) {
+    int dev = 0;
+    cudaGetDevice(&dev);
+    dev &= 15;
+    const int st = g_v3_probe[dev].load();
+    if (st != 0) return st == 1;
+    cudaStreamCaptureStatus cs = cudaStreamCaptureStatusNone;
+    if (cudaStreamIsCapturing(s, &cs) != cudaSuccess || cs != cudaStreamCaptureStatusNone) { cudaGetLastError(); return false; }
+    int ok = 0;
+    int* d = nullptr;
+    if (cudaMalloc(&d, sizeof(int)) == cudaSuccess) {
+        volta_v3_probe_kernel<<<1, 32, 0, s>>>(d);
+        if (cudaGetLastError() == cudaSuccess && cudaMemcpyAsync(&ok, d, sizeof(int), cudaMemcpyDeviceToHost, s) == cudaSuccess && cudaStreamSynchronize(s) == cudaSuccess) {}
+        else ok = 0;
+        cudaFree(d);
+    }
+    cudaGetLastError();
+    if (g_volta_v3_probe_fail) ok = 0;   // test hook: the fallback path
+    g_v3_probe[dev].store(ok == 1 ? 1 : 2);
+    if (ok == 1) std::fprintf(stderr, "ling32: BM-V3 sm_70 tile (STRATA_L32_V3=%d): WMMA fragment-map probe ok\n", g_volta_v3);
+    else std::fprintf(stderr, "ling32: BM-V3 sm_70 tile (STRATA_L32_V3=%d): WMMA fragment-map probe FAILED (nvcc lowers the fragments differently from the measured maps); the default sm_70 path is used\n", g_volta_v3);
+    return ok == 1;
+}
+}  // namespace
+#endif
+int volta_v3_active(cudaStream_t s) {
     if (g_volta_v3 < 0) {
         const char* e = std::getenv("STRATA_L32_V3");
         g_volta_v3 = (e && (e[0] == '1' || e[0] == '2') && e[1] == 0) ? e[0] - '0' : 0;
     }
 #if defined(STRATA_USE_HIP)
+    (void)s;
     return 0;
 #else
-    return (g_volta_v3 > 0 && volta_extra_smem() > 0) ? g_volta_v3 : 0;   // volta_extra_smem() is non-zero on a cc 7.0 device only
+    if (g_volta_v3 <= 0 || volta_extra_smem() == 0) return 0;   // volta_extra_smem() is non-zero on a cc 7.0 device only
+    return v3_probe_ok(s) ? g_volta_v3 : 0;                     // BM2-6l: the hand-written fragments need the measured maps
+#endif
+}
+int volta_v3_probe_state() {
+#if defined(STRATA_USE_HIP)
+    return -1;
+#else
+    if (volta_extra_smem() == 0) return -1;
+    int dev = 0;
+    cudaGetDevice(&dev);
+    return g_v3_probe[dev & 15].load();
+#endif
+}
+void volta_v3_probe_reset() {
+#if !defined(STRATA_USE_HIP)
+    for (auto& p : g_v3_probe) p.store(0);
 #endif
 }
 
@@ -628,7 +689,7 @@ static void launch_tc_mode(const uint8_t* W, int rows, int K, const float* x, in
     return;
 #else
     if constexpr ((MODE & 1) == 0) {   // BM-V3 (opt-in, sm_70): the two-term modes through ling32_volta.cuh
-        if (const int v3 = volta_v3_active()) {
+        if (const int v3 = volta_v3_active(s)) {
             constexpr size_t smem = V3Smem<CODE, MODE, 64>::kBytes;
             const dim3 grid((rows + kTcM - 1) / kTcM, (N + kTcN - 1) / kTcN);
             int dev = 0;
