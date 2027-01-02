@@ -140,6 +140,13 @@ extern int g_tc_mode;   // precision of the tensor-core paths: bit 0 = three-ter
 // and for tc_mode 1 / 3 (three-term split).  Tests set it directly.
 extern int g_volta_v3;
 int volta_v3_active();   // the value above as it applies to the current device (0 unless the device is cc 7.0)
+// BM2-5l: inside the V3 tile, S4_K weights are decoded with the LOP3 magic-number form (ling32_dev.cuh decode8_s4_lop3): the same fp16 bits as the default decode, proven for all 2^32
+// payload words by ling32_bm2_test.  On by default inside V3 (V3 itself is opt-in); STRATA_L32_S4_LOP3=0 turns it off (A/B).  -1 (the start value) = read the variable once; tests set it directly.
+extern int g_s4_lop3;
+bool s4_lop3_on();
+// BM2-5l check: every 32-bit S4 payload word (all 2^32, or the first `count` when count > 0) through decode8_s4_lop3 and through load_w8<4> + decode8_int<4>; returns the number of words
+// whose 8 halves differ (0 = identical), the first differing word in *first_bad.  Runs on any CUDA device (sm_70 instructions only).  -1 on a launch error or on HIP.
+long long s4_lop3_selfcheck(unsigned long long count, unsigned* first_bad);
 void gemm_sk_tc(const uint8_t* W, int code, int rows, int K, const float* x, int N, float* out, int out_stride, bool accumulate, cudaStream_t s);
 void gemv_sk(const uint8_t* W, int code, int rows, int K, const void* act, bool act_q8, int N, float* out, int out_stride, bool accumulate,
              cudaStream_t s);

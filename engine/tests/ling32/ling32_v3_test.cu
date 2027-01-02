@@ -84,6 +84,7 @@ int main() {
     g_volta_v3 = 1;
     const bool volta = volta_v3_active() != 0;
     std::printf("ling32_v3_test: %s, cc %d.%d: %s\n", prop.name, prop.major, prop.minor, volta ? "V3 tile active (STRATA_L32_V3 path)" : "not cc 7.0: the V3 tile is never taken, checking that g_volta_v3 changes nothing");
+    std::printf("  BM2-5l S4 LOP3 decode inside V3: %s (STRATA_L32_S4_LOP3)\n", s4_lop3_on() ? "on" : "off");
     std::mt19937 rng(20270102);
     std::normal_distribution<float> nd(0.f, 1.f);
 
@@ -115,6 +116,15 @@ int main() {
                     size_t diff = 0;
                     for (size_t i = 0; i < a.size(); ++i) diff += std::memcmp(&a[i], &b[i], 4) != 0;
                     check(diff == 0, tag + " tc_mode " + std::to_string(mode) + (acc ? " +acc" : "") + ": V3=2 == default (" + std::to_string(diff) + " differ)");
+                    if (code == 4) {   // BM2-5l: the V3 tile with the old S4 decode (STRATA_L32_S4_LOP3=0) gives the same bits as with the LOP3 one
+                        const int keep = g_s4_lop3;
+                        g_s4_lop3 = 0;
+                        const auto c = run_gemm(2, mode, dW, code, sh.rows, sh.K, dx, sh.N, acc, dout);
+                        g_s4_lop3 = keep;
+                        size_t d2 = 0;
+                        for (size_t i = 0; i < b.size(); ++i) d2 += std::memcmp(&b[i], &c[i], 4) != 0;
+                        check(d2 == 0, tag + " tc_mode " + std::to_string(mode) + (acc ? " +acc" : "") + ": V3=2 S4 LOP3 == old S4 decode (" + std::to_string(d2) + " differ)");
+                    }
                 }
             }
             {   // modelled mode 2 vs float64 (and the default path's error for comparison)
@@ -193,9 +203,11 @@ int main() {
             MoeTcWork w;
             moe_tc_alloc(w, P, E);
             for (int mode : {0, 2}) {
-                std::vector<float> g[2], y[2];
-                for (int v : {0, 2}) {
-                    g_volta_v3 = v;
+                std::vector<float> g[3], y[3];
+                for (int v : {0, 2, 3}) {   // 3: V3=2 with the old S4 decode (BM2-5l off)
+                    g_volta_v3 = v == 3 ? 2 : v;
+                    const int keep = g_s4_lop3;
+                    if (v == 3) g_s4_lop3 = 0;
                     g_tc_mode = mode;
                     CK(cudaMemset(gu, 0, size_t(P) * 2 * I * 4));
                     CK(cudaMemset(ye, 0, size_t(P) * D * 4));
@@ -203,7 +215,8 @@ int main() {
                     moe_tc_gu(w, dsec, dd, 0, nullptr, P, top_k, D, I, dx, gu, 0);
                     moe_tc_dn(w, dsec, dd, 0, nullptr, P, top_k, D, I, dact, ye, 0);
                     CK(cudaDeviceSynchronize());
-                    const int k = v ? 1 : 0;
+                    g_s4_lop3 = keep;
+                    const int k = v == 0 ? 0 : v == 2 ? 1 : 2;
                     g[k].resize(size_t(P) * 2 * I);
                     y[k].resize(size_t(P) * D);
                     CK(cudaMemcpy(g[k].data(), gu, g[k].size() * 4, cudaMemcpyDeviceToHost));
@@ -213,6 +226,10 @@ int main() {
                 for (size_t i = 0; i < g[0].size(); ++i) dg += std::memcmp(&g[0][i], &g[1][i], 4) != 0;
                 for (size_t i = 0; i < y[0].size(); ++i) dy += std::memcmp(&y[0][i], &y[1][i], 4) != 0;
                 check(dg == 0 && dy == 0, "moe N " + std::to_string(N) + " tc_mode " + std::to_string(mode) + ": V3=2 == default (gate/up " + std::to_string(dg) + ", down " + std::to_string(dy) + " differ)");
+                size_t dg3 = 0, dy3 = 0;
+                for (size_t i = 0; i < g[1].size(); ++i) dg3 += std::memcmp(&g[1][i], &g[2][i], 4) != 0;
+                for (size_t i = 0; i < y[1].size(); ++i) dy3 += std::memcmp(&y[1][i], &y[2][i], 4) != 0;
+                check(dg3 == 0 && dy3 == 0, "moe N " + std::to_string(N) + " tc_mode " + std::to_string(mode) + ": V3=2 S4 LOP3 == old S4 decode (gate/up " + std::to_string(dg3) + ", down " + std::to_string(dy3) + " differ)");
             }
             moe_tc_free(w);
             cudaFree(didx); cudaFree(dx); cudaFree(dact); cudaFree(gu); cudaFree(ye);

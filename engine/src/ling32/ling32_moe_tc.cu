@@ -269,10 +269,12 @@ __global__ void __launch_bounds__(128) moe_tc_kernel(const uint8_t* __restrict__
 }
 
 // BM-V3 (opt-in, sm_70): the same tiles through ling32_volta.cuh (see there); FRESH models tc_mode bit 1.  Shared memory: the largest code of the launch (v3_moe_smem).
+// s4l (BM2-5l): the S4_K tiles decode with the LOP3 form (same bits); a kernel argument passed down to v3_tile (see there).
 template <bool DN, int MODE, int TN, bool FRESH>
 __global__ void __launch_bounds__(128, 2) moe_tc70_kernel(const uint8_t* __restrict__ sec4, const ExpertDesc* __restrict__ desc, int layer_base, const uint8_t* const* __restrict__ slab_ptrs,
                                                        const int* __restrict__ perm, const int* __restrict__ exp_start, const int* __restrict__ exp_cnt, const int* __restrict__ tile_e,
-                                                       const int* __restrict__ tile_j, const int* __restrict__ ntiles, int top_k, int rows, int K, const float* __restrict__ x, float* __restrict__ out, int cls) {
+                                                       const int* __restrict__ tile_j, const int* __restrict__ ntiles, int top_k, int rows, int K, const float* __restrict__ x, float* __restrict__ out, int cls,
+                                                       int s4l) {
 #if defined(L32_VOLTA_PATH)
     const int t = blockIdx.y;
     if (t >= ntiles[0]) return;
@@ -290,12 +292,12 @@ __global__ void __launch_bounds__(128, 2) moe_tc70_kernel(const uint8_t* __restr
     auto row_of = [=](int c) { return DN ? pairs[c] : pairs[c] / top_k; };
     auto put = [=](int c, int r, float v) { out[static_cast<size_t>(pairs[c]) * rows + row0 + r] = v; };
     switch (code) {
-    case 2: v3_tile<2, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, row_of, put); break;
-    case 3: v3_tile<3, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, row_of, put); break;
-    case 4: v3_tile<4, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, row_of, put); break;
-    case 5: v3_tile<5, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, row_of, put); break;
-    case 6: v3_tile<6, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, row_of, put); break;
-    default: v3_tile<8, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, row_of, put); break;
+    case 2: v3_tile<2, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, row_of, put); break;
+    case 3: v3_tile<3, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, row_of, put); break;
+    case 4: v3_tile<4, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, s4l != 0, row_of, put); break;
+    case 5: v3_tile<5, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, row_of, put); break;
+    case 6: v3_tile<6, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, row_of, put); break;
+    default: v3_tile<8, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, row_of, put); break;
     }
 #endif
 }
@@ -358,7 +360,8 @@ static void launch_moe_v3(int v3, const MoeTcWork& w, const uint8_t* sec4, const
     if (!(attr.load() & bit)) { set_dyn_smem(kern, v3_moe_smem<MODE, TN>(8), 0, "moe_tc70_kernel"); attr.fetch_or(bit); }
     const dim3 grid((rows + kTm - 1) / kTm, tiles_for(w, P));
     auto run = [&](int cls, int code) {
-        kern<<<grid, 128, v3_moe_smem<MODE, TN>(code), s>>>(sec4, desc, layer_base, slab_ptrs, w.perm, w.exp_start, w.exp_cnt, w.tile_e, w.tile_j, w.ntiles, top_k, rows, K, x, out, cls);
+        kern<<<grid, 128, v3_moe_smem<MODE, TN>(code), s>>>(sec4, desc, layer_base, slab_ptrs, w.perm, w.exp_start, w.exp_cnt, w.tile_e, w.tile_j, w.ntiles, top_k, rows, K, x, out, cls,
+                                                            s4_lop3_on() ? 1 : 0);
     };
     const int mc = g_moe_max_code.load();
     if (mc >= 8) { run(0, 6); run(1, 8); }

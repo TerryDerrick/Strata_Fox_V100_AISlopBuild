@@ -440,6 +440,48 @@ __device__ __forceinline__ uint4 decode8_int(const uint32_t w[2]) {
 }
 #endif
 
+#if !defined(STRATA_USE_HIP)
+// ---- BM2-5l: S4_K nibbles -> fp16 with LOP3 (the BM-V3 sm_70 tile; STRATA_L32_S4_LOP3, on inside V3 by default, =0 off).
+// load_w8<4> + decode8_int<4> spend most of their ~30 operations per 8 weights spreading the 8 nibbles of 4 payload bytes over 8 bytes (shift / and / or per nibble) before the
+// 0x64 byte trick.  Here the 4 raw payload bytes x go straight to half2 pairs (the idea of TurboMind's cvt_f16x8_u4; our own code, and our k order):
+//   * the half 0x5400 is 64 with a mantissa step of 1/16, so 0x5400 | (q << 4) is exactly 64 + q for a nibble q;
+//   * weight 2i is the low nibble of byte i, weight 2i + 1 its high nibble.  PRMT builds y_i with byte i of (x << 4) in byte 0 (its bits 4..7 = the low nibble of byte i) and byte i of x in byte 2
+//     (its bits 20..23 = the high nibble), so ONE lop3 (y_i & 0x00F000F0) | 0x54005400 gives the half2 (64 + q_2i, 64 + q_2i+1): the pair is already in k order, no PRMT afterwards;
+//   * one half2 fma (64 + q) * 2 - 143 = 2 q - 15, the same exact odd integer decode8_int<4> makes as (1024 + q - 1024) * 2 - 15.
+// Every intermediate is a small integer (64..79, 128..158, -15..15), exact in fp16, and an fma rounds once: the output halves are the SAME BITS as decode8_int<4>(load_w8<4>) for every byte
+// value (ling32_bm2_test checks all 2^32 payload words on the device).  1 SHL + 4 PRMT + 4 LOP3 + 4 HFMA2 per 8 weights.
+__device__ __forceinline__ uint32_t lop3_and_or(uint32_t a, uint32_t b, uint32_t c) {   // (a & b) | c
+    uint32_t d;
+    asm("lop3.b32 %0, %1, %2, %3, 0xEA;\n" : "=r"(d) : "r"(a), "r"(b), "r"(c));
+    return d;
+}
+__device__ __forceinline__ uint4 decode8_s4_lop3(uint32_t x) {
+    const uint32_t xs = x << 4;
+    const uint32_t k2 = 0x40004000u, kn143 = 0xD878D878u;   // half2 (2, 2), (-143, -143)
+    uint32_t out[4];
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const uint32_t y = __byte_perm(xs, x, 0x0400u + 0x0101u * i);   // byte 0 = (x << 4) byte i, byte 2 = x byte i
+        const uint32_t h = lop3_and_or(y, 0x00F000F0u, 0x54005400u);    // (64 + q_2i, 64 + q_2i+1)
+        const __half2 v = __hfma2(*reinterpret_cast<const __half2*>(&h), *reinterpret_cast<const __half2*>(&k2), *reinterpret_cast<const __half2*>(&kn143));
+        out[i] = *reinterpret_cast<const uint32_t*>(&v);
+    }
+    return make_uint4(out[0], out[1], out[2], out[3]);
+}
+// 16 consecutive bytes at any byte address p as 4 words (little endian): 5 aligned 32-bit loads and 4 funnel shifts instead of 16 byte loads.  The loads cover
+// [p & ~3, (p & ~3) + 20): the callers' buffers (the BM-V3 weight stage rows) extend at least 3 bytes past p + 16, and the bytes beyond p + 16 are shifted out.
+__device__ __forceinline__ void load16_any(const uint8_t* p, uint32_t (&x)[4]) {
+    const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    const uint32_t* w = reinterpret_cast<const uint32_t*>(a & ~static_cast<uintptr_t>(3));
+    const unsigned sh = 8u * static_cast<unsigned>(a & 3u);
+    const uint32_t w0 = w[0], w1 = w[1], w2 = w[2], w3 = w[3], w4 = w[4];
+    x[0] = __funnelshift_r(w0, w1, sh);
+    x[1] = __funnelshift_r(w1, w2, sh);
+    x[2] = __funnelshift_r(w2, w3, sh);
+    x[3] = __funnelshift_r(w3, w4, sh);
+}
+#endif
+
 template <int CODE>
 __device__ __forceinline__ float group_scale(const uint8_t* blk, float Dh, int g) {
     return Dh * (static_cast<float>(blk[2 + g]) / 255.0f) * (CODE == 8 ? 1.0f : 0.5f);

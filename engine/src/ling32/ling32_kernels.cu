@@ -364,13 +364,15 @@ __global__ void __launch_bounds__(128) gemm_sk_tc_kernel(const uint8_t* __restri
     }
 }
 
-// BM-V3: the same 64 x 64 tile on sm_70 through ling32_volta.cuh (register-prefetched single weight stage, hand-loaded fragments, accumulators read in place; FRESH models tc_mode bit 1)
+// BM-V3: the same 64 x 64 tile on sm_70 through ling32_volta.cuh (register-prefetched single weight stage, hand-loaded fragments, accumulators read in place; FRESH models tc_mode bit 1;
+// s4l: the BM2-5l LOP3 decode of S4_K)
 template <int CODE, int MODE, bool FRESH>
-__global__ void __launch_bounds__(128) gemm_sk_tc70_kernel(const uint8_t* __restrict__ W, int rows, int K, const float* __restrict__ x, int N, float* __restrict__ out, int out_stride, int accumulate) {
+__global__ void __launch_bounds__(128) gemm_sk_tc70_kernel(const uint8_t* __restrict__ W, int rows, int K, const float* __restrict__ x, int N, float* __restrict__ out, int out_stride, int accumulate,
+                                                           int s4l) {
 #if defined(L32_VOLTA_PATH)
     extern __shared__ __align__(128) uint8_t smem[];
     const int row0 = blockIdx.x * kTcM, tok0 = blockIdx.y * kTcN;
-    v3_tile<CODE, MODE, FRESH, 64>(W, rows, K, x, min(kTcN, N - tok0), row0, smem, [=](int slot) { return tok0 + slot; },
+    v3_tile<CODE, MODE, FRESH, 64>(W, rows, K, x, min(kTcN, N - tok0), row0, smem, s4l != 0, [=](int slot) { return tok0 + slot; },
                                    [=](int c, int r, float v) {
                                        float* o = out + static_cast<size_t>(tok0 + c) * out_stride + row0 + r;
                                        *o = accumulate ? *o + v : v;
@@ -597,6 +599,15 @@ int g_tc_min_n = 0;   // 0: the float / dp4a GEMV always; n > 0: float activatio
 
 int g_tc_mode = 0;   // bit 0: split the activation in three fp16 terms (exact float); bit 1: a fresh accumulator per MMA, summed in fp32 (no long chain in the tensor core)
 
+int g_s4_lop3 = -1;
+bool s4_lop3_on() {
+    if (g_s4_lop3 < 0) {
+        const char* e = std::getenv("STRATA_L32_S4_LOP3");
+        g_s4_lop3 = (e && e[0] == '0' && e[1] == 0) ? 0 : 1;   // BM2-5l: on inside V3 unless STRATA_L32_S4_LOP3=0
+    }
+    return g_s4_lop3 > 0;
+}
+
 int g_volta_v3 = -1;
 int volta_v3_active() {
     if (g_volta_v3 < 0) {
@@ -624,15 +635,16 @@ static void launch_tc_mode(const uint8_t* W, int rows, int K, const float* x, in
             cudaGetDevice(&dev);
             dev &= 15;
             static std::atomic<unsigned> attr{0};
+            const int s4l = (CODE == 4 && s4_lop3_on()) ? 1 : 0;   // BM2-5l
             if constexpr ((MODE & 2) != 0) {
                 if (v3 == 1) {   // tc_mode bit 1 modelled (a fresh accumulator per 16-k MMA)
                     if (!(attr.load() & (1u << dev))) { set_dyn_smem(gemm_sk_tc70_kernel<CODE, MODE, true>, smem, 0, "gemm_sk_tc70_kernel"); attr.fetch_or(1u << dev); }
-                    gemm_sk_tc70_kernel<CODE, MODE, true><<<grid, 128, smem, s>>>(W, rows, K, x, N, out, out_stride, accumulate ? 1 : 0);
+                    gemm_sk_tc70_kernel<CODE, MODE, true><<<grid, 128, smem, s>>>(W, rows, K, x, N, out, out_stride, accumulate ? 1 : 0, s4l);
                     return;
                 }
             }
             if (!(attr.load() & (1u << (dev + 16)))) { set_dyn_smem(gemm_sk_tc70_kernel<CODE, MODE, false>, smem, 0, "gemm_sk_tc70_kernel"); attr.fetch_or(1u << (dev + 16)); }
-            gemm_sk_tc70_kernel<CODE, MODE, false><<<grid, 128, smem, s>>>(W, rows, K, x, N, out, out_stride, accumulate ? 1 : 0);
+            gemm_sk_tc70_kernel<CODE, MODE, false><<<grid, 128, smem, s>>>(W, rows, K, x, N, out, out_stride, accumulate ? 1 : 0, s4l);
             return;
         }
     }
@@ -704,5 +716,55 @@ void gemv_f32(const float* W, int rows, int K, const float* x, int N, float* out
 void rmsnorm(const float* x, const float* gamma, float eps, float* y, int N, int D, cudaStream_t s) { rmsnorm_kernel<<<N, 256, 0, s>>>(x, gamma, eps, y, D); }
 
 void embed_s8k(const uint8_t* W, int D, const int* ids, int N, float* x, cudaStream_t s) { embed_s8k_kernel<<<N, 256, 0, s>>>(W, D, ids, x); }
+
+// ------------------------------------------------------------------------------------------------ BM2-5l: the LOP3 S4 decode against the default one, every payload word
+#if !defined(STRATA_USE_HIP)
+namespace {
+// word i = the 4 payload bytes of 8 S4_K weights (little endian, as the stage holds them); the default decode reads them through load_w8<4> from a byte array, exactly as the tiles do
+__global__ void s4_lop3_check_kernel(unsigned long long count, unsigned long long* __restrict__ bad, unsigned* __restrict__ first_bad) {
+    unsigned long long nbad = 0;
+    unsigned first = 0xFFFFFFFFu;
+    const unsigned long long step = static_cast<unsigned long long>(gridDim.x) * blockDim.x;
+    for (unsigned long long i = static_cast<unsigned long long>(blockIdx.x) * blockDim.x + threadIdx.x; i < count; i += step) {
+        const uint32_t x = static_cast<uint32_t>(i);
+        const uint8_t b[4] = {static_cast<uint8_t>(x), static_cast<uint8_t>(x >> 8), static_cast<uint8_t>(x >> 16), static_cast<uint8_t>(x >> 24)};
+        uint32_t w[2];
+        dev::load_w8<4>(b, 0, w);
+        const uint4 r = dev::decode8_int<4>(w), l = dev::decode8_s4_lop3(x);
+        if (r.x != l.x || r.y != l.y || r.z != l.z || r.w != l.w) {
+            ++nbad;
+            first = min(first, x);
+        }
+    }
+    if (nbad) {
+        atomicAdd(bad, nbad);
+        atomicMin(first_bad, first);
+    }
+}
+}  // namespace
+long long s4_lop3_selfcheck(unsigned long long count, unsigned* first_bad) {
+    if (count == 0 || count > (1ull << 32)) count = 1ull << 32;
+    unsigned long long* d_bad = nullptr;
+    unsigned* d_first = nullptr;
+    if (cudaMalloc(&d_bad, sizeof(unsigned long long)) != cudaSuccess || cudaMalloc(&d_first, sizeof(unsigned)) != cudaSuccess) { cudaGetLastError(); if (d_bad) cudaFree(d_bad); return -1; }
+    const unsigned init_first = 0xFFFFFFFFu;
+    cudaMemset(d_bad, 0, sizeof(unsigned long long));
+    cudaMemcpy(d_first, &init_first, sizeof(unsigned), cudaMemcpyHostToDevice);
+    s4_lop3_check_kernel<<<4096, 256>>>(count, d_bad, d_first);
+    const cudaError_t e = cudaDeviceSynchronize();
+    unsigned long long nbad = 0;
+    unsigned first = init_first;
+    if (e == cudaSuccess) {
+        cudaMemcpy(&nbad, d_bad, sizeof(nbad), cudaMemcpyDeviceToHost);
+        cudaMemcpy(&first, d_first, sizeof(first), cudaMemcpyDeviceToHost);
+    }
+    cudaFree(d_bad);
+    cudaFree(d_first);
+    if (first_bad) *first_bad = first;
+    return e == cudaSuccess ? static_cast<long long>(nbad) : -1;
+}
+#else
+long long s4_lop3_selfcheck(unsigned long long, unsigned* first_bad) { if (first_bad) *first_bad = 0; return -1; }
+#endif
 
 }  // namespace strata::ling32::gpu
