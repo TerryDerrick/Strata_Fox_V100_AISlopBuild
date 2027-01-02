@@ -431,6 +431,35 @@ if((STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP) AND NOT STRATA_HIP_GFX906)
     set_tests_properties(${_dsv41_q10_gpu_test_name} PROPERTIES SKIP_RETURN_CODE 77)
   endif()
 
+  # The official checkpoint's FP8 trunk (gg::kFmtFP8: rows / mv / fp8_gemm) against F64 references; --bench for the A/B.
+  # CUDA only (its exact prompt product's tensor-core path is WMMA); exit 77 without a device.
+  if(STRATA_BUILD_TESTS AND NOT STRATA_ENABLE_HIP AND EXISTS "${_dsv41_tests_dir}/ds4_fp8_test.cu")
+    add_executable(ds4_fp8_test
+      "${_dsv41_tests_dir}/ds4_fp8_test.cu"
+      "${CMAKE_CURRENT_SOURCE_DIR}/ds4_iq.cu"
+      "${CMAKE_CURRENT_SOURCE_DIR}/ds4_gguf.cu"
+      "${CMAKE_CURRENT_SOURCE_DIR}/ds4_kernels.cu"
+    )
+    target_include_directories(ds4_fp8_test PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}"
+      "${_dsv41_engine_root}/include"
+    )
+    target_compile_options(ds4_fp8_test PRIVATE
+      $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>
+      $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/utf-8>
+    )
+    target_link_libraries(ds4_fp8_test PRIVATE
+      strata_dsv41_host
+      strata_dsv41_kernels
+      ${_dsv41_sm120_libs}
+      ${_dsv41_gpu_runtime}
+      Threads::Threads
+    )
+    set_target_properties(ds4_fp8_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    add_test(NAME ds4_fp8_test COMMAND ds4_fp8_test)
+    set_tests_properties(ds4_fp8_test PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
+
   if(_dsv41_sm120_enabled AND STRATA_BUILD_TESTS AND EXISTS "${_dsv41_tests_dir}/ds4_sm120_test.cu")
     add_executable(ds4_sm120_test
       "${_dsv41_tests_dir}/ds4_sm120_test.cu"
