@@ -257,6 +257,26 @@ __device__ __forceinline__ void sm70_d8_to_fv8(const float (&d)[8], float (&out)
         out[2 * k + 1] = c4 ? b1 : a1;
     }
 }
+// BM-R32: the same conversion for the bank-conflict-free B row order of the sm_70 GEMM main loops (skwmma.hip.h), where quad-pair column cq of
+// n-half qp_n holds weight row 4 qp_n + (cq&3) + 8 (cq>>2) of the 16-row tile instead of 8 qp_n + cq.  Row r of the tile then lives in quad-pair
+// n-half (r>>2)&1 at accumulator column (r&3) + 4 (r>>3), so the m16n8 element (g | g+8, 8t + 2q + j) comes from quad-pair (qp_m, q>>1) and element
+// j + 2 ((g>>1)&1) + 4 t: the n8 tile t is now a static element bit and only 16 shuffles are needed (sm70_d8_to_fv8 takes 32).  Pure data movement:
+// every fv8 element is the same accumulator value as with the natural order.
+__device__ __forceinline__ void sm70_d8p_to_fv8(const float (&d)[8], float (&out)[8]) {
+    const int lane = threadIdx.x & 31;
+    const int g = lane >> 2, q = lane & 3;
+    const bool r2 = (g & 2) != 0;
+    const int base = ((g >> 2) << 4) | ((q & 2) << 1) | ((q & 1) << 1) | (g & 1);
+#pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        const int src = base | ((k & 1) << 3);
+        const int e = 4 * (k >> 1);
+        const float t0 = __shfl_sync(0xffffffffu, d[e], src), t1 = __shfl_sync(0xffffffffu, d[e + 1], src);
+        const float t2 = __shfl_sync(0xffffffffu, d[e + 2], src), t3 = __shfl_sync(0xffffffffu, d[e + 3], src);
+        out[2 * k] = r2 ? t2 : t0;
+        out[2 * k + 1] = r2 ? t3 : t1;
+    }
+}
 static __device__ __noinline__ void mma_16816_sm70(float* c, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t b0, uint32_t b1) {
     // Map m16n8k16 fragment layout onto 2x Volta HMMA.884 instructions using all 4 quad-pairs (0 shared memory):
     //   qp = (lane >> 2) & 3: qp 0,1 compute M[0..7] (k_half 0,1); qp 2,3 compute M[8..15] (k_half 0,1).

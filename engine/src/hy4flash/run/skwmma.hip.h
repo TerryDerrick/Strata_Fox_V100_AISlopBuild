@@ -541,6 +541,14 @@ __device__ __forceinline__ void gemm_mainloop_bk(const uint8_t* wr, int nsb, con
     const int qp = (lane >> 2) & 3;
     const int qp_m = qp >> 1, qp_n = qp & 1;
     const int rl = (lane & 3) + ((lane >> 4) & 1) * 4;
+#if !defined(HY4_SM70_GEMM_LEGACY)
+    // BM-R32: B rows 4 qp_n + (lane&3) + 8 ((lane>>4)&1) instead of 8 qp_n + rl: the LDW pitch is 4 banks per row (264 / 136 / 72 halves), so
+    // the natural order put rows r and r+8 in the same 8-lane LDS.128 phase (2-way conflict); now one phase reads 8 consecutive rows, 32 banks.
+    // sm70_d8p_to_fv8 undoes the column order after the K-loop.
+    const int rlb = 4 * qp_n + (lane & 3) + 8 * ((lane >> 4) & 1);
+#else
+    const int rlb = qp_n * 8 + rl;
+#endif
     const half_t* rA[MTW];
 #pragma unroll
     for (int m = 0; m < MTW; ++m) rA[m] = (const half_t*)shfl_ptr(xrow[m], (qp_m << 3) | rl);
@@ -552,6 +560,17 @@ __device__ __forceinline__ void gemm_mainloop_bk(const uint8_t* wr, int nsb, con
 #pragma unroll
             for (int r = 0; r < 8; ++r) dacc[m][j][r] = 0.f;
     constexpr int KSTEPS8 = BK / 8;
+#if !defined(HY4_SM70_GEMM_LEGACY)
+    const int ktot = nstages * BK;  // A ring over this warp's flattened k sequence 0, 8, 16, ... (contiguous across stages)
+    uint4 ap0[MTW], ap1[MTW];
+    if (active) {
+#pragma unroll
+        for (int m = 0; m < MTW; ++m) {
+            ap0[m] = *(const uint4*)(rA[m]);
+            ap1[m] = ktot > 8 ? *(const uint4*)(rA[m] + 8) : make_uint4(0u, 0u, 0u, 0u);
+        }
+    }
+#endif
     for (int st = 0; st < nstages; ++st) {
         const int dg = (st % STAGES) * G_PER_ROW + gl;
         dequant_sub<FMT>(cur, raw_eff<FMT>(cur, dg), &ws[drow * LDW + gl * 64]);
@@ -567,11 +586,21 @@ __device__ __forceinline__ void gemm_mainloop_bk(const uint8_t* wr, int nsb, con
 #pragma unroll 4
             for (int k8 = 0; k8 < KSTEPS8; ++k8) {
                 uint4 a[MTW];
+#if !defined(HY4_SM70_GEMM_LEGACY)
+#pragma unroll
+                for (int m = 0; m < MTW; ++m) {
+                    // BM-R32: A comes from the 2-deep register ring filled two 8-k steps ahead (global loads no longer sit right before their MMAs)
+                    a[m] = ap0[m];
+                    ap0[m] = ap1[m];
+                    if (k_base + k8 * 8 + 16 < ktot) ap1[m] = *(const uint4*)(rA[m] + k_base + k8 * 8 + 16);
+                }
+#else
 #pragma unroll
                 for (int m = 0; m < MTW; ++m) a[m] = *(const uint4*)(rA[m] + k_base + k8 * 8);
+#endif
 #pragma unroll
                 for (int j = 0; j < NTW; ++j) {
-                    const uint4 b = *(const uint4*)&ws[(brow[j] + qp_n * 8 + rl) * LDW + k8 * 8];
+                    const uint4 b = *(const uint4*)&ws[(brow[j] + rlb) * LDW + k8 * 8];
 #pragma unroll
                     for (int m = 0; m < MTW; ++m) {
                         mma_884(dacc[m][j], a[m].x, a[m].y, b.x, b.y);
@@ -587,7 +616,12 @@ __device__ __forceinline__ void gemm_mainloop_bk(const uint8_t* wr, int nsb, con
 #pragma unroll
         for (int m = 0; m < MTW; ++m)
 #pragma unroll
-            for (int j = 0; j < NTW; ++j) sm70_d8_to_fv8(dacc[m][j], acc[m][j].v);
+            for (int j = 0; j < NTW; ++j)
+#if !defined(HY4_SM70_GEMM_LEGACY)
+                sm70_d8p_to_fv8(dacc[m][j], acc[m][j].v);
+#else
+                sm70_d8_to_fv8(dacc[m][j], acc[m][j].v);
+#endif
     }
 #else
     constexpr int PD = 4;
@@ -722,6 +756,14 @@ __device__ __forceinline__ void gemm_mainloop_splitk(const uint8_t* wr, int nsb,
     const int qp = (lane >> 2) & 3;
     const int qp_m = qp >> 1, qp_n = qp & 1;
     const int rl = (lane & 3) + ((lane >> 4) & 1) * 4;
+#if !defined(HY4_SM70_GEMM_LEGACY)
+    // BM-R32: B rows 4 qp_n + (lane&3) + 8 ((lane>>4)&1) instead of 8 qp_n + rl: the LDW pitch is 4 banks per row (264 / 136 / 72 halves), so
+    // the natural order put rows r and r+8 in the same 8-lane LDS.128 phase (2-way conflict); now one phase reads 8 consecutive rows, 32 banks.
+    // sm70_d8p_to_fv8 undoes the column order after the K-loop.
+    const int rlb = 4 * qp_n + (lane & 3) + 8 * ((lane >> 4) & 1);
+#else
+    const int rlb = qp_n * 8 + rl;
+#endif
     const half_t* rA[MTW];
 #pragma unroll
     for (int m = 0; m < MTW; ++m) rA[m] = (const half_t*)shfl_ptr(xrow[m], (qp_m << 3) | rl);
@@ -733,6 +775,15 @@ __device__ __forceinline__ void gemm_mainloop_splitk(const uint8_t* wr, int nsb,
 #pragma unroll
             for (int r = 0; r < 8; ++r) dacc[m][j][r] = 0.f;
     constexpr int KSTEPS8 = KSTEPS * 2;
+#if !defined(HY4_SM70_GEMM_LEGACY)
+    // A ring over this warp's k sequence: k0_h + 256 sb + 8 k8 for k8 < KSTEPS8 (KSTEPS8 >= 8), then the next super-block
+    uint4 ap0[MTW], ap1[MTW];
+#pragma unroll
+    for (int m = 0; m < MTW; ++m) {
+        ap0[m] = *(const uint4*)(rA[m] + k0 * 16);
+        ap1[m] = *(const uint4*)(rA[m] + k0 * 16 + 8);
+    }
+#endif
     const int k0_h = k0 * 16;
     for (int sb = 0; sb < nsb; ++sb) {
         dequant_sub<FMT>(cur, raw_eff<FMT>(cur, gl), &ws[drow * GEMM_LDW + gl * 64]);
@@ -742,11 +793,21 @@ __device__ __forceinline__ void gemm_mainloop_splitk(const uint8_t* wr, int nsb,
 #pragma unroll 4
         for (int k8 = 0; k8 < KSTEPS8; ++k8) {
             uint4 a[MTW];
+#if !defined(HY4_SM70_GEMM_LEGACY)
+#pragma unroll
+            for (int m = 0; m < MTW; ++m) {
+                // BM-R32: A comes from the 2-deep register ring filled two 8-k steps ahead (global loads no longer sit right before their MMAs)
+                a[m] = ap0[m];
+                ap0[m] = ap1[m];
+                if (k8 + 2 < KSTEPS8 || sb + 1 < nsb) ap1[m] = *(const uint4*)(rA[m] + (k8 + 2 < KSTEPS8 ? k_base + (k8 + 2) * 8 : k_base + 256 + (k8 + 2 - KSTEPS8) * 8));
+            }
+#else
 #pragma unroll
             for (int m = 0; m < MTW; ++m) a[m] = *(const uint4*)(rA[m] + k_base + k8 * 8);
+#endif
 #pragma unroll
             for (int j = 0; j < NTW; ++j) {
-                const uint4 b = *(const uint4*)&ws[(brow[j] + qp_n * 8 + rl) * GEMM_LDW + k0_h + k8 * 8];
+                const uint4 b = *(const uint4*)&ws[(brow[j] + rlb) * GEMM_LDW + k0_h + k8 * 8];
 #pragma unroll
                 for (int m = 0; m < MTW; ++m) {
                     mma_884(dacc[m][j], a[m].x, a[m].y, b.x, b.y);
@@ -760,7 +821,12 @@ __device__ __forceinline__ void gemm_mainloop_splitk(const uint8_t* wr, int nsb,
 #pragma unroll
     for (int m = 0; m < MTW; ++m)
 #pragma unroll
-        for (int j = 0; j < NTW; ++j) sm70_d8_to_fv8(dacc[m][j], acc[m][j].v);
+        for (int j = 0; j < NTW; ++j)
+#if !defined(HY4_SM70_GEMM_LEGACY)
+            sm70_d8p_to_fv8(dacc[m][j], acc[m][j].v);
+#else
+            sm70_d8_to_fv8(dacc[m][j], acc[m][j].v);
+#endif
 #else
     const int g = lane >> 2, c4 = (lane & 3) * 4;
     const half_t* rlo[MTW];
