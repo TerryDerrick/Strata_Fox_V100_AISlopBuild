@@ -13,6 +13,10 @@
 //   - the running O rescaled and finished in the accumulator fragments without assuming their layout: a 16 x 16 F32 tile of the
 //     heads' factors (row h = head h's factor) is loaded as an accumulator fragment of the same type, so element i of both holds the
 //     same (row, column) - the multiply is element-wise (ling32_mla_exp.cu's rule: no fragment .x layout assumed);
+//   - (BM2-3) the one place that does assume a layout: the score slices go to shared memory by hand with the measured accumulator map
+//     (a7_acc_r / a7_acc_c), as swizzled float2 stores, because store_matrix_sync's ld-16 store was bank conflicted.  A wrong map would
+//     scramble the scores, so (BM2-6d) attn_wmma70_enabled runs ds4_wmma70_probe.cuh's probe once a device before it picks this kernel
+//     and keeps the scalar packed kernel (with one log line) when the accumulator map fails; ds4_q10_cuda_test --attn70 prints it;
 //   - each staging thread works out its own row's address (no pointer table and no barrier for it), and the next tile's raw bytes are
 //     loaded into registers while the tensor cores work on this one (register prefetch, bm_lessons 10: STACK 0 checked by ptxas -v).
 // The sums are the tensor cores' order, not sparse_attn_packed_kernel's scalar lanes': the outputs differ in the last places (as
@@ -22,12 +26,30 @@
 #pragma once
 
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
+#include "ds4_wmma70_probe.cuh"
+
 constexpr int kA7Heads = 16;   // heads a block (the matrices' rows)
 constexpr int kA7Keys = 16;    // keys a tile
 constexpr int kA7D = 512;      // the head dim
-constexpr int kA7Ld = 520;     // halves a tile row (512 + 8: WMMA wants a multiple of 8; the pad moves row r + 1 by 4 banks)
+// halves a tile row: 512 + 16 (BM2-3; it was 512 + 8).  The P V B fragments (matrix_b row_major, the P V loop below) read rows
+// k = (l & 3) + 4 j, 4 halves at column 8 ((l >> 3) & 1) + 4 (l >> 4): in one half-warp phase of the LDS.64, rows 0-3 at two column
+// blocks 16 bytes apart.  A 1040-byte row (520) moves row r + 1 by those same 16 bytes, so row r's second block and row r + 1's first
+// share banks (2-way); a 1056-byte row (528) moves it by 32 bytes and the 8 words of a phase fall in 8 different bank pairs.  The
+// Q K^T B loads (col_major, rows 0-3 of a phase, 16 bytes each) stay conflict-free, the one-off Q A loads keep the r / r + 8 pairing
+// any 16-byte-multiple row has (bm_lessons 15).  The pad columns are never read: the same values, 256 more bytes of shared memory.
+constexpr int kA7Ld = 528;
 
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == 700
+// BM2-3: the sm_70 WMMA F32 accumulator map (run 7's dump, docs/bench-results/2026-12-31-v100-claude-fixes-run7/results/wmma-layout.txt;
+// CuTe's SM70_8x8_32b; ling32_mla_exp.cu's acc_r / acc_c): element t of lane l is (row a7_acc_r, column a7_acc_c) of the 16 x 16 tile,
+// elements t and t + 1 (t even) two adjacent columns.  Used only for the score slices' store into part (below).
+__device__ __forceinline__ int a7_acc_r(int l, int t) { return (l & 1) + ((l >> 4) & 1) * 4 + ((l >> 2) & 1) * 8 + (t & 2); }
+__device__ __forceinline__ int a7_acc_c(int l, int t) { return (l & 10) + (t & 1) + (t & 4); }
+// part's column swizzle: column c of row r at c ^ a7_part_swz(r).  A float2 store's half-warp phase holds rows r and r + 8 (bit 2 of the
+// lane) at the same columns; with 16-float rows their words share banks (store_matrix_sync's ld-16 STS.64 took 4 wavefronts a store,
+// twice the minimum, by the wavefront model).  Flipping column bit 2 (4 floats: a float2 pair stays whole) on rows 8-15 puts the 16 float2
+// of a phase in 16 different bank pairs: 2 wavefronts.  The reader (thread (h, k), 32 contiguous floats a warp) stays conflict-free.
+__device__ __forceinline__ int a7_part_swz(int r) { return ((r >> 3) & 1) << 2; }
 __device__ __forceinline__ uint32_t a7_h2(float a, float b) {
     const __half2 h = __floats2half2_rn(a, b);
     return *reinterpret_cast<const uint32_t*>(&h);
@@ -152,14 +174,21 @@ __global__ void __launch_bounds__(kThreads, 2) sparse_attn_wmma70_kernel(const f
                 wm::load_matrix_sync(fk, ks + k0 + s * 16, kA7Ld);
                 wm::mma_sync(fs, fq[s], fk, fs);
             }
-            wm::store_matrix_sync(part[wp], fs, kA7Keys, wm::mem_row_major);
+            // (BM2-3: by hand, float2 with part's swizzle, instead of store_matrix_sync's row-major ld 16: the same values at permuted
+            // columns, read back through the same swizzle below - the sums are unchanged)
+            static_assert(sizeof(fs.x) == 8 * sizeof(float), "an sm_70 F32 accumulator fragment holds 8 floats");
+#pragma unroll
+            for (int e = 0; e < 8; e += 2) {
+                const int r = a7_acc_r(lane, e), c = a7_acc_c(lane, e);
+                *reinterpret_cast<float2*>(&part[wp][r * kA7Keys + (c ^ a7_part_swz(r))]) = make_float2(fs.x[e], fs.x[e + 1]);
+            }
         }
         __syncthreads();
         {   // the online softmax: thread (h, k) - 16 lanes a head; the 8 slices summed in warp order (the sm_80 kernel's)
             const int h = tid >> 4, k = tid & 15;
             float a = 0.0f;
 #pragma unroll
-            for (int w = 0; w < 8; ++w) a += part[w][h * kA7Keys + k];
+            for (int w = 0; w < 8; ++w) a += part[w][h * kA7Keys + (k ^ a7_part_swz(h))];
             const float sc = k < nt ? a * scale : -INFINITY;
             float m = sc;
 #pragma unroll

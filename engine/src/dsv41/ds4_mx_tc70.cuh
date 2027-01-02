@@ -18,10 +18,13 @@
 // The bits: the same F16 operands (a weight is __float2half_rn(code x 2^e) as before, an input __float2half_rn(x) / the F16 row
 // itself), the same mma_sync instructions in the same order on every fragment (block by block, k-steps 0 then 16, gate then up),
 // and the same epilogue - so the outputs are mx_set_tc_kernel's byte for byte.  ds4_q10_cuda_test --moe884 compares them (and
-// times both); the fragment maps are the one assumption a wrong map would break, and that test catches it.
+// times both); the fragment maps are the one assumption a wrong map would break, and that test catches it.  BM2-6d: so that a
+// toolkit that lowers the fragments differently cannot give wrong numbers silently, mx_tc70_ok also runs ds4_wmma70_probe.cuh's
+// probe once a device before it picks this kernel, and keeps mx_set_tc_kernel (with one log line) when the A / B maps fail.
 #pragma once
 
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
+#include "ds4_wmma70_probe.cuh"
 constexpr int kMx70Ld = 72;   // halves a tile row: 64 values of K + 8 (16-byte chunks 0..7 used, XOR-swizzled; chunk 8 unused)
 constexpr int kMx70Ks = 2;    // MXFP4 blocks a step
 
@@ -202,20 +205,16 @@ __global__ void __launch_bounds__(kThreads, GATE_UP ? 2 : 3) mx_set_tc70_kernel(
 }
 
 // DS4_MOE884=1 (off by default): mx_set_tc70_kernel for the MXFP4 sets on a compute capability 7.0 device whose build holds sm_70
-// code for it (decided once a device); DS4_MOE884_FORCE=0/1 is the test programs' override (ds4_q10_cuda_test --moe884)
+// code for it and whose fragment maps pass the BM2-6d probe (decided once a device); DS4_MOE884_FORCE=0/1 is the test programs'
+// override (ds4_q10_cuda_test --moe884)
 inline int& mx_tc70_force() {
     static int f = -1;
     return f;
 }
-inline bool mx_tc70_ok(int K) {
-    if (K % (kMx70Ks * kMxBlock) != 0) return false;
-    const int f = mx_tc70_force();
-    if (f == 0) return false;
-    static const bool env = std::getenv("DS4_MOE884") != nullptr && std::atoi(std::getenv("DS4_MOE884")) != 0;
-    if (f < 0 && !env) return false;
+// a compute capability 7.0 device whose build holds sm_70 code for the kernel (cached a device)
+inline bool mx_tc70_device(int dev) {
     static std::atomic<int> cache[16];   // 0 unknown, 1 no, 2 yes
-    int dev = 0;
-    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 16) return false;
+    if (dev < 0 || dev >= 16) return false;
     int c = cache[dev].load(std::memory_order_relaxed);
     if (c == 0) {
         int maj = 0, mnr = 0;
@@ -228,5 +227,33 @@ inline bool mx_tc70_ok(int K) {
         cache[dev].store(c, std::memory_order_relaxed);
     }
     return c == 2;
+}
+// s: the stream the set is about to run on (the probe runs there once; while s is being captured the old kernel is kept for now)
+inline bool mx_tc70_ok(int K, cudaStream_t s) {
+    if (K % (kMx70Ks * kMxBlock) != 0) return false;
+    const int f = mx_tc70_force();
+    if (f == 0) return false;
+    static const bool env = std::getenv("DS4_MOE884") != nullptr && std::atoi(std::getenv("DS4_MOE884")) != 0;
+    if (f < 0 && !env) return false;
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || !mx_tc70_device(dev)) return false;
+    static std::atomic<int> maps_ok[16];   // 0 unknown, 1 no, 2 yes
+    int c = maps_ok[dev].load(std::memory_order_relaxed);
+    if (c == 0) {
+        const int bits = wmma70_probe(s);
+        if (bits < 0) return false;   // (not decided yet: asked again at the next set)
+        constexpr int need = kW70MapA | kW70MapB;
+        c = (bits & need) == need ? 2 : 1;
+        std::fprintf(stderr, "ds4: DS4_MOE884 on GPU%d: sm_70 WMMA fragment probe %s (maps 0x%x, need 0x%x)%s\n", dev,
+                     c == 2 ? "ok" : "FAILED", bits, need, c == 2 ? "" : " - keeping mx_set_tc_kernel");
+        maps_ok[dev].store(c, std::memory_order_relaxed);
+    }
+    return c == 2;
+}
+// (tests) the probe's bits on the current device, -1 when it is not a 7.0 device with sm_70 code for the kernel
+inline int mx_tc70_probe_bits(cudaStream_t s) {
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || !mx_tc70_device(dev)) return -1;
+    return wmma70_probe(s);
 }
 #endif

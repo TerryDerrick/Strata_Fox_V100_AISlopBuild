@@ -2612,16 +2612,29 @@ struct Model::Impl {
             }
             w.swap(p);
         }
+        // BM2-7d, DS4_Q8_PACK36=1 (off by default; compute capability 7.x): a Q8_0 matrix goes to the device in 36-byte blocks
+        // (gg::kFmtQ8_0P: the int8 4-byte aligned, the scale after them) that q8_mv_kernel and the other Q8_0 kernels read as whole
+        // words.  The same bytes moved, so the same weights; 36 / 34 of the VRAM.  Every reader of the device copy takes both forms
+        // (ds4_gguf.cuh q8_pack36); the host copy is dropped here as before.
+        bool p36 = false;
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL) && !defined(STRATA_DS4_SYCL)
+        if (q8 && gg::q8_pack36(d.id)) {
+            std::vector<uint8_t> p((size_t) n * gg::q8p_row_bytes(k));
+            gg::q8_repack36(w.data(), (size_t) n * (size_t) (k / 32), p.data());
+            w.swap(p);
+            p36 = true;
+        }
+#endif
         uint8_t* dp = nullptr;
         if (!dalloc(d, dp, w.size(), err, acct)) return false;
         cudaSetDevice(d.id);
         CK(cudaMemcpy(dp, w.data(), w.size(), cudaMemcpyHostToDevice));
         m = x3::Mat{};
-        m.fmt = q8 ? gg::kFmtQ8_0 : gg::kFmtBF16;
+        m.fmt = q8 ? (p36 ? gg::kFmtQ8_0P : gg::kFmtQ8_0) : gg::kFmtBF16;
         m.raw = dp;
         m.k = k;
         m.n = n;
-        m.ld = q8 ? (int) bytes_of((size_t) k) : k;
+        m.ld = q8 ? (int) (p36 ? gg::q8p_row_bytes(k) : bytes_of((size_t) k)) : k;
         return true;
     }
     // a Q8_0 tensor's values as F32 (host)

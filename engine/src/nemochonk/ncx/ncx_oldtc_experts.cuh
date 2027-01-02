@@ -76,17 +76,26 @@ __device__ __forceinline__ void store8_h(__half* dst, const float (&w)[8]) {
 // Keep the kernel symbols for sm_61-only links, but compile WMMA only where it exists.
 #if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 700
 using namespace nvcuda;
-// one k16 step of the block tile: warp `wn` owns weight rows 16*wn .. +15 and both 16-pair tiles
-__device__ __forceinline__ void mma_tile(const __half* sA, const __half* sB, int wn, wmma::fragment<wmma::accumulator, 16, 16, 16, float> (&acc)[2]) {
+// one k16 step of the block tile: warp `wn` owns weight rows 16*wn .. +15 and the first `nmt` (1 or 2) 16-pair tiles.
+// BM2-2: nmt = 1 when the work item holds <= 16 pairs (the second kernel's `mt * 16 < cnt` guard in item_mma). Tile 1 then holds only the
+// zero rows the activation staging wrote for q >= cnt, and write_out never stores its rows (m < cnt fails for every m >= 16), so skipping
+// its loads and MMAs leaves every stored value as it was: acc[0] takes the same mma_sync sequence on the same operands, and acc[1] stays
+// at fill_fragment's zeros instead of the zero products. Bit-identical, so on by default; NCX_OLDTC_SKIP16=0 restores the old MMAs (A/B).
+// At the V100's default --tmax 1024 an item holds about 20 pairs on average (10240 routed pairs / 512 experts), so many items fit in one
+// tile; each saves half of its A loads and MMAs. These v1 kernels are Turing's path, and Volta's
+// when the v2 kernels below do not apply (NCX_OLDTC2=0, a pair list, or np % K10 != 0).
+__device__ __forceinline__ void mma_tile(const __half* sA, const __half* sB, int wn, int nmt, wmma::fragment<wmma::accumulator, 16, 16, 16, float> (&acc)[2]) {
     #pragma unroll
     for (int ks = 0; ks < 128; ks += 16) {
         wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::col_major> fb;
         wmma::load_matrix_sync(fb, sB + (size_t)(wn * 16) * LDT + ks, LDT);
         #pragma unroll
         for (int mt = 0; mt < 2; ++mt) {
-            wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> fa;
-            wmma::load_matrix_sync(fa, sA + (size_t)(mt * 16) * LDT + ks, LDT);
-            wmma::mma_sync(acc[mt], fa, fb, acc[mt]);
+            if (mt < nmt) {  // (uniform across the block: nmt depends only on the work item)
+                wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> fa;
+                wmma::load_matrix_sync(fa, sA + (size_t)(mt * 16) * LDT + ks, LDT);
+                wmma::mma_sync(acc[mt], fa, fb, acc[mt]);
+            }
         }
     }
 }
@@ -116,7 +125,8 @@ __device__ __forceinline__ void write_out(float* sC, wmma::fragment<wmma::accumu
 // W1: h[p][r] = dot(row r of w1 (4096 x 768), x_p); grid (4096 / 64, work items), 128 threads, dynamic smem oldtc::SMEM_TOTAL
 __global__ void __launch_bounds__(128) k_expert_w1_h(const ExpDesc* __restrict__ tab, const int* __restrict__ order, const int* __restrict__ wl_e,
                                                      const int* __restrict__ wl_s, const int* __restrict__ wl_c, const int* __restrict__ ng,
-                                                     const __nv_bfloat16* __restrict__ zb, const uint8_t* __restrict__ e8p, int K10, float* __restrict__ h) {
+                                                     const __nv_bfloat16* __restrict__ zb, const uint8_t* __restrict__ e8p, int K10, float* __restrict__ h,
+                                                     int skip16) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 700
     return;
 #else
@@ -130,6 +140,7 @@ __global__ void __launch_bounds__(128) k_expert_w1_h(const ExpDesc* __restrict__
     __half* sA = reinterpret_cast<__half*>(smem_raw);
     __half* sB = reinterpret_cast<__half*>(smem_raw + SMEM_A);
     const int cnt = wl_c[it], s0 = wl_s[it];
+    const int nmt = (skip16 && cnt <= 16) ? 1 : 2;  // BM2-2: 16-pair tiles that hold a stored row (see mma_tile)
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
     const int uu = tid & 15, rb = tid >> 4;  // unit within the half superblock, first of 8 rows (rb + 8 i)
     const int rowblk = blockIdx.x * BROWS;
@@ -176,7 +187,7 @@ __global__ void __launch_bounds__(128) k_expert_w1_h(const ExpDesc* __restrict__
             for (int i = 0; i < 8; ++i) sb_load1(d.c1, d.base, ROWS, COLS, rowblk + rb + 8 * i, sbi, uo, rr[i]);
         }
         __syncthreads();
-        mma_tile(sA, sB, warp, acc);
+        mma_tile(sA, sB, warp, nmt, acc);
     }
     __syncthreads();
     write_out(reinterpret_cast<float*>(sB), acc, warp, cnt, order, s0, h, ROWS, rowblk);
@@ -186,7 +197,8 @@ __global__ void __launch_bounds__(128) k_expert_w1_h(const ExpDesc* __restrict__
 // W2: y[p][r] = dot(row r of w2 (768 x 4096), a_p), a from k_expert_act (FP32); grid (768 / 64, work items), 128 threads
 __global__ void __launch_bounds__(128) k_expert_w2_h(const ExpDesc* __restrict__ tab, const int* __restrict__ order, const int* __restrict__ wl_e,
                                                      const int* __restrict__ wl_s, const int* __restrict__ wl_c, const int* __restrict__ ng,
-                                                     const float* __restrict__ abuf, const uint8_t* __restrict__ e8p, float* __restrict__ y) {
+                                                     const float* __restrict__ abuf, const uint8_t* __restrict__ e8p, float* __restrict__ y,
+                                                     int skip16) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 700
     return;
 #else
@@ -201,6 +213,7 @@ __global__ void __launch_bounds__(128) k_expert_w2_h(const ExpDesc* __restrict__
     __half* sB = reinterpret_cast<__half*>(smem_raw + SMEM_A);
     const uint8_t* base = d.base + d.w2off;
     const int cnt = wl_c[it], s0 = wl_s[it];
+    const int nmt = (skip16 && cnt <= 16) ? 1 : 2;  // BM2-2 (as k_expert_w1_h)
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
     const int uu = tid & 15, rb = tid >> 4;
     const int rowblk = blockIdx.x * BROWS;
@@ -239,7 +252,7 @@ __global__ void __launch_bounds__(128) k_expert_w2_h(const ExpDesc* __restrict__
             for (int i = 0; i < 8; ++i) sb_load1(d.c2, base, ROWS, COLS, rowblk + rb + 8 * i, sbi, uo, rr[i]);
         }
         __syncthreads();
-        mma_tile(sA, sB, warp, acc);
+        mma_tile(sA, sB, warp, nmt, acc);
     }
     __syncthreads();
     write_out(reinterpret_cast<float*>(sB), acc, warp, cnt, order, s0, y, ROWS, rowblk);
@@ -597,15 +610,17 @@ static bool launch_expert_pairs_grouped_h(const ExpDesc* tab, const int* d_ids, 
         if (g_probe) g_probe("x_w2");
         return true;
     }
+    // BM2-2: NCX_OLDTC_SKIP16=0 gives the v1 kernels back their MMAs on the empty second tile (same bits either way; for the A/B)
+    static const int skip16 = !std::getenv("NCX_OLDTC_SKIP16") || std::atoi(std::getenv("NCX_OLDTC_SKIP16")) != 0 ? 1 : 0;
     if (g_probe) g_probe("x_prep");
     k_group_pairs_h<<<1, 1024, 0, st>>>(d_ids, d_pairs, np, g_gsh.order, g_gsh.wl, g_gsh.wl + g_gsh.cap2, g_gsh.wl + 2 * g_gsh.cap2, g_gsh.ng);
-    k_expert_w1_h<<<dim3(4096 / oldtc::BROWS, need2), 128, oldtc::SMEM_TOTAL, st>>>(tab, g_gsh.order, wl_e, wl_s, wl_c, g_gsh.ng, sc.z, e8p, K10, sc.h);
+    k_expert_w1_h<<<dim3(4096 / oldtc::BROWS, need2), 128, oldtc::SMEM_TOTAL, st>>>(tab, g_gsh.order, wl_e, wl_s, wl_c, g_gsh.ng, sc.z, e8p, K10, sc.h, skip16);
     if (g_probe) g_probe("x_w1");
     for (int p0 = 0; p0 < np; p0 += 65535) {
         const int chunk = std::min(65535, np - p0);
         k_expert_act<<<dim3(4096 / 128, chunk), 128, 0, st>>>(tab, d_ids, d_pairs, sc.h, clamp_scale, sc.a, 0, p0);
     }
-    k_expert_w2_h<<<dim3(768 / oldtc::BROWS, need2), 128, oldtc::SMEM_TOTAL, st>>>(tab, g_gsh.order, wl_e, wl_s, wl_c, g_gsh.ng, sc.a, e8p, sc.y);
+    k_expert_w2_h<<<dim3(768 / oldtc::BROWS, need2), 128, oldtc::SMEM_TOTAL, st>>>(tab, g_gsh.order, wl_e, wl_s, wl_c, g_gsh.ng, sc.a, e8p, sc.y, skip16);
     if (g_probe) g_probe("x_w2");
     return true;
 }

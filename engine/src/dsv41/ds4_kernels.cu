@@ -2687,16 +2687,13 @@ bool fast_attn_enabled() {
 #endif
 }
 // BM-V4a, DS4_ATTN_WMMA70=1 (off by default): sparse_attn_wmma70_kernel for the chunked prompt on a compute capability 7.0 device
-// whose build holds sm_70 code for it (decided once a device); attn_wmma70_force() is the test programs' override
+// whose build holds sm_70 code for it and whose accumulator map passes the BM2-6d probe (decided once a device);
+// attn_wmma70_force() is the test programs' override
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
 int g_attn70_force = -1;
-bool attn_wmma70_enabled() {
-    if (g_attn70_force == 0) return false;
-    static const bool env = std::getenv("DS4_ATTN_WMMA70") != nullptr && std::atoi(std::getenv("DS4_ATTN_WMMA70")) != 0;
-    if (g_attn70_force < 0 && !env) return false;
+bool attn_wmma70_device(int dev) {   // a 7.0 device whose build holds sm_70 code for the kernel (cached a device)
     static std::atomic<int> cache[64];   // 0 unknown, 1 no, 2 yes
-    int dev = 0;
-    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
+    if (dev < 0 || dev >= 64) return false;
     int c = cache[dev].load(std::memory_order_relaxed);
     if (c == 0) {
         int maj = 0, mnr = 0;
@@ -2707,6 +2704,25 @@ bool attn_wmma70_enabled() {
         if (!yes) (void) cudaGetLastError();
         c = yes ? 2 : 1;
         cache[dev].store(c, std::memory_order_relaxed);
+    }
+    return c == 2;
+}
+// s: the stream the attention is about to run on (the probe runs there once; while s is being captured the scalar kernel is kept for now)
+bool attn_wmma70_enabled(cudaStream_t s) {
+    if (g_attn70_force == 0) return false;
+    static const bool env = std::getenv("DS4_ATTN_WMMA70") != nullptr && std::atoi(std::getenv("DS4_ATTN_WMMA70")) != 0;
+    if (g_attn70_force < 0 && !env) return false;
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || !attn_wmma70_device(dev)) return false;
+    static std::atomic<int> maps_ok[64];   // 0 unknown, 1 no, 2 yes
+    int c = maps_ok[dev].load(std::memory_order_relaxed);
+    if (c == 0) {
+        const int bits = wmma70_probe(s);
+        if (bits < 0) return false;   // (not decided yet: asked again at the next call)
+        c = (bits & kW70MapAcc) != 0 ? 2 : 1;
+        std::fprintf(stderr, "ds4: DS4_ATTN_WMMA70 on GPU%d: sm_70 WMMA fragment probe %s (maps 0x%x, need 0x%x)%s\n", dev,
+                     c == 2 ? "ok" : "FAILED", bits, kW70MapAcc, c == 2 ? "" : " - keeping the scalar packed attention");
+        maps_ok[dev].store(c, std::memory_order_relaxed);
     }
     return c == 2;
 }
@@ -3175,7 +3191,7 @@ void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int
         return;
     }
 #elif !defined(STRATA_METAL)
-    if (a.gen != 0 && T >= kA7Keys && heads % kA7Heads == 0 && attn_wmma70_enabled()) {   // (BM-V4a: sm_70 only, opt-in)
+    if (a.gen != 0 && T >= kA7Keys && heads % kA7Heads == 0 && attn_wmma70_enabled(s)) {   // (BM-V4a: sm_70 only, opt-in)
         strata_ds4_launch(sparse_attn_wmma70_kernel, dim3(heads / kA7Heads, T), kThreads, 0, s, q, win, (const uint8_t*) ckv, sel, sel_stride,
                           a, sink, heads, scale, out);
         return;
@@ -3205,10 +3221,19 @@ void attn_lean_force(int mode) { g_attn_lean_force = mode; }
 bool attn_wmma70_force(int mode) {
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
     g_attn70_force = mode;
-    return mode != 1 || attn_wmma70_enabled();
+    return mode != 1 || attn_wmma70_enabled(nullptr);
 #else
     (void) mode;
     return false;
+#endif
+}
+int attn_wmma70_probe() {   // (tests, BM2-6d)
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || !attn_wmma70_device(dev)) return -1;
+    return wmma70_probe(nullptr);
+#else
+    return -1;
 #endif
 }
 

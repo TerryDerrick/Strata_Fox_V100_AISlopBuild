@@ -168,6 +168,9 @@ void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int
 /// (tests, BM-V4a) the sm_70 WMMA prompt attention: -1 the DS4_ATTN_WMMA70 rule, 0 off, 1 on where the device and build have it;
 /// returns whether that mode can run here (mode 1 on anything but a 7.0 device with sm_70 code: false)
 bool attn_wmma70_force(int mode);
+/// (tests, BM2-6d) the sm_70 WMMA fragment probe on the current device: its bits (1 matrix_a row_major, 2 matrix_b col_major, 4 the
+/// F32 accumulator; sparse_attn_wmma70_kernel needs 4), or -1 when this is not a 7.0 device with sm_70 code for the kernel
+int attn_wmma70_probe();
 /// (tests) BM-R23 the routing's picks by one warp (DS4_ROUTE_WARP), BM-R20 the lean decode attention (DS4_ATTN_LEAN): -1 the variable,
 /// 0 off, 1 on (both give the original kernels' bits)
 void route_warp_force(int mode);
