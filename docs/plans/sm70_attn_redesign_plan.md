@@ -238,3 +238,10 @@ BR L31: 218 219 250 251 222 223 254 255
 ## U11 - wide probe geometrically dead; earlier-preload slower (2027-01-02)
 - L32_MLA_WIDE (8 warps x 16 tokens = 128 rows, half-staged Q 53.2 KB): IMA - the 128-row score tiles (c1/cx 32 KB) do not fit the 17.4 KB region they alias; the stage aliasing caps rows at 64. Dead, no bench.
 - Moving ldg_k(j+1) to the loop top (covered by score too, not just softmax/PV): PASS 9/9 but 86.8/84.5/84.3 - SLOWER than committed placement (86.3/84.1/83.9). Reverted; committed position (after score readback) stands.
+
+## U12 - redesign verdict: 64 rows/block is the smem-algebra CEILING (2027-01-02)
+- Explored the wider-block redesign (the one remaining lever from U11). Wall, three ways:
+  * Score tiles float x2 planes: 128 rows need 32.8 KB (fits K+V combined ONLY while K alive, ok) - but P + TcwA + TcwX + V simultaneously live at 8 warps = 16.4+16.4+16.4+17.4 = 66.6 KB > 43 KB stage.
+  * Tcw round-trips are TRANSPOSES (fragment (dim,token) -> acc (token,dim)); registers cannot transpose, so they cannot be elided. Half-precision Tcw planes shrink to 50.2 KB - still > 43.
+  * Half-precision SCORES would fit (16.4KB) but break the 2e-5 gate (1e-3 error).
+- 64 rows (4 warps x 16) is exactly what the 43 KB stage + full-stride-192 Q supports; the committed U10 layout (86.3/84.1/83.9, ~2.5% under golden) is the geometry's ceiling, not a stopping point. Line closed.
