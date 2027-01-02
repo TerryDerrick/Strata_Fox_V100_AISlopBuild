@@ -256,10 +256,15 @@ k_q4s_hmma_4p8c(const unsigned long long* __restrict__ grp_ptr,
                 load_matrix_sync(fb[1], wbase_s + 16 * kWP + ks, kWP);
 #pragma unroll
                 for (int mi = 0; mi < 6; ++mi) {
-                    fragment<matrix_a, 16, 16, 16, __half, row_major> fa;
-                    load_matrix_sync(fa, abase + (mi * 16) * kAP + ks, kAP);
-                    mma_sync(acc[mi][0], fa, fb[0], acc[mi][0]);
-                    mma_sync(acc[mi][1], fa, fb[1], acc[mi][1]);
+                    // BM-R6: a 16-row tile wholly past the tile's tokens (zero padding) is not multiplied: the epilogue never
+                    // stores it (m0 >= nt), so the stored rows are bit-identical.  A guard, not a break: the loop stays unrolled
+                    // and acc in registers (a break would leave acc[mi] indexed by a rolled loop).  Warp-uniform (wm, nt).
+                    if (wm * 96 + mi * 16 < nt) {
+                        fragment<matrix_a, 16, 16, 16, __half, row_major> fa;
+                        load_matrix_sync(fa, abase + (mi * 16) * kAP + ks, kAP);
+                        mma_sync(acc[mi][0], fa, fb[0], acc[mi][0]);
+                        mma_sync(acc[mi][1], fa, fb[1], acc[mi][1]);
+                    }
                 }
             }
 
