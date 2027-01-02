@@ -54,7 +54,9 @@ int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2
         ck(cudaGetDevice(&dev), "device");
         ck(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev), "cc");
         const int eff_major = strata::cc_major_of(major);
-        if (eff_major < 8) {
+        // BM-V7b: Volta runs mode 4 on the m8n8k4 kernel with STRATA_PROMPT_ATTN_Q4_V70=1 (opt-in)
+        const char* v70 = std::getenv("STRATA_PROMPT_ATTN_Q4_V70");
+        if (eff_major < 8 && !(eff_major == 7 && major == 7 && v70 != nullptr && v70[0] == '1')) {
             std::printf("SKIP q4_0 ctx %lld: the tensor-core kernel takes Q4_0 KV on sm_80+ only (this device: sm_%d)\n",
                         (long long) ctx, eff_major);
             return 0;

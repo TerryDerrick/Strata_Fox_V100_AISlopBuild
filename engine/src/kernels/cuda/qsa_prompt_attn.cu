@@ -4876,20 +4876,45 @@ __device__ __forceinline__ void mma884(float* c, uint32_t a0, uint32_t a1, uint3
 #endif
 }
 
+// BM-V7b (--kv q4_0 on Volta, STRATA_PROMPT_ATTN_Q4_V70=1): q4_0 block b of pool row r (-1: a row the selection or the KV streaming left
+// out) as 32 exact int8 codes (code - 8) at dst (4-byte aligned), in q4_0's element order (byte j of the block: element j in the low nibble,
+// j + 16 in the high one); returns the block's fp16 scale in FP32 (0 for a missing row, whose codes are 0).  The block is 2-byte aligned
+// (18 bytes), so it is read as nine 16-bit words.
+__device__ __forceinline__ float v70_q4_unpack(const uint8_t* pool, long long r, int b, uint32_t* dst) {
+    constexpr int BYTES = (HD / QK4_0) * (int) sizeof(block_q4_0);
+    uint32_t w[QK4_0 / 8] = {0u, 0u, 0u, 0u};
+    float d = 0.0f;
+    if (r >= 0) {
+        const uint16_t* blk = reinterpret_cast<const uint16_t*>(pool + r * BYTES + (long long) b * (long long) sizeof(block_q4_0));
+        d = __half2float(__ushort_as_half(__ldg(blk)));
+#pragma unroll
+        for (int j = 0; j < QK4_0 / 8; ++j) w[j] = (uint32_t) __ldg(blk + 1 + 2 * j) | ((uint32_t) __ldg(blk + 2 + 2 * j) << 16);
+    }
+#pragma unroll
+    for (int j = 0; j < QK4_0 / 8; ++j) {
+        dst[j] = r >= 0 ? __vsub4(w[j] & 0x0F0F0F0Fu, 0x08080808u) : 0u;
+        dst[j + QK4_0 / 8] = r >= 0 ? __vsub4((w[j] >> 4) & 0x0F0F0F0Fu, 0x08080808u) : 0u;
+    }
+    return d;
+}
+
 template <int KV_MODE>
 struct Smem70 {
+    // BM-V7b mode 4 (--kv q4_0): K and V as exact int8 codes (code - 8), as mode 1's; a scale per 32 dims (NG4 = 8 groups)
+    static constexpr bool I8V = KV_MODE == 1 || KV_MODE == 4;
+    static constexpr int NG4 = KV_MODE == 4 ? 8 : 4;
     using KElem = typename std::conditional<KV_MODE == 0, __half, int8_t>::type;
-    using VElem = typename std::conditional<KV_MODE == 1, int8_t, __half>::type;
+    using VElem = typename std::conditional<I8V, int8_t, __half>::type;
     static constexpr int KROW = KV_MODE == 0 ? HD + 8 : HD + 16;
-    static constexpr int VROW = KV_MODE == 1 ? HD + 16 : HD + 8;
+    static constexpr int VROW = I8V ? HD + 16 : HD + 8;
     __half qh[16][QS];
     __half ql[16][QS];
     union {                      // #5523: K is consumed by scores before V is written -> <=47 KiB (2 blocks/SM on Volta for fp16 & k8v4)
         KElem k[CH][KROW];
         VElem v[CH][VROW];
     };
-    float ks[CH][4];
-    float vs[CH][4];
+    float ks[CH][NG4];
+    float vs[CH][NG4];
     float part[4][16][CH + 4];   // q.k per dim group (scaled by the cell's K scale)
     float s[16][CH + 4];         // the chunk's probabilities
     float qmax[THREADS / 32];
@@ -4976,6 +5001,12 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
             static_assert((CH * KPIECES) % THREADS == 0, "the staging pieces divide evenly");
             // issue every global load of a thread before any of its stores: they then overlap each other instead
             // of paying the HBM latency one at a time
+            if constexpr (KV_MODE == 4) {   // BM-V7b: the K rows' q4_0 blocks as int8 codes, their scales per 32 dims (v70_q4_unpack)
+                for (int i = t; i < CH * (HD / QK4_0); i += THREADS) {
+                    const int c = i / (HD / QK4_0), b = i % (HD / QK4_0);
+                    S.ks[c][b] = v70_q4_unpack(p.k_q4, S.row[rbuf][c], b, reinterpret_cast<uint32_t*>(&S.k[c][b * QK4_0]));
+                }
+            } else {
             uint4 kx[KPT];
             int kc[KPT], kp[KPT];
 #pragma unroll
@@ -5012,6 +5043,7 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
                 S.ks[c][g] = a;
                 S.vs[c][g] = b;
             }
+            }   // KV_MODE != 4
         }
         __syncthreads();
         // scores: warp w = dim group w (64 dims), QP q = cells 8q..8q+7. The hi and lo halves of q accumulate in
@@ -5025,11 +5057,24 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
 #pragma unroll
                 for (int i = 0; i < 8; ++i) tg[rb][i] = tgl[rb][i] = 0.0f;
             const int cell_b = qp * 8 + jj;
+            float fold[2][8];   // BM-V7b mode 4: the first 32 dims' partial times their q4_0 scale (unused otherwise)
 #pragma unroll
             for (int ks = 0; ks < 16; ++ks) {
+                if constexpr (KV_MODE == 4) {
+                    if (ks == 8) {   // dims 64w..64w+31 done: q4_0 block 2w's scale in FP32, and the chains start again for block 2w + 1
+#pragma unroll
+                        for (int rb = 0; rb < 2; ++rb)
+#pragma unroll
+                            for (int i = 0; i < 8; ++i) {
+                                const int cell = qp * 8 + ccol + 4 * (i >> 2) + (i & 1);
+                                fold[rb][i] = (tg[rb][i] + tgl[rb][i]) * S.ks[cell][2 * warp];
+                                tg[rb][i] = tgl[rb][i] = 0.0f;
+                            }
+                    }
+                }
                 const int d0 = warp * 64 + ks * 4;
                 uint32_t b0, b1;
-                if constexpr (KV_MODE != 0) {   // modes 1 and 3: the K side is INT8 codes, exact in FP16
+                if constexpr (KV_MODE != 0) {   // modes 1, 3 and 4: the K side is INT8 codes, exact in FP16
                     const uint32_t raw = *reinterpret_cast<const uint32_t*>(&S.k[cell_b][d0]);
                     b0 = i8x2_to_h2(raw & 0xffffu);
                     b1 = i8x2_to_h2(raw >> 16);
@@ -5052,7 +5097,8 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
                 for (int i = 0; i < 8; ++i) {
                     const int row = rb * 8 + crow + 2 * ((i >> 1) & 1);
                     const int cell = qp * 8 + ccol + 4 * (i >> 2) + (i & 1);
-                    S.part[warp][row][cell] = (tg[rb][i] + tgl[rb][i]) * S.ks[cell][warp];
+                    if constexpr (KV_MODE == 4) S.part[warp][row][cell] = fold[rb][i] + (tg[rb][i] + tgl[rb][i]) * S.ks[cell][2 * warp + 1];
+                    else S.part[warp][row][cell] = (tg[rb][i] + tgl[rb][i]) * S.ks[cell][warp];
                 }
         }
         __syncthreads();
@@ -5090,7 +5136,12 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
             }
         }
         // #5523: scores are finished (syncthreads above) — now gather V into the shared K/V union before p.v.
-        if constexpr (KV_MODE == 3) {   // V: dequantize the row's q4_0 blocks straight into the fp16 V row
+        if constexpr (KV_MODE == 4) {   // BM-V7b: V's q4_0 blocks as int8 codes, their scales per 32 dims (folded into p below, as mode 1's)
+            for (int i = t; i < CH * (HD / QK4_0); i += THREADS) {
+                const int c = i / (HD / QK4_0), b = i % (HD / QK4_0);
+                S.vs[c][b] = v70_q4_unpack(p.v_q4, S.row[rbuf][c], b, reinterpret_cast<uint32_t*>(&S.v[c][b * QK4_0]));
+            }
+        } else if constexpr (KV_MODE == 3) {   // V: dequantize the row's q4_0 blocks straight into the fp16 V row
             constexpr int BLKS = HD / QK4_0;
             constexpr int BYTES = BLKS * (int) sizeof(block_q4_0);
             for (int i = t; i < CH * BLKS; i += THREADS) {
@@ -5136,11 +5187,26 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
         // p.v: warp w owns dims [64w, 64w+64) (int8 scale group w), QP q its 16 dims 64w+16q..; the V scale is folded
         // into p relative to the chunk's largest, times 2^14 (as v1)
         {
+            // BM-V7b mode 4: QP q's 16 dims 64w+16q.. lie in q4_0 block vg = 2w + q / 2, so each quad pair folds its own block's scale into its
+            // own A operand (the m8n8k4 quad pairs take separate A fragments); the largest MAGNITUDE sets vup (q4_0's scales are signed)
+            const int vg = KV_MODE == 4 ? 2 * warp + (qp >> 1) : warp;
             float vmax = 0.0f;
+            if constexpr (KV_MODE == 4) {
+                float vm0 = 0.0f, vm1 = 0.0f;
 #pragma unroll
-            for (int c = lane; c < CH; c += 32) vmax = fmaxf(vmax, S.vs[c][warp]);
+                for (int c = lane; c < CH; c += 32) { vm0 = fmaxf(vm0, fabsf(S.vs[c][2 * warp])); vm1 = fmaxf(vm1, fabsf(S.vs[c][2 * warp + 1])); }
 #pragma unroll
-            for (int o = 16; o > 0; o >>= 1) vmax = fmaxf(vmax, __shfl_xor_sync(0xffffffffu, vmax, o));
+                for (int o = 16; o > 0; o >>= 1) {
+                    vm0 = fmaxf(vm0, __shfl_xor_sync(0xffffffffu, vm0, o));
+                    vm1 = fmaxf(vm1, __shfl_xor_sync(0xffffffffu, vm1, o));
+                }
+                vmax = (qp >> 1) ? vm1 : vm0;
+            } else {
+#pragma unroll
+                for (int c = lane; c < CH; c += 32) vmax = fmaxf(vmax, S.vs[c][warp]);
+#pragma unroll
+                for (int o = 16; o > 0; o >>= 1) vmax = fmaxf(vmax, __shfl_xor_sync(0xffffffffu, vmax, o));
+            }
             const float vup = vmax > 0.0f ? 16384.0f / vmax : 0.0f, vdown = vmax * (1.0f / 16384.0f);
             float tmp[kRB][2][8], tmpl[kRB][2][8];   // the hi and lo halves of p in separate chains (see the scores)
 #pragma unroll
@@ -5154,7 +5220,7 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
                 const int c0 = ks * 4;
                 float w[4];
 #pragma unroll
-                for (int e = 0; e < 4; ++e) w[e] = S.vs[c0 + e][warp] * vup;
+                for (int e = 0; e < 4; ++e) w[e] = S.vs[c0 + e][vg] * vup;
                 uint2 ah[kRB], al[kRB];
 #pragma unroll
                 for (int rb = 0; rb < kRB; ++rb) {
@@ -5171,7 +5237,7 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
                 for (int nt = 0; nt < 2; ++nt) {
                     const int d = warp * 64 + qp * 16 + nt * 8 + jj;
                     uint32_t b0, b1;
-                    if constexpr (KV_MODE == 1) {
+                    if constexpr (KV_MODE == 1 || KV_MODE == 4) {
                         const uint32_t x0 = (uint8_t) S.v[c0][d] | ((uint32_t) (uint8_t) S.v[c0 + 1][d] << 8);
                         const uint32_t x1 = (uint8_t) S.v[c0 + 2][d] | ((uint32_t) (uint8_t) S.v[c0 + 3][d] << 8);
                         b0 = i8x2_to_h2(x0);
@@ -8074,6 +8140,13 @@ bool qsa_prompt_attn_batch(const float* q, const QsaAttnPools& pools, const int3
             const char* v = std::getenv("STRATA_PROMPT_ATTN_Q4_TC");
             return v != nullptr && v[0] == '1';
         }();
+        // BM-V7b: Volta runs mode 4 on the m8n8k4 kernel with STRATA_PROMPT_ATTN_Q4_V70=1 (opt-in: exact int8 codes, the q4_0 scales in FP32 - K's
+        // per 32 dims in the scores, V's folded into p as mode 1's - another summation order than the decode kernel it replaces); unset: as before
+        static const bool q4_v70 = [] {
+            const char* v = std::getenv("STRATA_PROMPT_ATTN_Q4_V70");
+            return v != nullptr && v[0] == '1';
+        }();
+        if (volta && q4_v70 && !q4_off && pools.v_q4 != nullptr) return launch70<4>(q, pools, ids, steps, cap, s, attn, n_q, st);
         if (q4_off || volta || (turing && !q4_tc) || pools.v_q4 == nullptr) return false;
 #if defined(STRATA_Q4_LITE) && !defined(__HIPCC__)
         if (!turing && q4_i8v3_enabled()) {
