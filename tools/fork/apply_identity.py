@@ -43,6 +43,7 @@ RELEASE_URL_FILES = [
     "terminal/tests/terminal/test_feed_aarch64.py",
     "terminal/tests/terminal/test_release_config.py",
     "terminal/tests/terminal/test_engine_component.py",
+    "terminal/tests/terminal/test_drafting_tuned.py",   # its default_feed() test expects the project's own feed
     "app/host/tests/updates.test.mjs",
     "app/host/tests/update-review.test.mjs",
     "app/host/tests/bundled-engine.test.mjs",
