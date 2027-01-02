@@ -177,6 +177,11 @@ void launch_gdp_prefill_fused(__nv_bfloat16* d_fused, __nv_bfloat16* q_conv, __n
                               float* ssm, const __nv_bfloat16* o_norm_w, __nv_bfloat16* d_o, __nv_bfloat16* d_onorm,
                               void* wy_ws, size_t wy_ws_bytes,
                               int T, int H, float decay_lower_bound, float eps, cudaStream_t st);
+#if !defined(STRATA_USE_HIP)
+// BM-V5a test hook (ncx v70test): the GDP scan stage alone with a forced variant (0 generic, 1 sm_70 scalar, 2 sm_70 WMMA WY, 3 sm_75+ WY)
+bool gdp_scan_variant(int variant, const __nv_bfloat16* fused, const float* A_log, const float* dt_bias, float* ssm, __nv_bfloat16* d_o,
+                      void* wy_ws, size_t wy_ws_bytes, int T, int H, float decay_lower_bound, cudaStream_t st);
+#endif
 // Milestone 4: zero-history speculative verify (read-only on live state) + single-launch 2D-grid multi-layer GDP commit
 struct GdpCommitDesc {
     const __nv_bfloat16* ver_fused;

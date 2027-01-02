@@ -957,6 +957,334 @@ __global__ void __launch_bounds__(128, 4) k_gdp_wy_scan_c16(
 }
 
 #if !defined(STRATA_USE_HIP)
+// ---- BM-V5a: the chunk-16 WY scan on the Volta (sm_70) FP16 tensor cores, NCX_GDP_WY70=1 (default 0) ----
+// sm_70 has none of the mma.sync shapes k_gdp_wy_prep_c16 / k_gdp_wy_scan_c16 are written in (m16n8k16 is sm_80, m16n8k8 sm_75), so the V100
+// runs the per-token scalar recurrence k_gdp_scan_prompt_v70 (32 GDP layers of the trunk). These two kernels are the same algorithm, the same
+// per-(chunk, head) workspace (WY_* offsets, FP16 on sm_70 exactly as on sm_75: Wy16 = __half, f2wy saturates) and the same order of the
+// scalar steps; only the three matrix products run on nvcuda::wmma (FP16 x FP16 -> FP32, the nc_kernels.cu k_bf16_gemm_wmma pattern):
+//   prep  Gram   KQ[64,128] @ K^T[128,48]        -> 9 lower-triangle 16x16x16 tiles (the 18 m16n8 tiles of the sm_75 kernel, pairwise)
+//   scan  proj   [W;Q_eff][64,128] @ S^T[128,8]  -> m32n8k16, 2 row tiles x 2 K halves over the 4 warps, halves summed in FP32
+//   scan  update S^T[128,8] = g S^T + K_end^T[128,48] @ U^T[48,8] -> m32n8k16, one 32-row tile per warp; the FP32 accumulator fragment holds
+//                S^T across all chunks of the launch (loaded from / stored to the head state in global memory with mem_col_major, ld 128)
+// WMMA's internal FP32 summation order is not the mma.sync order of sm_75, so the result is not bit-identical to any other path; the parity
+// line is `ncx v70test` (docs/v100-bigmodels/nemochonk.md): rel-L2 of the head outputs and the final state against k_gdp_scan_prompt_v70,
+// and the golden run (top-1 / KL against the reference line 92.09 / 0.0839).
+template <int HEADS = 24>
+__global__ void __launch_bounds__(128, 2) k_gdp_wy_prep_c16_v70(
+    const __nv_bfloat16* __restrict__ fused,
+    const float* __restrict__ A_log, const float* __restrict__ dt_bias,
+    uint8_t* __restrict__ ws_base,
+    int t_base, int T, int H, float decay_lower_bound) {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 700) && (__CUDA_ARCH__ < 800)
+    using namespace nvcuda;
+    GDP_USE_LAYOUT(HEADS);
+    const int ch = blockIdx.x;
+    const int h = blockIdx.y;
+    const int t0 = t_base + ch * 16;
+    const int tc = min(16, T - t0);
+    if (tc <= 0) return;
+    const int mc = tc * 3;
+    const int tid = threadIdx.x;
+    const int wid = tid >> 5;
+    const int lane = tid & 31;
+
+    uint8_t* cws = ws_base + ((size_t)ch * H + h) * WY_CHUNK_BYTES;
+    Wy16* ws_W    = reinterpret_cast<Wy16*>(cws + WY_W_OFF);
+    Wy16* ws_Kend = reinterpret_cast<Wy16*>(cws + WY_KEND_OFF);
+    Wy16* ws_Qeff = reinterpret_cast<Wy16*>(cws + WY_QEFF_OFF);
+    Wy16* ws_U0   = reinterpret_cast<Wy16*>(cws + WY_U0_OFF);
+    Wy16* ws_O0   = reinterpret_cast<Wy16*>(cws + WY_O0_OFF);
+    float* ws_gtot         = reinterpret_cast<float*>(cws + WY_GTOT_OFF);
+
+    __shared__ float sG[64][49];
+    __shared__ __align__(32) union {
+        Wy16 sKQ[64][136];   // 136 halves = 272 B rows: 16-row tile steps of 4352 B and 16-column steps of 32 B keep wmma's 256-bit alignment
+        float sW[48][129];
+    } sh;
+    __shared__ Wy16 sQ_save[16][128];
+    __shared__ __align__(32) float s_stage[4][16][16];   // one Gram tile per warp on its way to sG (sG's ld 49 is not a wmma ldm)
+    __shared__ float s_beta[48];
+    __shared__ float s_kinv[48];
+    __shared__ float s_gp[16];
+    __shared__ float s_ge[16];
+    __shared__ float s_gr[16][16];
+
+    const float neg_exp_a = -expf(A_log[h]);
+    const float bias_h = dt_bias[h];
+    const float q_scale = rsqrtf(128.0f);
+
+    // 1a. Cumulative intra-chunk decays (as k_gdp_wy_prep_c16)
+    if (tid < 16) {
+        float g_val = 1.0f;
+        if (tid < tc) {
+            const float d_in = bf2f_u(fused[(size_t)(t0 + tid) * FUSED_STRIDE + D_OFF + h]) + bias_h;
+            g_val = expf(fmaxf(neg_exp_a * softplus_f(d_in), decay_lower_bound));
+        }
+        s_gp[tid] = g_val;
+    }
+    __syncthreads();
+    if (tid < 16) {
+        float f = 1.0f;
+        for (int b = tid; b >= 0; --b) {
+            s_gr[tid][b] = f;
+            f *= s_gp[b];
+        }
+        s_ge[tid] = f;
+    }
+    __syncthreads();
+    if (tid < 16) {
+        const float gp_t = s_ge[tid];
+        s_gp[tid] = gp_t;
+        s_ge[tid] = (tid < tc) ? s_gr[tc - 1][tid] : 1.0f;
+    }
+    __syncthreads();
+
+    // 1b. Load & L2-normalize K[0..mc-1] + Q[0..tc-1]; write K_end directly to workspace (as k_gdp_wy_prep_c16)
+    for (int idx = wid; idx < 64; idx += 4) {
+        if (idx < 48) {
+            if (idx < mc) {
+                const int tl = idx / 3;
+                const int u = idx - tl * 3;
+                const __nv_bfloat16* row = fused + (size_t)(t0 + tl) * FUSED_STRIDE;
+                const float4 kv = ld_bf16x4(row + K_OFF + (h * 3 + u) * 128 + lane * 4);
+                const float kinv = rsqrtf(wsum32(kv.x * kv.x + kv.y * kv.y + kv.z * kv.z + kv.w * kv.w) + 1e-6f);
+                const float kx = kv.x * kinv, ky = kv.y * kinv, kz = kv.z * kinv, kw = kv.w * kinv;
+                sh.sKQ[idx][lane * 4 + 0] = f2wy(kx);
+                sh.sKQ[idx][lane * 4 + 1] = f2wy(ky);
+                sh.sKQ[idx][lane * 4 + 2] = f2wy(kz);
+                sh.sKQ[idx][lane * 4 + 3] = f2wy(kw);
+                const float ge = s_ge[tl];
+                ws_Kend[idx * 128 + lane * 4 + 0] = f2wy(kx * ge);
+                ws_Kend[idx * 128 + lane * 4 + 1] = f2wy(ky * ge);
+                ws_Kend[idx * 128 + lane * 4 + 2] = f2wy(kz * ge);
+                ws_Kend[idx * 128 + lane * 4 + 3] = f2wy(kw * ge);
+                if (lane == 0) {
+                    s_kinv[idx] = kinv;
+                    s_beta[idx] = sigmoid_f(bf2f_u(row[B_OFF + h * 3 + u]));
+                }
+            } else {
+                *reinterpret_cast<uint2*>(&sh.sKQ[idx][lane * 4]) = make_uint2(0u, 0u);
+                *reinterpret_cast<uint2*>(&ws_Kend[idx * 128 + lane * 4]) = make_uint2(0u, 0u);
+                if (lane == 0) { s_kinv[idx] = 0.f; s_beta[idx] = 0.f; }
+            }
+        } else {
+            const int ql = idx - 48;
+            if (ql < tc) {
+                const __nv_bfloat16* row = fused + (size_t)(t0 + ql) * FUSED_STRIDE;
+                const float4 qv = ld_bf16x4(row + Q_OFF + h * 128 + lane * 4);
+                const float qinv = rsqrtf(wsum32(qv.x * qv.x + qv.y * qv.y + qv.z * qv.z + qv.w * qv.w) + 1e-6f) * q_scale;
+                const Wy16 b0 = f2wy(qv.x * qinv), b1 = f2wy(qv.y * qinv);
+                const Wy16 b2 = f2wy(qv.z * qinv), b3 = f2wy(qv.w * qinv);
+                sh.sKQ[idx][lane * 4 + 0] = b0; sh.sKQ[idx][lane * 4 + 1] = b1;
+                sh.sKQ[idx][lane * 4 + 2] = b2; sh.sKQ[idx][lane * 4 + 3] = b3;
+                sQ_save[ql][lane * 4 + 0] = b0; sQ_save[ql][lane * 4 + 1] = b1;
+                sQ_save[ql][lane * 4 + 2] = b2; sQ_save[ql][lane * 4 + 3] = b3;
+            } else {
+                *reinterpret_cast<uint2*>(&sh.sKQ[idx][lane * 4]) = make_uint2(0u, 0u);
+                *reinterpret_cast<uint2*>(&sQ_save[ql][lane * 4]) = make_uint2(0u, 0u);
+            }
+        }
+    }
+    __syncthreads();
+
+    // 2. Tensor-core Gram on wmma 16x16x16: the 9 tiles (row tile, column tile) that hold j < i (K rows) or j < 3(q+1) (Q rows).
+    //    A = KQ rows (row_major, ld 136), B[k][n] = KQ[n0 + n][k] (col_major view of the same rows). Each warp stages its tile in s_stage and
+    //    applies the beta / decay mask of k_gdp_wy_prep_c16 on the way to sG (same elements written: rows 0..63 x the tile's 16 columns).
+    static constexpr uint8_t kTiles70[9][2] = {{0, 0}, {1, 0}, {1, 1}, {2, 0}, {2, 1}, {2, 2}, {3, 0}, {3, 1}, {3, 2}};
+    for (int ti = wid; ti < 9; ti += 4) {
+        const int m0 = (int)kTiles70[ti][0] * 16;
+        const int n0 = (int)kTiles70[ti][1] * 16;
+        wmma::fragment<wmma::accumulator, 16, 16, 16, float> acc;
+        wmma::fill_fragment(acc, 0.f);
+        #pragma unroll
+        for (int k0 = 0; k0 < 128; k0 += 16) {
+            wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> fa;
+            wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::col_major> fb;
+            wmma::load_matrix_sync(fa, &sh.sKQ[m0][k0], 136);
+            wmma::load_matrix_sync(fb, &sh.sKQ[n0][k0], 136);
+            wmma::mma_sync(acc, fa, fb, acc);
+        }
+        wmma::store_matrix_sync(&s_stage[wid][0][0], acc, 16, wmma::mem_row_major);
+        __syncwarp();
+        #pragma unroll
+        for (int e = 0; e < 8; ++e) {
+            const int idx = lane + 32 * e;
+            const int rr = idx >> 4, cc = idx & 15;
+            const int row = m0 + rr, col = n0 + cc;
+            const float a = s_stage[wid][rr][cc];
+            float val = 0.f;
+            if (row < 48) {
+                if (col < row) val = s_beta[row] * s_gr[row / 3][col / 3] * a;
+            } else {
+                const int q = row - 48;
+                if (col < 3 * (q + 1)) val = s_gr[q][col / 3] * a;
+            }
+            sG[row][col] = val;
+        }
+        __syncwarp();   // s_stage[wid] is rewritten by this warp's next tile
+    }
+    __syncthreads();
+
+    // 3. Parallel FP32 forward-sub for U_0[48,64] + intra-chunk output O_0[16,64] (as k_gdp_wy_prep_c16)
+    if (tid < 64) {
+        const int dv = tid;
+        for (int i = 0; i < mc; ++i) {
+            const int tl = i / 3;
+            const int u = i - tl * 3;
+            float v = s_beta[i] * bf2f_u(fused[(size_t)(t0 + tl) * FUSED_STRIDE + V_OFF + (h * 3 + u) * 64 + dv]);
+            for (int j = 0; j < i; ++j) v = fmaf(-sG[i][j], sh.sW[j][dv], v);
+            sh.sW[i][dv] = v;
+            ws_U0[i * 64 + dv] = f2wy(v);
+        }
+        for (int i = mc; i < 48; ++i) ws_U0[i * 64 + dv] = f2wy(0.f);
+        for (int q = 0; q < tc; ++q) {
+            float o = 0.f;
+            const int jend = 3 * (q + 1);
+            for (int j = 0; j < jend; ++j) o = fmaf(sG[48 + q][j], sh.sW[j][dv], o);
+            ws_O0[q * 64 + dv] = f2wy(o);
+        }
+    }
+    __syncthreads();
+
+    // 4. Parallel FP32 forward-sub for W[48,128] + effective query Q_eff[16,128] (as k_gdp_wy_prep_c16)
+    {
+        const int dk = tid;
+        for (int i = 0; i < mc; ++i) {
+            const int tl = i / 3;
+            const int u = i - tl * 3;
+            const float kn = bf2f_u(fused[(size_t)(t0 + tl) * FUSED_STRIDE + K_OFF + (h * 3 + u) * 128 + dk]) * s_kinv[i];
+            float w = s_beta[i] * s_gp[tl] * kn;
+            for (int j = 0; j < i; ++j) w = fmaf(-sG[i][j], sh.sW[j][dk], w);
+            sh.sW[i][dk] = w;
+            ws_W[i * 128 + dk] = f2wy(w);
+        }
+        for (int i = mc; i < 48; ++i) ws_W[i * 128 + dk] = f2wy(0.f);
+        for (int q = 0; q < tc; ++q) {
+            float qe = s_gp[q] * wy2f(sQ_save[q][dk]);
+            const int jend = 3 * (q + 1);
+            for (int j = 0; j < jend; ++j) qe = fmaf(-sG[48 + q][j], sh.sW[j][dk], qe);
+            ws_Qeff[q * 128 + dk] = f2wy(qe);
+        }
+        for (int q = tc; q < 16; ++q) ws_Qeff[q * 128 + dk] = f2wy(0.f);
+    }
+    if (tid == 0) *ws_gtot = s_gp[tc - 1];
+#else
+    (void)fused; (void)A_log; (void)dt_bias; (void)ws_base; (void)t_base; (void)T; (void)H; (void)decay_lower_bound;
+#endif
+}
+
+__global__ void __launch_bounds__(128, 4) k_gdp_wy_scan_c16_v70(
+    const uint8_t* __restrict__ ws_base,
+    float* __restrict__ ssm_state,
+    __nv_bfloat16* __restrict__ out,
+    int t_base, int T, int sub_chunks, int H) {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 700) && (__CUDA_ARCH__ < 800)
+    using namespace nvcuda;
+    const int h = blockIdx.x;
+    const int dv0 = blockIdx.y * 8;
+    const int tid = threadIdx.x;
+    const int wid = tid >> 5;
+    const int lane = tid & 31;
+
+    __shared__ __align__(32) Wy16 sMat[64][136];   // W[48,128] + Q_eff[16,128], then K_end[48,128] (17.4 KiB)
+    __shared__ __align__(32) Wy16 sS[8][136];      // FP16 mirror of S[dv0..dv0+7][0..127]
+    __shared__ __align__(32) Wy16 sU[8][56];       // U[8,48]: B operand of the update (col_major, ld 56)
+    __shared__ __align__(32) float sD[4][32 * 8];  // projection partials (row tile, K half) / the state tile of each warp
+
+    float* head_state = ssm_state + (size_t)h * 64 * 128;
+    const int m0 = wid * 32;   // this warp's 32 dk rows of S^T in the update
+    wmma::fragment<wmma::accumulator, 32, 8, 16, float> st;
+    // S^T[dk][dv] lives at head_state[dv * 128 + dk]: column-major, ld 128 (global, 128-byte aligned at dk0 multiple of 32)
+    wmma::load_matrix_sync(st, head_state + (size_t)dv0 * 128 + m0, 128, wmma::mem_col_major);
+    for (int i = tid; i < 8 * 128; i += 128) {
+        const int dv = i >> 7, dk = i & 127;
+        sS[dv][dk] = f2wy(head_state[(size_t)(dv0 + dv) * 128 + dk]);
+    }
+    __syncthreads();
+
+    const int pr0 = (wid & 1) * 32;   // projection: rows of [W; Q_eff]
+    const int pk0 = (wid >> 1) * 64;  // projection: K half
+    for (int ch = 0; ch < sub_chunks; ++ch) {
+        const int t0 = t_base + ch * 16;
+        const int tc = min(16, T - t0);
+        const int mc = tc * 3;
+        const uint8_t* cws = ws_base + ((size_t)ch * H + h) * WY_CHUNK_BYTES;
+        const Wy16* ws_W    = reinterpret_cast<const Wy16*>(cws + WY_W_OFF);
+        const Wy16* ws_Kend = reinterpret_cast<const Wy16*>(cws + WY_KEND_OFF);
+        const Wy16* ws_Qeff = reinterpret_cast<const Wy16*>(cws + WY_QEFF_OFF);
+        const Wy16* ws_U0   = reinterpret_cast<const Wy16*>(cws + WY_U0_OFF);
+        const Wy16* ws_O0   = reinterpret_cast<const Wy16*>(cws + WY_O0_OFF);
+        const float g_tot   = *reinterpret_cast<const float*>(cws + WY_GTOT_OFF);
+
+        // 1. W[48,128] + Q_eff[16,128] -> sMat[0..63]
+        for (int row = wid; row < 64; row += 4) {
+            const Wy16* src = (row < 48) ? (ws_W + row * 128 + lane * 4) : (ws_Qeff + (row - 48) * 128 + lane * 4);
+            *reinterpret_cast<uint2*>(&sMat[row][lane * 4]) = *reinterpret_cast<const uint2*>(src);
+        }
+        __syncthreads();
+
+        // 2. [W; Q_eff] @ S^T: warp = (row tile, K half); the two K halves are added in FP32 below
+        {
+            wmma::fragment<wmma::accumulator, 32, 8, 16, float> d;
+            wmma::fill_fragment(d, 0.f);
+            #pragma unroll
+            for (int ks = 0; ks < 64; ks += 16) {
+                wmma::fragment<wmma::matrix_a, 32, 8, 16, __half, wmma::row_major> fa;
+                wmma::fragment<wmma::matrix_b, 32, 8, 16, __half, wmma::col_major> fb;
+                wmma::load_matrix_sync(fa, &sMat[pr0][pk0 + ks], 136);
+                wmma::load_matrix_sync(fb, &sS[0][pk0 + ks], 136);
+                wmma::mma_sync(d, fa, fb, d);
+            }
+            wmma::store_matrix_sync(&sD[wid][0], d, 8, wmma::mem_row_major);
+        }
+        __syncthreads();
+
+        // 3. U = U_0 - W S^T (rows < 48) -> sU; O = O_0 + Q_eff S^T (rows 48..63) -> out; then K_end -> sMat[0..47] (sMat's W rows are read)
+        #pragma unroll
+        for (int e = 0; e < 4; ++e) {
+            const int idx = tid + 128 * e;   // 64 rows x 8 dv
+            const int row = idx >> 3, n = idx & 7;
+            const int rt = row >> 5, rr = row & 31;
+            const float dsum = sD[rt][rr * 8 + n] + sD[2 + rt][rr * 8 + n];
+            if (row < 48) {
+                sU[n][row] = (row < mc) ? f2wy(wy2f(ws_U0[row * 64 + dv0 + n]) - dsum) : f2wy(0.f);
+            } else {
+                const int q = row - 48;
+                if (q < tc) out[((size_t)(t0 + q) * H + h) * 64 + dv0 + n] = f2bf_u(wy2f(ws_O0[q * 64 + dv0 + n]) + dsum);
+            }
+        }
+        for (int row = wid; row < 48; row += 4)
+            *reinterpret_cast<uint2*>(&sMat[row][lane * 4]) = *reinterpret_cast<const uint2*>(ws_Kend + row * 128 + lane * 4);
+        __syncthreads();
+
+        // 4. Rank-48 state update S^T = g_tot * S^T + K_end^T @ U^T; A[dk][i] = K_end[i][dk] is sMat read column-major (ld 136)
+        #pragma unroll
+        for (int i = 0; i < st.num_elements; ++i) st.x[i] *= g_tot;
+        #pragma unroll
+        for (int k0 = 0; k0 < 48; k0 += 16) {
+            wmma::fragment<wmma::matrix_a, 32, 8, 16, __half, wmma::col_major> fa;
+            wmma::fragment<wmma::matrix_b, 32, 8, 16, __half, wmma::col_major> fb;
+            wmma::load_matrix_sync(fa, &sMat[k0][m0], 136);
+            wmma::load_matrix_sync(fb, &sU[0][k0], 56);
+            wmma::mma_sync(st, fa, fb, st);
+        }
+        // FP16 mirror of this warp's 32 dk rows for the next chunk's projection (sD[wid] was last read in step 3, before the barrier)
+        wmma::store_matrix_sync(&sD[wid][0], st, 32, wmma::mem_col_major);   // [dv][dk - m0]
+        __syncwarp();
+        #pragma unroll
+        for (int e = 0; e < 8; ++e) {
+            const int idx = lane + 32 * e;
+            const int n = idx >> 5, r = idx & 31;
+            sS[n][m0 + r] = f2wy(sD[wid][n * 32 + r]);
+        }
+        __syncthreads();
+    }
+    wmma::store_matrix_sync(head_state + (size_t)dv0 * 128 + m0, st, 128, wmma::mem_col_major);
+#else
+    (void)ws_base; (void)ssm_state; (void)out; (void)t_base; (void)T; (void)sub_chunks; (void)H;
+#endif
+}
+
 // Stage 1 with a right-looking solve. The left-looking loops of k_gdp_wy_prep_c16 wait for a shared-memory load and an FMA per (i, j) step, one after the other, with
 // 8 warps per SM. Here every unknown of a column lives in a register and row j is subtracted from all later rows at once: for each row the subtractions still run in
 // ascending j with the same operands, so the results are bit-identical, and nothing waits. The forward-substituted rows need no shared memory (4 blocks per SM).
@@ -1718,7 +2046,23 @@ static void launch_gdp_prefill_fused_t(__nv_bfloat16* d_fused, __nv_bfloat16* q_
     const bool wy_rl = (sm_ver >= 80) && (scan_mode == 4 || (scan_mode == 0 && s_sm_major[dev] == 8 && s_sm_minor[dev] == 6));
     const size_t per_ch_all_h = (size_t)H * WY_CHUNK_BYTES;
     const int max_sub_ch = (wy_ws && per_ch_all_h > 0) ? (int)(wy_ws_bytes / per_ch_all_h) : 0;
-    if ((scan_mode == 0 || scan_mode >= 4) && sm_ver >= 75 && T >= 32 && max_sub_ch >= 4) {
+    // BM-V5a: NCX_GDP_WY70=1 (default 0 until the box confirms it) runs the chunk-16 WY pair on the sm_70 FP16 tensor cores instead of the
+    // per-token k_gdp_scan_prompt_v70 below; same workspace, same chunking as the sm_75 pair.
+    static const bool wy70 = std::getenv("NCX_GDP_WY70") && std::atoi(std::getenv("NCX_GDP_WY70")) != 0;
+    if (wy70 && scan_mode == 0 && sm_ver == 70 && T >= 32 && max_sub_ch >= 4) {
+        if (!s_wy_carve[dev]) {   // prep: 47.1 KiB static smem x 2 blocks and scan: 24 KiB x 3 need the full 96 KiB carveout
+            s_wy_carve[dev] = true;
+            cudaFuncSetAttribute(k_gdp_wy_prep_c16_v70<HEADS>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+            cudaFuncSetAttribute(k_gdp_wy_scan_c16_v70, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+        }
+        const int n_chunks = (T + 15) / 16;
+        for (int ch0 = 0; ch0 < n_chunks; ch0 += max_sub_ch) {
+            const int sc = std::min(max_sub_ch, n_chunks - ch0);
+            const int t_base = ch0 * 16;
+            k_gdp_wy_prep_c16_v70<HEADS><<<dim3(sc, H), 128, 0, st>>>(d_fused, A_log, dt_bias, reinterpret_cast<uint8_t*>(wy_ws), t_base, T, H, decay_lower_bound);
+            k_gdp_wy_scan_c16_v70<<<dim3(H, 8), 128, 0, st>>>(reinterpret_cast<const uint8_t*>(wy_ws), ssm, d_o, t_base, T, sc, H);
+        }
+    } else if ((scan_mode == 0 || scan_mode >= 4) && sm_ver >= 75 && T >= 32 && max_sub_ch >= 4) {
         if (!s_wy_carve[dev] && sm_ver == 75) {
             s_wy_carve[dev] = true;
             cudaFuncSetAttribute(k_gdp_wy_prep_c16<HEADS>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
@@ -1783,6 +2127,55 @@ static void launch_gdp_prefill_fused_t(__nv_bfloat16* d_fused, __nv_bfloat16* q_
     const int total_heads = T * H;
     k_gdp_onorm_gated_strided<HEADS><<<(total_heads + 3) / 4, 128, 0, st>>>(d_o, d_fused, o_norm_w, d_onorm, total_heads, H, eps);
 }
+
+#if !defined(STRATA_USE_HIP)
+// BM-V5a test hook (`ncx v70test`): the scan stage alone (the input rows are taken as already convolved), 24 heads, with a forced variant:
+//   0 = k_gdp_scan_prompt (generic), 1 = k_gdp_gates_v70 + k_gdp_scan_prompt_v70 (the sm_70 default), 2 = the WMMA WY pair (NCX_GDP_WY70),
+//   3 = the mma.sync WY pair (sm_75+ only). Returns false when the variant cannot run here.
+static bool gdp_scan_variant_impl(int variant, const __nv_bfloat16* fused, const float* A_log, const float* dt_bias, float* ssm, __nv_bfloat16* d_o,
+                                  void* wy_ws, size_t wy_ws_bytes, int T, int H, float decay_lower_bound, cudaStream_t st) {
+    if (H != 24) return false;
+    int dev = 0, maj = 0, mnr = 0;
+    cudaGetDevice(&dev);
+    cudaDeviceGetAttribute(&maj, cudaDevAttrComputeCapabilityMajor, dev);
+    cudaDeviceGetAttribute(&mnr, cudaDevAttrComputeCapabilityMinor, dev);
+    // NCX_V70_FORCE=1: run the sm_70 variants on a newer card. Only meaningful for a binary built for compute_70 alone (-DCMAKE_CUDA_ARCHITECTURES=70):
+    // the driver then JIT-compiles the compute_70 PTX, in which __CUDA_ARCH__ == 700 selects the sm_70 kernel bodies (a functional check, not a timing)
+    static const bool force70 = std::getenv("NCX_V70_FORCE") && std::atoi(std::getenv("NCX_V70_FORCE")) != 0;
+    const int sm_ver = (force70 && maj * 10 + mnr >= 70) ? 70 : maj * 10 + mnr;
+    const size_t per_ch_all_h = (size_t)H * WY_CHUNK_BYTES;
+    const int max_sub_ch = (wy_ws && per_ch_all_h > 0) ? (int)(wy_ws_bytes / per_ch_all_h) : 0;
+    const int n_chunks = (T + 15) / 16;
+    if (variant == 0) {
+        k_gdp_scan_prompt<24><<<dim3(H, 8), 128, 0, st>>>(fused, A_log, dt_bias, ssm, d_o, T, H, decay_lower_bound);
+    } else if (variant == 1) {
+        if (sm_ver != 70) return false;
+        const int nsteps = (T + 7) / 8;
+        float* gates = nullptr;
+        if (cudaMalloc(&gates, (size_t)nsteps * H * GATE_REC * sizeof(float)) != cudaSuccess) return false;
+        k_gdp_gates_v70<<<dim3(nsteps, H), 32, 0, st>>>(fused, A_log, dt_bias, gates, T, H, decay_lower_bound);
+        k_gdp_scan_prompt_v70<<<dim3(H, 2), 1024, 0, st>>>(fused, gates, ssm, d_o, T, H);
+        cudaStreamSynchronize(st);
+        cudaFree(gates);
+    } else if (variant == 2 || variant == 3) {
+        if ((variant == 2 && sm_ver != 70) || (variant == 3 && sm_ver < 75) || max_sub_ch < 1) return false;
+        for (int ch0 = 0; ch0 < n_chunks; ch0 += max_sub_ch) {
+            const int sc = std::min(max_sub_ch, n_chunks - ch0);
+            const int t_base = ch0 * 16;
+            if (variant == 2) {
+                k_gdp_wy_prep_c16_v70<24><<<dim3(sc, H), 128, 0, st>>>(fused, A_log, dt_bias, reinterpret_cast<uint8_t*>(wy_ws), t_base, T, H, decay_lower_bound);
+                k_gdp_wy_scan_c16_v70<<<dim3(H, 8), 128, 0, st>>>(reinterpret_cast<const uint8_t*>(wy_ws), ssm, d_o, t_base, T, sc, H);
+            } else {
+                k_gdp_wy_prep_c16<24><<<dim3(sc, H), 128, 0, st>>>(fused, A_log, dt_bias, reinterpret_cast<uint8_t*>(wy_ws), t_base, T, H, decay_lower_bound);
+                k_gdp_wy_scan_c16<<<dim3(H, 8), 128, 0, st>>>(reinterpret_cast<const uint8_t*>(wy_ws), ssm, d_o, t_base, T, sc, H);
+            }
+        }
+    } else {
+        return false;
+    }
+    return cudaGetLastError() == cudaSuccess;
+}
+#endif
 
 static void launch_gdp_prefill_fused_impl(__nv_bfloat16* d_fused, __nv_bfloat16* q_conv, __nv_bfloat16* k_conv, __nv_bfloat16* v_conv,
                                           const __nv_bfloat16* conv_w, const float* A_log, const float* dt_bias,

@@ -1971,6 +1971,12 @@ void launch_gdp_prefill_fused(__nv_bfloat16* d_fused, __nv_bfloat16* q_conv, __n
     gdppp::launch_gdp_prefill_fused_impl(d_fused, q_conv, k_conv, v_conv, conv_w, A_log, dt_bias, ssm, o_norm_w, d_o, d_onorm,
                                          wy_ws, wy_ws_bytes, T, H, decay_lower_bound, eps, st);
 }
+#if !defined(STRATA_USE_HIP)
+bool gdp_scan_variant(int variant, const __nv_bfloat16* fused, const float* A_log, const float* dt_bias, float* ssm, __nv_bfloat16* d_o,
+                      void* wy_ws, size_t wy_ws_bytes, int T, int H, float decay_lower_bound, cudaStream_t st) {
+    return gdppp::gdp_scan_variant_impl(variant, fused, A_log, dt_bias, ssm, d_o, wy_ws, wy_ws_bytes, T, H, decay_lower_bound, st);
+}
+#endif
 
 void launch_gdp_verify_ro(const GdpCommitDesc& desc, const __nv_bfloat16* o_norm_w, __nv_bfloat16* d_o, __nv_bfloat16* d_onorm,
                           int T, int H, float decay_lower_bound, float eps, cudaStream_t st,
