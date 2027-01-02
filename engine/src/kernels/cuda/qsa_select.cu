@@ -909,6 +909,171 @@ block_scores_tc_v2_fp16x3_kernel(const float* __restrict__ pooled, const float* 
     }
 #endif
 }
+
+// ---- BM-V7b: the Ozaki 3xFP16 block scorer on Volta (sm_70), STRATA_SELECT_F16=3 on a compute capability 7.0 card (opt-in, as on sm_80+).
+// The arithmetic contract of block_scores_tc_v2_fp16x3_kernel: each FP32 operand x is split into hi = f16(x) and lo = f16((x - hi) * 2048) (the same
+// rounding, the same finite guard), the three products qh*kl, qh*kh, ql*kh are accumulated in FP32 (acc_lo takes the two cross terms, acc_hi the main one,
+// in that order per k step), v = fmaf(acc_lo, 1/2048, acc_hi), relu per indexer head, heads added in order 0..3.  Volta has no m16n8k16, so the products
+// run as mma.sync.m8n8k4 (FP16 in, FP32 accumulate): the k steps are 4 wide instead of 16, which changes only where the tensor core rounds inside a step,
+// so the scores are NOT bitwise those of the sm_80 kernel (nor of the warp kernel, as on sm_80): qsa_select_bench's FP64 gate decides (docs/v100-bigmodels/core.md).
+//
+// Shape (bm_lessons.md): 128 threads, warp h = indexer head h; a CTA owns 16 queries (their split Q planes stay in shared memory for all 8 tiles: lesson 6)
+// x 8 tiles of 32 blocks.  Per k step each of the warp's four quad pairs makes one 8 x 8 tile: quad pair p takes query rows 8 (p & 1) .. +8 and blocks
+// 16 (p >> 1) .. +16 as two n-tiles, so two mma per product cover the warp's 16 x 32.  Fragments are loaded by hand from XOR-swizzled planes (lessons 5, 8):
+// one uint2 = the four FP16 values of one k step, row r's step s at slot s ^ swz(r), with swz chosen so the 16 lanes of a half warp hit 8 distinct slots mod
+// 16 (no bank conflict for the LDS.64s; lanes of the two quad pairs that share a row read the same word).  The next tile's pooled keys are loaded into
+// registers while the current tile's MMAs run (lesson 10); shared memory is exactly 49,152 B: 2 CTAs a SM (lesson 8's step).  The epilogue's per-head
+// partials alias the key planes, behind a barrier on both sides (lesson 1).
+// The m8n8k4 fragments (i8h_volta.cuh, measured on the V100): quad pair p = (lane % 16) / 4, local index t = lane % 4 + 4 (lane / 16) supplies row t of A
+// (k 0..3) and column t of B (k 0..3); accumulator element i of thread (g = lane % 4, u = lane / 16) is row (g & 1) + (i & 2) + 4 u, column (i & 4) + (g & 2) + (i & 1).
+constexpr int V7_KS = IDX_DIM / 4;   // 32 k steps of 4
+struct SmemV7Fp16x3 {
+    uint2 qh[IDX_HEADS][TC_QT][V7_KS];   // 16,384 B
+    uint2 ql[IDX_HEADS][TC_QT][V7_KS];   // 16,384 B
+    union {
+        struct { uint2 kh[TC_NB][V7_KS]; uint2 kl[TC_NB][V7_KS]; } k;   // 16,384 B
+        float red[IDX_HEADS][TC_QT][TC_NB + 8];                           // 10,240 B (epilogue)
+    } u;
+};
+static_assert(sizeof(SmemV7Fp16x3) == 49152, "SmemV7Fp16x3: 48 KiB, two CTAs a Volta SM");
+__device__ __forceinline__ int v7_swz_q(int r) { return (r & 3) | ((r >> 1) & 4); }   // query rows: 0..3 / 8..11 (and 4..7 / 12..15) apart
+__device__ __forceinline__ int v7_swz_k(int r) { return (r & 3) | ((r >> 2) & 4); }   // key rows: 0..3 / 16..19, 4..7 / 20..23, ...
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700 && __CUDA_ARCH__ < 750
+#define STRATA_SEL_SM70_MMA 1
+#else
+#define STRATA_SEL_SM70_MMA 0
+#endif
+// pack_ozaki_fp16x2's values with Volta's conversions (cvt.rn.f16x2.f32 is sm_80's): a in the low half, the same RN rounding and finite guard
+__device__ __forceinline__ void v7_ozaki4(float4 v, uint2& hi, uint2& lo) {
+    const __half2 h0 = __floats2half2_rn(v.x, v.y), h1 = __floats2half2_rn(v.z, v.w);
+    const float2 f0 = __half22float2(h0), f1 = __half22float2(h1);
+    const float r0 = fabsf(f0.x) <= 65504.0f ? (v.x - f0.x) * kOzakiF16Scale : 0.0f;
+    const float r1 = fabsf(f0.y) <= 65504.0f ? (v.y - f0.y) * kOzakiF16Scale : 0.0f;
+    const float r2 = fabsf(f1.x) <= 65504.0f ? (v.z - f1.x) * kOzakiF16Scale : 0.0f;
+    const float r3 = fabsf(f1.y) <= 65504.0f ? (v.w - f1.y) * kOzakiF16Scale : 0.0f;
+    const __half2 l0 = __floats2half2_rn(r0, r1), l1 = __floats2half2_rn(r2, r3);
+    hi = make_uint2(*reinterpret_cast<const uint32_t*>(&h0), *reinterpret_cast<const uint32_t*>(&h1));
+    lo = make_uint2(*reinterpret_cast<const uint32_t*>(&l0), *reinterpret_cast<const uint32_t*>(&l1));
+}
+__device__ __forceinline__ void v7_mma884(float (&d)[8], uint2 a, uint2 b) {
+#if STRATA_SEL_SM70_MMA
+    asm volatile("mma.sync.aligned.m8n8k4.row.col.f32.f16.f16.f32 {%0,%1,%2,%3,%4,%5,%6,%7}, {%8,%9}, {%10,%11}, {%0,%1,%2,%3,%4,%5,%6,%7};\n"
+                 : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]), "+f"(d[4]), "+f"(d[5]), "+f"(d[6]), "+f"(d[7])
+                 : "r"(a.x), "r"(a.y), "r"(b.x), "r"(b.y));
+#else
+    (void) d; (void) a; (void) b;
+#endif
+}
+
+__global__ void __launch_bounds__(128, 2)
+block_scores_sm70_fp16x3_kernel(const float* __restrict__ pooled, const float* __restrict__ q_idx,
+                                const int32_t* __restrict__ steps, int64_t nq, int64_t max_blocks, int64_t reach,
+                                float* __restrict__ out) {
+#if !STRATA_SEL_SM70_MMA
+    (void) pooled; (void) q_idx; (void) steps; (void) nq; (void) max_blocks; (void) reach; (void) out;
+    __trap();
+#else
+    __shared__ __align__(16) SmemV7Fp16x3 S;
+    const int t = threadIdx.x, lane = t & 31, h = t >> 5;
+    const int qp = (lane & 15) >> 2, lt = (lane & 3) + 4 * (lane >> 4);
+    const int64_t q0 = (int64_t) blockIdx.x * TC_QT;
+    const int64_t b_first = (int64_t) blockIdx.y * TC2_ITER * TC_NB;
+    const int my_nbid = (lane < TC_QT && q0 + lane < nq) ? steps[(q0 + lane) * kStepCount + kStepNBid] : 0;
+    int hi_nbid = my_nbid;
+#pragma unroll
+    for (int o = 8; o > 0; o >>= 1) hi_nbid = max(hi_nbid, __shfl_xor_sync(0xffffffffu, hi_nbid, o));
+    hi_nbid = __shfl_sync(0xffffffffu, hi_nbid, 0);
+    if (b_first >= reach || b_first >= hi_nbid) return;   // CTA-uniform
+    const int64_t b_lim = (int64_t) hi_nbid < max_blocks ? (int64_t) hi_nbid : max_blocks;
+    // the query planes, split once: float4 i = (head, row, k step)
+    for (int i = t; i < IDX_HEADS * TC_QT * V7_KS; i += 128) {
+        const int hh = i >> 9, r = (i >> 5) & 15, s = i & 31;
+        float4 v = make_float4(0.f, 0.f, 0.f, 0.f);
+        if (q0 + r < nq) v = reinterpret_cast<const float4*>(q_idx + (q0 + r) * (IDX_HEADS * IDX_DIM) + hh * IDX_DIM)[s];
+        uint2 vh, vl;
+        v7_ozaki4(v, vh, vl);
+        S.qh[hh][r][s ^ v7_swz_q(r)] = vh;
+        S.ql[hh][r][s ^ v7_swz_q(r)] = vl;
+    }
+    // this thread's share of a key tile: rows (t >> 5) + 4 m, k step t & 31 (a warp reads one 512 B row: coalesced)
+    float4 pf[8];
+    auto load_tile = [&](int64_t b0) {
+#pragma unroll
+        for (int m = 0; m < 8; ++m) {
+            const int r = (t >> 5) + 4 * m;
+            pf[m] = b0 + r < b_lim ? reinterpret_cast<const float4*>(pooled + (b0 + r) * IDX_DIM)[t & 31] : make_float4(0.f, 0.f, 0.f, 0.f);
+        }
+    };
+    load_tile(b_first);
+    const int ra = (qp & 1) * 8 + lt, sa = v7_swz_q(ra);                      // A: query row
+    const int rb0 = (qp >> 1) * 16 + lt, rb1 = rb0 + 8;                          // B: key rows of the two n-tiles
+    const int sb0 = v7_swz_k(rb0), sb1 = v7_swz_k(rb1);
+    const uint2* const aqh = S.qh[h][ra];
+    const uint2* const aql = S.ql[h][ra];
+    for (int it = 0; it < TC2_ITER; ++it) {
+        const int64_t b0 = b_first + (int64_t) it * TC_NB;
+        if (b0 >= reach || b0 >= hi_nbid) break;                                // CTA-uniform
+        __syncthreads();                                                        // the previous tile's partials are read (and the Q planes written)
+#pragma unroll
+        for (int m = 0; m < 8; ++m) {
+            const int r = (t >> 5) + 4 * m, s = t & 31;
+            uint2 vh, vl;
+            v7_ozaki4(pf[m], vh, vl);
+            S.u.k.kh[r][s ^ v7_swz_k(r)] = vh;
+            S.u.k.kl[r][s ^ v7_swz_k(r)] = vl;
+        }
+        __syncthreads();
+        {   // the next tile's keys on their way while this one computes (past the end: nothing is read)
+            const int64_t bn = b0 + TC_NB;
+            if (it + 1 < TC2_ITER && bn < reach && bn < hi_nbid) load_tile(bn);
+        }
+        float acc_hi[2][8], acc_lo[2][8];
+#pragma unroll
+        for (int j = 0; j < 2; ++j)
+#pragma unroll
+            for (int i = 0; i < 8; ++i) acc_hi[j][i] = acc_lo[j][i] = 0.f;
+        const uint2* const kh0 = S.u.k.kh[rb0];
+        const uint2* const kl0 = S.u.k.kl[rb0];
+        const uint2* const kh1 = S.u.k.kh[rb1];
+        const uint2* const kl1 = S.u.k.kl[rb1];
+#pragma unroll 8
+        for (int s = 0; s < V7_KS; ++s) {
+            const uint2 ah = aqh[s ^ sa], al = aql[s ^ sa];
+            const uint2 bh0 = kh0[s ^ sb0], bl0 = kl0[s ^ sb0];
+            const uint2 bh1 = kh1[s ^ sb1], bl1 = kl1[s ^ sb1];
+            v7_mma884(acc_lo[0], ah, bl0);
+            v7_mma884(acc_hi[0], ah, bh0);
+            v7_mma884(acc_lo[0], al, bh0);
+            v7_mma884(acc_lo[1], ah, bl1);
+            v7_mma884(acc_hi[1], ah, bh1);
+            v7_mma884(acc_lo[1], al, bh1);
+        }
+        __syncthreads();                                                        // every warp is done with the key planes: the partials alias them
+        {
+            const int g = lane & 3, uu = lane >> 4;
+#pragma unroll
+            for (int j = 0; j < 2; ++j)
+#pragma unroll
+                for (int i = 0; i < 8; ++i) {
+                    const int r = (qp & 1) * 8 + (g & 1) + (i & 2) + 4 * uu;
+                    const int c = (qp >> 1) * 16 + j * 8 + (i & 4) + (g & 2) + (i & 1);
+                    S.u.red[h][r][c] = fmaxf(fmaf(acc_lo[j][i], kOzakiF16InvScale, acc_hi[j][i]), 0.0f);
+                }
+        }
+        __syncthreads();
+        for (int e = t; e < TC_QT * TC_NB; e += 128) {
+            const int r = e >> 5, c = e & 31;
+            const int nbid_r = __shfl_sync(0xffffffffu, my_nbid, r);
+            const int64_t qi = q0 + r, b = b0 + c;
+            if (qi >= nq || b >= nbid_r || b >= max_blocks) continue;
+            float score = 0.0f;
+#pragma unroll
+            for (int h2 = 0; h2 < IDX_HEADS; ++h2) score += S.u.red[h2][r][c];
+            out[qi * max_blocks + b] = score;
+        }
+    }
+#endif
+}
 #endif   // !__HIPCC__
 
 __global__ void __launch_bounds__(128) block_scores_tc_kernel(const float* __restrict__ pooled,
@@ -4826,6 +4991,31 @@ bool qsa_block_scores_tc(const float* pooled, const float* dead, const float* q_
             const char* w = std::getenv("STRATA_QSA_WARP");
             dev_cc_val = w && (!std::strcmp(w, "1") || !std::strcmp(w, "select")) ? 75 : strata::cc_of(major, minor);
             dev_cc[dev].store(dev_cc_val, std::memory_order_release);
+        }
+        if (dev_cc_val >= 70 && dev_cc_val < 75) {
+            // BM-V7b: Volta, STRATA_SELECT_F16=3 (opt-in, as on sm_80+): the Ozaki 3xFP16 scorer on mma.m8n8k4 (block_scores_sm70_fp16x3_kernel).  Unset
+            // (the default) or any other value: as before (the caller's warp / thread kernel, or STRATA_SELECT_SIMT below).
+            static const bool v7_f16x3 = [] { const char* v = std::getenv("STRATA_SELECT_F16"); return v != nullptr && v[0] == '3'; }();
+            static std::atomic<int> v7_ok[64];
+            int ok = v7_f16x3 ? v7_ok[dev].load(std::memory_order_acquire) : -1;
+            if (ok == 0) {
+                cudaFuncAttributes fa{};
+                ok = cudaFuncGetAttributes(&fa, block_scores_sm70_fp16x3_kernel) == cudaSuccess && fa.binaryVersion >= 70 && fa.binaryVersion < 75 ? 1 : -1;
+                cudaGetLastError();
+                v7_ok[dev].store(ok, std::memory_order_release);
+                if (ok > 0) std::fprintf(stderr, "qsa select: Volta Ozaki 3xFP16 scorer on mma.m8n8k4 (STRATA_SELECT_F16=3; not bitwise the warp kernel)\n");
+            }
+            const int64_t reach_v7 = active_blocks > 0 && active_blocks < max_blocks ? active_blocks : max_blocks;
+            const int64_t per_v7 = (int64_t) TC_NB * TC2_ITER, btiles_v7 = (reach_v7 + per_v7 - 1) / per_v7;
+            if (ok > 0 && btiles_v7 <= 65535) {
+                const dim3 grid((unsigned) ((nq + TC_QT - 1) / TC_QT), (unsigned) btiles_v7);
+                strata::dispatch::Stats::get().note("qsa_pf_f16x3_sm70");
+                block_scores_sm70_fp16x3_kernel<<<grid, 128, 0, (cudaStream_t) stream>>>(pooled, q_idx, steps, nq, max_blocks, reach_v7, scores);
+                block_scores_tail_kernel<<<(unsigned) nq, 32, 0, (cudaStream_t) stream>>>(dead, q_idx, steps, max_blocks, scores);
+                const cudaError_t e = cudaGetLastError();
+                if (e != cudaSuccess) { std::fprintf(stderr, "qsa_block_scores_tc (sm70 fp16x3): %s\n", cudaGetErrorString(e)); std::exit(1); }
+                return true;
+            }
         }
         if (dev_cc_val < 80) {
             // no TF32 tensor cores: the FP32 tiled kernel, opt-in (STRATA_SELECT_SIMT=1): its sum order differs from the
