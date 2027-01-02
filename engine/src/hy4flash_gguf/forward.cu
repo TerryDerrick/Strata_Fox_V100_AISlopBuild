@@ -556,6 +556,50 @@ static std::atomic<std::size_t> g_ssd_missing_bytes{0};
 static std::atomic<int> g_ssd_num_layers{0};
 static std::atomic<int> g_prefill_chunk_cap{0};
 static std::atomic<std::uint64_t> g_ssd_prefill_ram_skipped{0};
+// BM-H1: measured Direct-IO read speed of the expert shards (GB/s), 0 = not measured.  Set once by ssd_probe_gbps() when the SSD store opens
+// with STRATA_HY4_FLASH_SSD_GBPS=auto; the prefill superchunk rule (prefill_chunk_max) then uses it instead of the fixed 4.5 GB/s guess.
+static std::atomic<double> g_ssd_probe_gbps{0.0};
+
+/// BM-H1: time unbuffered reads of the largest expert shard: 4 threads (the store reads with several in flight too), each reading 4 blocks of
+/// 16 MiB at offsets spread over the file, so the number is the drive's parallel Direct-IO throughput and not the OS file cache.
+/// Costs 256 MiB of reads once at load.  Returns 0 when the file cannot be opened unbuffered (buffered reads would measure the cache).
+static double ssd_probe_gbps(const std::vector<std::string>& shard_paths) {
+    if (shard_paths.empty()) return 0.0;
+    std::string path;
+    uint64_t best = 0;
+    for (const auto& sp : shard_paths) {
+        DirectIoFile f;
+        if (f.open(sp, true) && f.direct_ok() && f.file_size() > best) { best = f.file_size(); path = sp; }
+    }
+    constexpr uint64_t kBlock = 16ull << 20;
+    constexpr int kThreads = 4, kPerThread = 4;
+    if (path.empty() || best < kBlock * 2) return 0.0;
+    const uint64_t span = (best - kBlock) / kSsdDirectAlign * kSsdDirectAlign;
+    std::atomic<uint64_t> bytes{0};
+    std::atomic<bool> ok{true};
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<std::thread> th;
+    for (int ti = 0; ti < kThreads; ++ti) {
+        th.emplace_back([&, ti] {
+            DirectIoFile f;
+            void* buf = ssd_alloc_aligned(kBlock);
+            if (!buf || !f.open(path, true) || !f.direct_ok()) { ok = false; if (buf) ssd_free_aligned(buf, kBlock); return; }
+            for (int k = 0; k < kPerThread; ++k) {
+                const int slot = ti * kPerThread + k;   // 16 evenly spread, 4 KiB aligned offsets
+                const uint64_t off = span / (kThreads * kPerThread) * (uint64_t)slot / kSsdDirectAlign * kSsdDirectAlign;
+                if (!f.pread_direct_aligned(buf, off, kBlock)) { ok = false; break; }
+                bytes += kBlock;
+            }
+            ssd_free_aligned(buf, kBlock);
+        });
+    }
+    for (auto& t : th) t.join();
+    const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double gbps = (ok && sec > 0.0) ? double(bytes.load()) / 1e9 / sec : 0.0;
+    std::fprintf(stderr, "HY4_FLASH_SSD_PROBE file=%s bytes=%llu ms=%.1f gbps=%.2f%s\n", path.c_str(),
+                 (unsigned long long)bytes.load(), sec * 1e3, gbps, ok ? "" : " (failed: keeping the default)");
+    return gbps;
+}
 
 /// M2: Windows WDDM silently pages GPU VRAM to shared host RAM when free VRAM drops below ~1 GiB.
 /// Enforce 960 MiB floor on 10-12 GB cards and 1,280 MiB floor on >= 16 GB cards on Windows.
@@ -2211,6 +2255,9 @@ struct ExpertSlices {
                      ssd_store->io_backend(), (int)ssd_store->any_direct(), (int)unmapped,
                      shard_paths.size(), (int)ssd_store->has_mirror(), specs.size(),
                      double(cfg.budget_bytes) / double(1ull << 30), ssd_prefill ? 1 : 0);
+        if (const char* gv = std::getenv("STRATA_HY4_FLASH_SSD_GBPS")) {
+            if (std::strcmp(gv, "auto") == 0) g_ssd_probe_gbps.store(ssd_probe_gbps(shard_paths), std::memory_order_relaxed);
+        }
         g_ssd_store_active.store(true, std::memory_order_relaxed);
         g_ssd_max_layer_bytes.store(max_layer_bytes, std::memory_order_relaxed);
         g_ssd_num_layers.store(static_cast<int>(specs.size()), std::memory_order_relaxed);
@@ -6143,6 +6190,9 @@ int prefill_chunk_max() {
             if (const char* dv = std::getenv("STRATA_HY4_FLASH_SSD_GBPS")) {
                 const double g = std::atof(dv);
                 if (g > 0.1) return g;
+                // BM-H1: STRATA_HY4_FLASH_SSD_GBPS=auto uses the load-time probe of the shards (when it succeeded)
+                const double pg = g_ssd_probe_gbps.load(std::memory_order_relaxed);
+                if (pg > 0.1) return pg;
             }
             return 4.5;  // conservative NVMe sequential Direct-IO throughput (GB/s)
         }();

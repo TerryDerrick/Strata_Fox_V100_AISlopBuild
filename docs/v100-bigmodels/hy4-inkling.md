@@ -229,7 +229,7 @@ fc.exe /b $R\hy4-default\logits.npy $R\hy4-legacy\logits.npy > $R\r32-fc.txt; "R
 The programs run from the build directories of section 2 (`build-hy4-70`, `build-hy4-70-legacy`).
 
 **BM-R32 pass:** the default and legacy `logits.npy` are byte-identical (fc exit 0).
-- What R32 changed: the sm_70 GEMM main loops (`gemm_mainloop_bk` and `gemm_mainloop_splitk` in `skwmma.hip.h`) read B rows in a bank-conflict-free order. The old order put rows r and r+8 in one LDS.128 phase, because the pitch is 4 banks per row. R32 also converts the accumulators with `sm70_d8p_to_fv8` (16 shuffles instead of 32), and prefetches A two 8-k steps ahead in a register ring.
+- What R32 changed: the sm_70 GEMM main loops (`gemm_mainloop_bk` and `gemm_mainloop_splitk` in `skwmma.hip.h`) read B rows in a bank-conflict-free order. The old order put rows r and r+8 in one LDS.128 phase, because the pitch is 4 banks per row. R32 also converts the accumulators with `sm70_d8p_to_fv8` (16 shuffles instead of 32), and prefetches A two 8-k steps ahead in a register ring. On the dev PC, every GEMM kernel that uses these loops (`k_gemm`, `k_gemm_s`, `k_moe_gu_gemm`, `k_moe_dn_gemm`, the `_i8` variants) compiled for sm_70 with STACK 0 and no spills, at 114–128 registers.
 - Prefill speed: compare the prefill tok/s lines of the two logs.
 - If the logits differ, R32 is broken. Build without it (2.2) and report.
 
@@ -360,7 +360,7 @@ For the native-kernel sweeps, `mla_test --perf` (3.1) prints a `split sweep` lin
 ## 8. What was checked on the dev PC
 
 No GPU, and (by the owner's rule) no full builds.
-- **Per-file `nvcc` compile checks for sm_70 and sm_86** with `-Xptxas -v` (CUDA 12.8, MSVC 14.44): `mla_attn.hip.cpp`, `mla_hmma_legacy.cu`, and the Inkling CUDA backend unit with the R60 test. The `hy4_main.hip.cpp` (skwmma, R32) and `forward.cu` (H1) results are in the final report.
+- **Per-file `nvcc` compile checks for sm_70 and sm_86** with `-Xptxas -v` (CUDA 12.8, MSVC 14.44): `mla_attn.hip.cpp`, `mla_hmma_legacy.cu`, and the Inkling CUDA backend unit with the R60 test. `hy4_main.hip.cpp` (skwmma, R32) for sm_70 only. The R32 code sits entirely inside the `__CUDA_ARCH__ == 700` branch, and the shared header was re-checked through `mla_attn.hip.cpp` on sm_86. `forward.cu` (H1) for sm_70 with the build's exact flags.
 - **SASS identity** of the default kernels (cuobjdump against HEAD):
   - `mla_attn.hip.cpp`: 79/79 identical.
   - Inkling: 600/600 identical.
