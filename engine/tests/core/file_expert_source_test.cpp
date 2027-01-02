@@ -660,6 +660,64 @@ void test_unbuffered_reads() {
     source.close();
 }
 
+// BM2-8 STRATA_STAGE_DIRECT=1 (Windows): the unbuffered reader puts each experts.bin blob straight into its stage buffer, the
+// buffer starting at the blob's sector-aligned window (the blob at its file offset modulo the sector), instead of into the
+// thread's scratch plus a memcpy.  The bytes a lookup returns must be the file's, bit for bit, whatever the blob's alignment:
+// 7 experts of BLOB bytes put the blobs at several offsets modulo 4 KiB unless BLOB is a multiple of it.  Elsewhere the switch
+// is ignored (the test then checks the ordinary unbuffered reads again).
+void test_stage_direct() {
+    using namespace strata::core;
+    using namespace strata::kernels::cpu;
+    constexpr int64_t layers = 2;
+    constexpr int64_t experts = 7;
+    const uint64_t layer_bytes = (uint64_t) experts * BLOB;
+    const uint64_t total = (uint64_t) layers * layer_bytes;
+    TempDirectory dir(fs::current_path());
+    std::string err;
+    require(expert_layout_load(dir.path.string(), layers, experts, err), "could not load canonical layout: " + err);
+    std::vector<uint8_t> bytes((size_t) total);
+    uint64_t x = 0xD1B54A32D192ED03ull;
+    for (uint8_t& b : bytes) {
+        x = x * 6364136223846793005ull + 1442695040888963407ull;
+        b = (uint8_t) (x >> 56);
+    }
+    {
+        std::ofstream out(dir.path / "experts.bin", std::ios::binary | std::ios::trunc);
+        out.write((const char*) bytes.data(), (std::streamsize) bytes.size());
+        require((bool) out, "could not write the synthetic experts.bin");
+    }
+    FileExpertSource source;
+    require(source.open(dir.path.string(), layers, experts, err), "could not map the synthetic pack: " + err);
+    set_env("STRATA_UNBUFFERED_LOAD", "1");
+    std::string why;
+    const bool unbuffered = source.set_unbuffered(0, why);
+    set_env("STRATA_UNBUFFERED_LOAD", nullptr);
+    if (!unbuffered) {
+        std::cout << "file_expert_source_test: stage-direct reads skipped (" << why << ")\n";
+        source.close();
+        return;
+    }
+    set_env("STRATA_STAGE_DIRECT", "1");   // read when the first stage buffer is made
+    const int64_t batch[experts] = {0, 1, 2, 3, 4, 5, 6};
+    source.prefetch(1, batch, experts);    // layer 1 in one batch (read_direct with several windows)
+    for (int64_t l = 0; l < layers; ++l)
+        for (int64_t e = 0; e < experts; ++e) {
+            const uint8_t* b = source.blob(l, e);   // layer 0 one by one (copy_from_files -> read_direct)
+            require(b != nullptr, "a stage-direct blob lookup failed");
+            require(std::memcmp(b, bytes.data() + (size_t) (l * (int64_t) layer_bytes + e * (int64_t) BLOB), (size_t) BLOB) == 0,
+                    "a stage-direct blob differs from the file");
+        }
+    set_env("STRATA_STAGE_DIRECT", nullptr);
+    require(source.direct_fallbacks() == 0, "a stage-direct read fell back to the mapping");
+#if defined(_WIN32)
+    require(source.stage_direct_reads() >= (uint64_t) (layers * experts), "STRATA_STAGE_DIRECT=1 did not read the blobs straight into their buffers");
+#else
+    require(source.stage_direct_reads() == 0, "STRATA_STAGE_DIRECT read straight into a buffer off Windows");
+#endif
+    std::cout << "file_expert_source_test: stage-direct reads " << source.stage_direct_reads() << " (BLOB " << BLOB << " bytes)\n";
+    source.close();
+}
+
 #if defined(STRATA_Q4_LITE)
 // STRATA_FILE_CACHE_MIB: the fixed pageable file-tier cache.  Off by default (the counters stay zero and the read
 // path is the old one); on, a repeat read is served from the cache and the cache stays bounded - a slot is
@@ -1488,6 +1546,7 @@ int main(int argc, char** argv) {
         test_host_memory();
         test_canonical_layout();
         test_unbuffered_reads();
+        test_stage_direct();
 #if defined(STRATA_Q4_LITE)
         test_file_cache();
 #endif

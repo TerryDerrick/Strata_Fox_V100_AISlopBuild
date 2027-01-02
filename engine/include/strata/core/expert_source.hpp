@@ -963,6 +963,8 @@ public:
     /// expert bytes outside it; switches either way (startup only, nothing reading).  Returns whether unbuffered.
     bool recheck_unbuffered(std::string& why);
     bool unbuffered() const { return !direct_.empty(); }
+    /// BM2-8 (STRATA_STAGE_DIRECT=1): blobs the unbuffered reader put straight into their stage buffer (no scratch, no memcpy).
+    uint64_t stage_direct_reads() const { return stage_direct_reads_.load(std::memory_order_relaxed); }
     /// MODEL-UPDATE round 2 (Linux, opt-in STRATA_PROMPT_DIRECT=1): with the file tier read through the file cache (the
     /// decode's choice: re-routed experts come back from it), the prompt path's batched stager reads (copy_blobs) go
     /// unbuffered instead - the same bytes, read in merged O_DIRECT requests.  False when not opened (and why).
@@ -1272,6 +1274,7 @@ private:
     // header has no cuda_runtime.h).
     struct StageBufFree {
         bool pinned = false;
+        bool aligned = false;   ///< BM2-8 STRATA_STAGE_DIRECT: a pageable buffer from the sector-aligned allocator
         void operator()(uint8_t* p) const noexcept;
     };
     std::mutex stage_mu_;
@@ -1310,8 +1313,21 @@ private:
     // buffer is refilled only once that event has completed.  cudaEvent_t, stored untyped (no cuda_runtime.h here).
     std::vector<void*> stage_ev_;
     std::vector<char> stage_ev_live_;                 ///< a copy was queued since the buffer was last waited for
-    std::unordered_map<const uint8_t*, size_t> stage_idx_;   ///< buffer address -> index (the buffers never move)
+    std::unordered_map<const uint8_t*, size_t> stage_idx_;   ///< blob address -> index (the buffers never move)
     void stage_free_events();
+    // BM2-8 (STRATA_STAGE_DIRECT=1, opt-in; Windows, experts.bin, unbuffered reads): a stage buffer is sector-aligned and one
+    // sector longer than a blob, and its blob starts at the blob's own offset in the file modulo the sector (stage_off_), so the
+    // sector-aligned window around the blob is read by the drive straight into the buffer (read_direct) instead of into the
+    // thread's scratch and then copied.  stage_off_ is 0 everywhere else (the blob at the buffer's start, as before), and the
+    // pointer handed out (staged_blob / the fills / note_async_read's stage_idx_) is always stage_ptr(v).
+    std::vector<uint32_t> stage_off_;
+    uint8_t* stage_ptr(size_t v) const { return stage_buf_[v].get() + stage_off_[v]; }
+    std::atomic<int> stage_direct_{-1};               ///< -1 not decided yet (at the first buffer), 0 off, 1 on
+    uint64_t stage_sector_ = 4096, stage_cap_ = 0;    ///< direct mode: the buffers' alignment and bytes
+    mutable std::mutex stage_direct_mu_;              ///< (never taken with stage_mu_ wanted inside it)
+    std::unordered_map<const uint8_t*, uint64_t> stage_direct_raw_;   ///< direct mode: buffer start -> its bytes
+    mutable std::atomic<uint64_t> stage_direct_reads_{0};            ///< blobs read straight into their buffer
+    bool stage_direct_window(const uint8_t* raw, uint64_t size) const;   ///< raw..raw+size lies in one direct-mode buffer
     std::atomic<uint64_t> stage_fence_waits_{0};      ///< refills that had to wait for a queued copy
     std::atomic<int64_t> ram_reads_{0};
     std::atomic<uint64_t> file_read_bytes_{0};
