@@ -75,21 +75,33 @@ __device__ __forceinline__ void bar_sync(int id, int count) {
 #endif
 }
 
+// The unsigned codes' zero point (sk_half: 1.5 / 3.5 / 7.5 / 15.5 / 31.5) is subtracted after the magic, in a second step.  It used to be
+// folded into the magic's constant, `8388608.0f + half_off`, but 8388608 + 7.5 is not a float (the spacing at 2^23 is 1): the constant
+// rounded (ties to even) to 8388616, and every code-4 weight decoded as (q - 8) * eff instead of (q - 7.5) * eff (codes 2 / 3 / 5 / 6 as
+// q - 2 / 4 / 16 / 32).  That is half a code step on every weight of this kernel, the Volta / Turing default for q4_lite prompts
+// (STRATA_HMMA_GROUPED), against the CPU reference (q4_moe_cpu.cpp: (q - sk_half) * eff), the scalar GPU path (decode_q8_f32: (magic -
+// 2^23) - half) and q4s_parity [4b]'s 5e-4 bound.  Both steps are exact (an integer below 256, then a half-integer), so the product with
+// eff is rounded once, as in those paths.  The signed codes keep their single exact constant (8388608 + 128).
 template <int C>
 __device__ __forceinline__ void decode8_scaled_h2(uint32_t w0, uint32_t w1, float eff, __half2 (&out)[4]) {
-    const bool is_sgn = ::strata::q4lite::code_signed(C);
-    const float half_off = ::strata::q4lite::sk_half(C);
+    constexpr bool is_sgn = ::strata::q4lite::code_signed(C);
+    constexpr float half_off = is_sgn ? 0.0f : ::strata::q4lite::sk_half(C);
     const uint32_t p0 = is_sgn ? (w0 ^ 0x80808080u) : w0;
     const uint32_t p1 = is_sgn ? (w1 ^ 0x80808080u) : w1;
-    const float bias = is_sgn ? 8388736.0f : (8388608.0f + half_off);
-    const float q0 = (__uint_as_float((p0 & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q1 = (__uint_as_float(((p0 >> 8) & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q2 = (__uint_as_float(((p0 >> 16) & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q3 = (__uint_as_float(((p0 >> 24) & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q4 = (__uint_as_float((p1 & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q5 = (__uint_as_float(((p1 >> 8) & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q6 = (__uint_as_float(((p1 >> 16) & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q7 = (__uint_as_float(((p1 >> 24) & 0xFFu) | 0x4B000000u) - bias) * eff;
+    constexpr float bias = is_sgn ? 8388736.0f : 8388608.0f;
+    auto q = [&](uint32_t byte) {
+        const float v = __uint_as_float(byte | 0x4B000000u) - bias;
+        if constexpr (is_sgn) return v * eff;
+        else return (v - half_off) * eff;
+    };
+    const float q0 = q(p0 & 0xFFu);
+    const float q1 = q((p0 >> 8) & 0xFFu);
+    const float q2 = q((p0 >> 16) & 0xFFu);
+    const float q3 = q((p0 >> 24) & 0xFFu);
+    const float q4 = q(p1 & 0xFFu);
+    const float q5 = q((p1 >> 8) & 0xFFu);
+    const float q6 = q((p1 >> 16) & 0xFFu);
+    const float q7 = q((p1 >> 24) & 0xFFu);
     out[0] = __float22half2_rn(make_float2(q0, q1));
     out[1] = __float22half2_rn(make_float2(q2, q3));
     out[2] = __float22half2_rn(make_float2(q4, q5));
