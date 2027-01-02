@@ -125,5 +125,6 @@ void mla_attention(hipStream_t s, const __half* qa, const __half* cache, const f
 extern int g_mla_force_simple;
 extern int g_mla_target_blocks;  // decode split-K tuning: aim for this many blocks when M*NH/16 is small (default 192)
 extern int g_mla_batch_invariant;  // 1: for M <= 16 the split count is chosen as for M = 1 (fixed key partition per kv length: rows of a verify window sum in the same order as one-token decode)
+extern int g_mla_sm70_native;     // BM-V6: -1 (default) = HY4_SM70_NATIVE env (default 0); 1 = native Volta HMMA.884 attention kernels on a cc 7.0 device (k_attend_host_kv70, k_attend_wmma<true>); 0 = never
 
 }  // namespace hy4

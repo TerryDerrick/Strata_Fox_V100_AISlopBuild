@@ -17,6 +17,7 @@ namespace hy4 {
 int g_mla_force_simple = 0;
 int g_mla_target_blocks = 192;
 int g_mla_batch_invariant = 0;
+int g_mla_sm70_native = -1;  // BM-V6: -1 = HY4_SM70_NATIVE from the environment (default 0); 0 / 1 = forced (tests)
 
 namespace {
 
@@ -1056,7 +1057,65 @@ __global__ void __launch_bounds__(128) k_attend_wmma(const __half* __restrict__ 
 }
 
 #elif HY4_MMA
+// BM-V6 (HY4_SM70_NATIVE=1, sm_70): write one warp's 16 heads x 128 latent columns straight from the native HMMA.884 accumulators
+// ocd[8][8] (8 16x16 tiles), with no conversion to the m16n8 layout (sm70_d8_to_fv8 costs 32 shuffles per tile).
+// The HMMA.884 f32 accumulator map (PTX ISA, m8n8k4 .f32; the same map sm70_d8_to_fv8 inverts): quad-pair qp = (lane>>2)&3 owns the 8x8 block
+// (qp_m = qp>>1, qp_n = qp&1) and element i of lane sits at
+//     row = 8 qp_m + (lane&1) + 2 ((i>>1)&1) + 4 ((lane>>4)&1)
+//     col = (i&1) + 2 ((lane>>1)&1) + 4 ((i>>2)&1)      (within the quad-pair's 8 columns)
+// and the P@V loops of the N70 kernels place quad-pair column cq at 16 nt2 + 4 qp_n + 8 (cq>>2) + (cq&3) (see there: it is the bank-conflict-free order).
+// Rows, m and l are those of the m16n8 code: lane 4r holds rows r and r+8 as mrun/lrun[0] / [1] (all four lanes of a quad hold the same values),
+// so 1/l is the same division as the default epilogue and the S == 1 output is the same `__float2half(o * il)` per element.
+__device__ __forceinline__ void sm70_native_attn_epilogue(const float (&ocd)[8][8], const float (&mrun)[2], const float (&lrun)[2], __half* __restrict__ out,
+                                                          float* __restrict__ part, int t, int NH, int RT, int rt, int h0, int S, int sp, int w) {
+    const int lane = threadIdx.x & 31;
+    const int g = lane >> 2, c = lane & 3;
+    const int qp = (lane >> 2) & 3, qp_m = qp >> 1, qp_n = qp & 1;
+    const int r0 = (lane & 1) + 4 * ((lane >> 4) & 1);  // quad-pair row of elements {0,1,4,5}; elements {2,3,6,7} are row r0 + 2
+    const int rowA = qp_m * 8 + r0, rowB = rowA + 2;
+    const int cbase = 128 * w + 4 * qp_n + 2 * ((lane >> 1) & 1);
+    if (S == 1) {
+        const float lA0 = __shfl_sync(0xffffffffu, lrun[0], r0 << 2), lA1 = __shfl_sync(0xffffffffu, lrun[1], r0 << 2);
+        const float lB0 = __shfl_sync(0xffffffffu, lrun[0], (r0 + 2) << 2), lB1 = __shfl_sync(0xffffffffu, lrun[1], (r0 + 2) << 2);
+        const float ilA = 1.0f / (qp_m ? lA1 : lA0), ilB = 1.0f / (qp_m ? lB1 : lB0);
+        __half* dA = out + ((size_t)t * NH + h0 + rowA) * MLA_KV_LORA + cbase;
+        __half* dB = out + ((size_t)t * NH + h0 + rowB) * MLA_KV_LORA + cbase;
+#pragma unroll
+        for (int nt2 = 0; nt2 < 8; ++nt2)
+#pragma unroll
+            for (int hb = 0; hb < 2; ++hb) {
+                const int off = 16 * nt2 + 8 * hb, i0 = 4 * hb;
+                *reinterpret_cast<__half2*>(dA + off) = __halves2half2(__float2half(ocd[nt2][i0] * ilA), __float2half(ocd[nt2][i0 + 1] * ilA));
+                *reinterpret_cast<__half2*>(dB + off) = __halves2half2(__float2half(ocd[nt2][i0 + 2] * ilB), __float2half(ocd[nt2][i0 + 3] * ilB));
+            }
+    } else {
+        const size_t blk = ((size_t)t * RT + rt) * S + sp;
+        float* po = part + blk * (16 * MLA_KV_LORA + 32);
+        float* pA = po + (size_t)rowA * MLA_KV_LORA + cbase;
+        float* pB = po + (size_t)rowB * MLA_KV_LORA + cbase;
+#pragma unroll
+        for (int nt2 = 0; nt2 < 8; ++nt2)
+#pragma unroll
+            for (int hb = 0; hb < 2; ++hb) {
+                const int off = 16 * nt2 + 8 * hb, i0 = 4 * hb;
+                *reinterpret_cast<float2*>(pA + off) = make_float2(ocd[nt2][i0], ocd[nt2][i0 + 1]);
+                *reinterpret_cast<float2*>(pB + off) = make_float2(ocd[nt2][i0 + 2], ocd[nt2][i0 + 3]);
+            }
+        if (w == 0 && c == 0) {
+#pragma unroll
+            for (int h = 0; h < 2; ++h) {
+                po[16 * MLA_KV_LORA + (g + 8 * h) * 2] = mrun[h];
+                po[16 * MLA_KV_LORA + (g + 8 * h) * 2 + 1] = lrun[h];
+            }
+        }
+    }
+}
+
 // NVIDIA version of the flash kernel (mma.sync m16n8k16), in-LDS transposed V (eliminates global Vt copy).
+// N70 (BM-V6, HY4_SM70_NATIVE=1, sm_70 only): the P@V B fragments come from sV with ONE 8-byte load each through the row-major-B
+// HMMA.884 (mma_884_rr) instead of four scalar half loads, and the epilogue writes straight from the HMMA.884 accumulator layout.
+// N70 = false is the unchanged kernel (every N70 branch is `if constexpr`, so the default instantiation compiles the same code).
+template <bool N70 = false>
 __global__ void __launch_bounds__(128) k_attend_wmma(const __half* __restrict__ qa, const __half* __restrict__ cache, const float* __restrict__ sinks, __half* __restrict__ out,
                                                       float* __restrict__ part, MlaAttnArgs a, int S, int tps) {
     const int rt = blockIdx.x, sp = blockIdx.y, t = blockIdx.z;
@@ -1106,6 +1165,8 @@ __global__ void __launch_bounds__(128) k_attend_wmma(const __half* __restrict__ 
     const int qp_m = qp >> 1, qp_n = qp & 1;
     const int rl = (lane & 3) + ((lane >> 4) & 1) * 4;
     const int r0_v = (lane & 1) + ((lane >> 4) & 1) * 4;
+    const int hi_v = (lane >> 4) & 1;
+    (void)hi_v;
     float ocd[8][8];  // native Volta HMMA.884 16x16 accumulators (8 tiles = 128 cols; converted to oc ONCE after the loop!)
 #pragma unroll
     for (int nt2 = 0; nt2 < 8; ++nt2)
@@ -1273,10 +1334,19 @@ __global__ void __launch_bounds__(128) k_attend_wmma(const __half* __restrict__ 
                 const uint2 ap = *reinterpret_cast<const uint2*>(&sP[(qp_m * 8 + rl) * PP + ks * 16 + k4]);
 #pragma unroll
                 for (int nt2 = 0; nt2 < 8; ++nt2) {
-                    const int col = 16 * nt2 + qp_n * 8 + rl;
-                    const uint32_t b0 = h2_bits(make_half2(sV[w][k4 + 0][col], sV[w][k4 + 1][col]));
-                    const uint32_t b1 = h2_bits(make_half2(sV[w][k4 + 2][col], sV[w][k4 + 3][col]));
-                    mma_884(ocd[nt2], ap.x, ap.y, b0, b1);
+                    if constexpr (N70) {
+                        // row-major B: this lane's key k4 + (lane&3), 4 consecutive columns in one LDS.64.  The quad-pair's 8 columns are
+                        // placed as [4 qp_n .. +3] and [8 + 4 qp_n .. +3] of the 16-column group (not [8 qp_n .. +7]): with the 136-half pitch
+                        // (68 words = 4 banks per key row) the 16 lanes of a half-warp phase then hit 8 distinct 2-word bank pairs (no conflict).
+                        // The epilogue below undoes this column order.
+                        const uint2 bv = *reinterpret_cast<const uint2*>(&sV[w][k4 + (lane & 3)][16 * nt2 + 4 * qp_n + 8 * hi_v]);
+                        mma_884_rr(ocd[nt2], ap.x, ap.y, bv.x, bv.y);
+                    } else {
+                        const int col = 16 * nt2 + qp_n * 8 + rl;
+                        const uint32_t b0 = h2_bits(make_half2(sV[w][k4 + 0][col], sV[w][k4 + 1][col]));
+                        const uint32_t b1 = h2_bits(make_half2(sV[w][k4 + 2][col], sV[w][k4 + 3][col]));
+                        mma_884(ocd[nt2], ap.x, ap.y, b0, b1);
+                    }
                 }
             }
 #else
@@ -1304,6 +1374,10 @@ __global__ void __launch_bounds__(128) k_attend_wmma(const __half* __restrict__ 
         __syncthreads();
     }
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == 700 && !defined(HY4_FORCE_MMA_SHFL)
+    if constexpr (N70) {
+        sm70_native_attn_epilogue(ocd, mrun, lrun, out, part, t, NH, RT, rt, h0, S, sp, w);
+        return;
+    }
 #pragma unroll
     for (int nt2 = 0; nt2 < 8; ++nt2) {
         float ov8[8];
@@ -1558,6 +1632,227 @@ __global__ void __launch_bounds__(128) k_attend_host_kv(const __half* __restrict
             }
         }
     }
+}
+
+// ---- BM-V6: k_attend_host_kv on native Volta HMMA.884 (HY4_SM70_NATIVE=1; the launcher picks it only on a compute-capability 7.0 device) ----
+// k_attend_host_kv is the CUDA decode / verify attention (M <= 16, and every Q8 KV launch).  On sm_70 its 34 mma_16816 per warp and tile run
+// through mma_16816_sm70: a __noinline__ call, 20 shuffles and 2 HMMA.884 per m16n8k16 (half of each HMMA's 4 quad-pair products is thrown
+// away by the k-half split and summed back with 8 more shuffles).  This kernel keeps the same tile staging, softmax and split-K partial layout
+// (k_combine is unchanged) but computes both products natively, 16x16 per warp per HMMA.884, with no shuffles in either inner loop:
+//   Q@K^T  warp w takes the K quarter [144 w, 144 w + 144) of all 16 heads x 16 keys (18 steps of 2 HMMA.884, one LDS.128 of Q and one of K
+//          per step); the four quarter sums meet in sSc[4][16][16] (the default kernel splits 2 key halves x 2 K halves over sSc[2]).
+//          B (keys) is the .col fragment: quad-pair lane rl loads key 4 qp_n + (rl&3) + 8 (rl>>2), so the 8 lanes of a 128-bit phase read
+//          8 different keys whose 584-half rows start 4 banks apart: no bank conflict (the natural key 8 qp_n + rl would pair keys 0 and 8).
+//   P@V    warp w keeps its 128 latent columns as 8 HMMA.884 16x16 accumulators (ocd[8][8], the same 64 floats as oc[16][4]); A = P from
+//          sP (pitch 20 halves instead of 24: rows 0..3 and 8..11 then fall on 8 distinct bank pairs), B = V straight from the row-major sK
+//          through mma_884_rr: one LDS.64 per fragment instead of four scalar LDS.U16 (sm_70 has no ldmatrix.trans).
+// The online-softmax corrections reach the HMMA.884 rows with 4 shuffles per tile, and the epilogue writes from that layout directly.
+// Numerics: FP16 products with FP32 accumulation as before; the K-dimension summation order differs (4 quarters instead of 2 halves, and the
+// HMMA.884 k-order), so the result is NOT bit-identical to the default kernel: mla_test --sm70-ab measures the difference (and the reference
+// tests still apply), which is why this is opt-in.  smem: 18,688 + 18,688 + 640 + 4,096 + 64 + 16 + 512 = 42,704 B (static, < 48 KB).
+constexpr int P70 = 20;  // sP pitch (halves) of the native kernel
+template <bool KV_Q8 = false>
+__global__ void __launch_bounds__(128) k_attend_host_kv70(const __half* __restrict__ qa, const __half* __restrict__ cache, const float* __restrict__ sinks, __half* __restrict__ out,
+                                                          float* __restrict__ part, MlaAttnArgs a, int S, int tps) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == 700
+    const int rt = blockIdx.x, sp = blockIdx.y, t = blockIdx.z;
+    const int tid = threadIdx.x, lane = tid & 31, w = tid >> 5;
+    const int g = lane >> 2, c = lane & 3, c4 = c * 4;
+    const int NH = a.NH, RT = NH / 16, h0 = rt * 16;
+    const int qp = (lane >> 2) & 3, qp_m = qp >> 1, qp_n = qp & 1;
+    const int hi = (lane >> 4) & 1;
+    const int rl = (lane & 3) + 4 * hi;        // A fragment row of this lane within its quad-pair
+    const int r0_v = (lane & 1) + 4 * hi;      // accumulator row of elements {0,1,4,5}; {2,3,6,7} are r0_v + 2
+    __shared__ __align__(16) half_t sQ[16 * QP];
+    __shared__ __align__(16) half_t sK[HBK * QP];
+    __shared__ __align__(16) half_t sP[16 * P70];
+    __shared__ __align__(16) float sSc[4][16 * 16];  // four K-quarters of the scores [16 heads][16 keys]
+    __shared__ int sSlot[HBK];
+    __shared__ uint8_t sValid[HBK];
+    __shared__ float sQ8Sc[HBK][8];
+    {
+        const half_t* qsrc = reinterpret_cast<const half_t*>(qa) + ((size_t)t * NH + h0) * MLA_ROW;
+        for (int idx = tid; idx < 16 * (MLA_ROW / 8); idx += 128) {
+            const int r = idx / (MLA_ROW / 8), cc = (idx % (MLA_ROW / 8)) * 8;
+            *reinterpret_cast<uint4*>(&sQ[r * QP + cc]) = *reinterpret_cast<const uint4*>(qsrc + (size_t)r * MLA_ROW + cc);
+        }
+    }
+    const int p0_use = a.p0_dev ? *a.p0_dev : a.p0;
+    const int pos = mla_query_pos(a, t, p0_use);
+    const int mode = a.mode;
+    int lo = 0, lo_al = 0, nk;
+    if (mode == MLA_CAUSAL) nk = pos + 1;
+    else if (mode == MLA_WINDOW) {
+        lo = max(0, pos - a.window + 1);
+        lo_al = lo & ~15;
+        nk = pos - lo_al + 1;
+    } else nk = a.nkeys[t];
+    const int ntiles = (nk + HBK - 1) / HBK;
+    int tps_use = tps;
+    if (mode == MLA_CAUSAL && (a.p0_dev || a.M <= 16)) {
+        tps_use = (ntiles + S - 1) / S;
+    }
+    const int tb = sp * tps_use, te = min(ntiles, tb + tps_use);
+    const int32_t* klist = a.keys + (size_t)t * a.kmax;
+    const half_t* rows = reinterpret_cast<const half_t*>(cache);
+    const uint8_t* rows_q8 = reinterpret_cast<const uint8_t*>(cache);
+
+    float mrun[2], lrun[2];
+#pragma unroll
+    for (int i = 0; i < 2; ++i) {
+        mrun[i] = sp == 0 ? sinks[h0 + g + 8 * i] : NEG;
+        lrun[i] = sp == 0 ? 1.0f : 0.0f;
+    }
+    float ocd[8][8];
+#pragma unroll
+    for (int nt2 = 0; nt2 < 8; ++nt2)
+#pragma unroll
+        for (int e = 0; e < 8; ++e) ocd[nt2][e] = 0.f;
+    // per-lane fragment addresses that do not change over the tiles
+    const half_t* qfrag = &sQ[(qp_m * 8 + rl) * QP + 144 * w];
+    const half_t* kfrag = &sK[(4 * qp_n + (lane & 3) + 8 * hi) * QP + 144 * w];
+    const half_t* pfrag = &sP[(qp_m * 8 + rl) * P70];
+    const half_t* vfrag = &sK[(lane & 3) * QP + 128 * w + 4 * qp_n + 8 * hi];
+    // score element i of this lane: row / key in the 16x16 tile (key order of kfrag: quad-pair column cq holds key 4 qp_n + (cq&3) + 8 (cq>>2))
+    const int srow = qp_m * 8 + r0_v;
+    const int skey = 4 * qp_n + 2 * ((lane >> 1) & 1);
+    __syncthreads();
+
+    for (int tile = tb; tile < te; ++tile) {
+        const int i0 = tile * HBK;
+        if (tid < HBK) {
+            const int ie = i0 + tid;
+            bool v = ie < nk;
+            if (mode == MLA_WINDOW) v = v && (lo_al + ie >= lo);
+            int sl = 0;
+            if (ie < nk) {
+                const int lp = mode == MLA_CAUSAL ? ie : (mode == MLA_WINDOW ? lo_al + ie : klist[ie]);
+                sl = mla_tree_slot(a, t, lp);
+            }
+            sSlot[tid] = sl;
+            sValid[tid] = v ? 1 : 0;
+        }
+        __syncthreads();
+        if constexpr (KV_Q8) {
+            {
+                const int k = tid >> 3, sg = tid & 7;
+                sQ8Sc[k][sg] = sValid[k] ? __half2float(reinterpret_cast<const __half*>(rows_q8 + (size_t)sSlot[k] * MLA_ROW_Q8_BYTES + 512)[sg]) : 0.0f;
+            }
+            __syncthreads();
+            for (int idx = tid; idx < HBK * 32; idx += 128) {
+                const int k = idx >> 5, blk16 = idx & 31, cc = blk16 * 16;
+                const float sc = sQ8Sc[k][cc >> 6];
+                uint4 q4 = make_uint4(0, 0, 0, 0);
+                if (sValid[k]) q4 = *reinterpret_cast<const uint4*>(rows_q8 + (size_t)sSlot[k] * MLA_ROW_Q8_BYTES + cc);
+                const uint32_t words[4] = {q4.x, q4.y, q4.z, q4.w};
+                __half2* dst2 = reinterpret_cast<__half2*>(&sK[k * QP + cc]);
+#pragma unroll
+                for (int u = 0; u < 4; ++u) {
+                    const uint32_t wd = words[u];
+                    const int8_t b0 = (int8_t)(wd & 0xFFu);
+                    const int8_t b1 = (int8_t)((wd >> 8) & 0xFFu);
+                    const int8_t b2 = (int8_t)((wd >> 16) & 0xFFu);
+                    const int8_t b3 = (int8_t)((wd >> 24) & 0xFFu);
+                    dst2[2 * u + 0] = __floats2half2_rn((float)b0 * sc, (float)b1 * sc);
+                    dst2[2 * u + 1] = __floats2half2_rn((float)b2 * sc, (float)b3 * sc);
+                }
+            }
+            {
+                const int k = tid >> 3, c8 = (tid & 7) * 8;
+                uint4 v4 = make_uint4(0, 0, 0, 0);
+                if (sValid[k]) v4 = *reinterpret_cast<const uint4*>(rows_q8 + (size_t)sSlot[k] * MLA_ROW_Q8_BYTES + 528 + c8 * 2);
+                *reinterpret_cast<uint4*>(&sK[k * QP + 512 + c8]) = v4;
+            }
+        } else {
+            for (int idx = tid; idx < HBK * (MLA_ROW / 8); idx += 128) {
+                const int k = idx / (MLA_ROW / 8), cc = (idx % (MLA_ROW / 8)) * 8;
+                uint4 v4 = make_uint4(0, 0, 0, 0);
+                if (sValid[k]) v4 = *reinterpret_cast<const uint4*>(rows + (size_t)sSlot[k] * MLA_ROW + cc);
+                *reinterpret_cast<uint4*>(&sK[k * QP + cc]) = v4;
+            }
+        }
+        __syncthreads();
+        // Q @ K^T: this warp's K quarter, 16 heads x 16 keys per HMMA.884 (no shuffles)
+        {
+            float sd[8] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+#pragma unroll 6
+            for (int kk = 0; kk < 144; kk += 8) {
+                const uint4 aq = *reinterpret_cast<const uint4*>(qfrag + kk);
+                const uint4 bk = *reinterpret_cast<const uint4*>(kfrag + kk);
+                mma_884(sd, aq.x, aq.y, bk.x, bk.y);
+                mma_884(sd, aq.z, aq.w, bk.z, bk.w);
+            }
+            float* dsc = &sSc[w][0];
+            *reinterpret_cast<float2*>(&dsc[srow * 16 + skey]) = make_float2(sd[0], sd[1]);
+            *reinterpret_cast<float2*>(&dsc[(srow + 2) * 16 + skey]) = make_float2(sd[2], sd[3]);
+            *reinterpret_cast<float2*>(&dsc[srow * 16 + skey + 8]) = make_float2(sd[4], sd[5]);
+            *reinterpret_cast<float2*>(&dsc[(srow + 2) * 16 + skey + 8]) = make_float2(sd[6], sd[7]);
+        }
+        __syncthreads();
+        // Online softmax across the 16 keys (m16n8 row ownership as in k_attend_host_kv: every warp updates its own mrun/lrun identically)
+        float corr[2];
+#pragma unroll
+        for (int h = 0; h < 2; ++h) {
+            const int r = g + 8 * h;
+            float sc4[4];
+            float lmx = NEG;
+#pragma unroll
+            for (int u = 0; u < 4; ++u) {
+                const int k = c4 + u;
+                const float sum = (sSc[0][r * 16 + k] + sSc[1][r * 16 + k]) + (sSc[2][r * 16 + k] + sSc[3][r * 16 + k]);
+                const float val = sValid[k] ? sum * a.scale : NEG;
+                sc4[u] = val;
+                lmx = fmaxf(lmx, val);
+            }
+            lmx = fmaxf(lmx, __shfl_xor(lmx, 1));
+            lmx = fmaxf(lmx, __shfl_xor(lmx, 2));
+            const float nm = fmaxf(mrun[h], lmx);
+            corr[h] = expf(mrun[h] - nm);
+            mrun[h] = nm;
+            float lsum = 0.f;
+#pragma unroll
+            for (int u = 0; u < 4; ++u) {
+                const int k = c4 + u;
+                const float p = sValid[k] ? expf(sc4[u] - nm) : 0.f;
+                if (w == 0) sP[r * P70 + k] = h_from_float(p);
+                lsum += p;
+            }
+            lsum += __shfl_xor(lsum, 1);
+            lsum += __shfl_xor(lsum, 2);
+            lrun[h] = lrun[h] * corr[h] + lsum;
+        }
+        {
+            // the corrections of accumulator rows r0_v / r0_v + 2 of this quad-pair (row 8 qp_m + r is owned by lane 4r as corr[qp_m])
+            const float cc0_0 = __shfl_sync(0xffffffffu, corr[0], r0_v << 2);
+            const float cc0_1 = __shfl_sync(0xffffffffu, corr[1], r0_v << 2);
+            const float cc2_0 = __shfl_sync(0xffffffffu, corr[0], (r0_v + 2) << 2);
+            const float cc2_1 = __shfl_sync(0xffffffffu, corr[1], (r0_v + 2) << 2);
+            const float cc0 = qp_m ? cc0_1 : cc0_0;
+            const float cc2 = qp_m ? cc2_1 : cc2_0;
+#pragma unroll
+            for (int nt2 = 0; nt2 < 8; ++nt2) {
+                ocd[nt2][0] *= cc0; ocd[nt2][1] *= cc0; ocd[nt2][4] *= cc0; ocd[nt2][5] *= cc0;
+                ocd[nt2][2] *= cc2; ocd[nt2][3] *= cc2; ocd[nt2][6] *= cc2; ocd[nt2][7] *= cc2;
+            }
+        }
+        __syncthreads();
+        // P @ V from sK (row-major keys x columns): 4 k-steps x 8 tiles of HMMA.884 with a row-major B (one LDS.64 per B fragment)
+#pragma unroll
+        for (int k4 = 0; k4 < 16; k4 += 4) {
+            const uint2 ap = *reinterpret_cast<const uint2*>(pfrag + k4);
+#pragma unroll
+            for (int nt2 = 0; nt2 < 8; ++nt2) {
+                const uint2 bv = *reinterpret_cast<const uint2*>(vfrag + k4 * QP + 16 * nt2);
+                mma_884_rr(ocd[nt2], ap.x, ap.y, bv.x, bv.y);
+            }
+        }
+        __syncthreads();
+    }
+    sm70_native_attn_epilogue(ocd, mrun, lrun, out, part, t, NH, RT, rt, h0, S, sp, w);
+#else
+    // never launched off sm_70 (mla_attend checks the device); keeps the symbol in every fat-binary slice
+    (void)qa; (void)cache; (void)sinks; (void)out; (void)part; (void)a; (void)S; (void)tps;
+#endif
 }
 #endif  // HY4_MMA
 
@@ -2379,6 +2674,26 @@ void mla_compact_kv(hipStream_t s, __half* cache, int cache_slots, int p0, int r
     else hipLaunchKernelGGL(k_compact_kv, dim3(1), dim3(256), 0, s, cache, cache_slots, p0, ring, src);
 }
 
+#if HY4_CUDA
+// BM-V6: the native Volta HMMA.884 attention kernels (k_attend_host_kv70, k_attend_wmma<true>) run when HY4_SM70_NATIVE=1 (or g_mla_sm70_native = 1)
+// AND the current device is compute capability 7.0; every other device and the default keep the existing kernels unchanged.
+static bool mla_sm70_native() {
+    static const int env = getenv("HY4_SM70_NATIVE") ? atoi(getenv("HY4_SM70_NATIVE")) : 0;
+    const int want = g_mla_sm70_native >= 0 ? g_mla_sm70_native : env;
+    if (want <= 0) return false;
+    static int cc_of[64];  // 0 = not asked yet, else 10 * major + minor + 1
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) { (void)cudaGetLastError(); return false; }
+    if (cc_of[dev] == 0) {
+        int mj = 0, mn = 0;
+        cudaDeviceGetAttribute(&mj, cudaDevAttrComputeCapabilityMajor, dev);
+        cudaDeviceGetAttribute(&mn, cudaDevAttrComputeCapabilityMinor, dev);
+        cc_of[dev] = 10 * mj + mn + 1;
+    }
+    return cc_of[dev] == 71;
+}
+#endif
+
 void mla_attend(hipStream_t s, const __half* qa, const __half* cache, const float* sinks, __half* ctx, const MlaAttnArgs& a, void* ws, size_t ws_bytes) {
     const bool fast_ok = !g_mla_force_simple && (a.NH % 16 == 0) && a.cache_slots > 0 && (a.cache_slots % 16 == 0) && (a.mode != MLA_WINDOW || (a.ring > 0 && a.ring % 16 == 0));
     if (!fast_ok) {
@@ -2397,10 +2712,12 @@ void mla_attend(hipStream_t s, const __half* qa, const __half* cache, const floa
         return;
     }
 #if HY4_CUDA
+    const bool n70 = mla_sm70_native();
     if (a.kv_q8) {
         const int ntiles_h = (max_keys + HBK - 1) / HBK;
         const int tps_h = (ntiles_h + S - 1) / S;
-        hipLaunchKernelGGL((k_attend_host_kv<true>), dim3(a.NH / 16, S, a.M), dim3(128), 0, s, qa, cache, sinks, ctx, part, a, S, tps_h);
+        if (n70) hipLaunchKernelGGL((k_attend_host_kv70<true>), dim3(a.NH / 16, S, a.M), dim3(128), 0, s, qa, cache, sinks, ctx, part, a, S, tps_h);
+        else hipLaunchKernelGGL((k_attend_host_kv<true>), dim3(a.NH / 16, S, a.M), dim3(128), 0, s, qa, cache, sinks, ctx, part, a, S, tps_h);
         if (S > 1) hipLaunchKernelGGL(k_combine, dim3(16, a.NH / 16, a.M), dim3(256), 0, s, part, ctx, a.NH, S);
         return;
     }
@@ -2419,7 +2736,8 @@ void mla_attend(hipStream_t s, const __half* qa, const __half* cache, const floa
     if (use_host_kv) {
         const int ntiles_h = (max_keys + HBK - 1) / HBK;
         const int tps_h = (ntiles_h + S - 1) / S;
-        hipLaunchKernelGGL((k_attend_host_kv<false>), dim3(a.NH / 16, S, a.M), dim3(128), 0, s, qa, cache, sinks, ctx, part, a, S, tps_h);
+        if (n70) hipLaunchKernelGGL((k_attend_host_kv70<false>), dim3(a.NH / 16, S, a.M), dim3(128), 0, s, qa, cache, sinks, ctx, part, a, S, tps_h);
+        else hipLaunchKernelGGL((k_attend_host_kv<false>), dim3(a.NH / 16, S, a.M), dim3(128), 0, s, qa, cache, sinks, ctx, part, a, S, tps_h);
         if (S > 1) hipLaunchKernelGGL(k_combine, dim3(16, a.NH / 16, a.M), dim3(256), 0, s, part, ctx, a.NH, S);
         return;
     }
@@ -2436,7 +2754,8 @@ void mla_attend(hipStream_t s, const __half* qa, const __half* cache, const floa
     else         hipLaunchKernelGGL((k_attend_wmma<false>), dim3(a.NH / 16, S, a.M), dim3(128), 0, s, qa, cache, sinks, ctx, part, a, S, tps);
     if (S > 1) hipLaunchKernelGGL(k_combine, dim3(16, a.NH / 16, a.M), dim3(256), 0, s, part, ctx, a.NH, S);
 #elif HY4_MMA
-    hipLaunchKernelGGL(k_attend_wmma, dim3(a.NH / 16, S, a.M), dim3(128), 0, s, qa, cache, sinks, ctx, part, a, S, tps);
+    if (n70) hipLaunchKernelGGL((k_attend_wmma<true>), dim3(a.NH / 16, S, a.M), dim3(128), 0, s, qa, cache, sinks, ctx, part, a, S, tps);
+    else hipLaunchKernelGGL((k_attend_wmma<false>), dim3(a.NH / 16, S, a.M), dim3(128), 0, s, qa, cache, sinks, ctx, part, a, S, tps);
     if (S > 1) hipLaunchKernelGGL(k_combine, dim3(16, a.NH / 16, a.M), dim3(256), 0, s, part, ctx, a.NH, S);
 #else
     if (a.kv_q8) hipLaunchKernelGGL(k_attend_simple_q8, dim3(a.NH, a.M), dim3(256), 0, s, qa, cache, sinks, ctx, a);

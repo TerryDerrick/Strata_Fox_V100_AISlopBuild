@@ -221,6 +221,22 @@ __device__ __forceinline__ void mma_884(float (&d)[8], uint32_t a0, uint32_t a1,
     (void)d; (void)a0; (void)a1; (void)b0; (void)b1;
 #endif
 }
+// BM-V6: the same HMMA.884 with a ROW-major B fragment (.row.row).  The A fragment and the f32 accumulator layout are those of mma_884
+// (the accumulator layout depends only on the lane, never on the operand layouts); only the B operand differs:
+//   .col B (mma_884):     lane holds column n = (lane&3) + 4*((lane>>4)&1) of its quad-pair, k = 0..3  -> a column read (4 scalar LDS.U16 from a row-major tile)
+//   .row B (mma_884_rr):  lane holds row    k = lane&3, columns n = 4*((lane>>4)&1) + 0..3              -> ONE 8-byte LDS from a row-major tile
+// So a P@V product whose V tile sits row-major in shared memory (keys x columns) loads each B fragment with one vector load instead of four
+// scalar loads plus two packs: sm_70 has no ldmatrix(.trans), and this is the layout the hardware offers instead.
+__device__ __forceinline__ void mma_884_rr(float (&d)[8], uint32_t a0, uint32_t a1, uint32_t b0, uint32_t b1) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == 700
+    asm volatile("mma.sync.aligned.m8n8k4.row.row.f32.f16.f16.f32 {%0,%1,%2,%3,%4,%5,%6,%7}, {%8,%9}, {%10,%11}, "
+                 "{%0,%1,%2,%3,%4,%5,%6,%7};\n"
+                 : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]), "+f"(d[4]), "+f"(d[5]), "+f"(d[6]), "+f"(d[7])
+                 : "r"(a0), "r"(a1), "r"(b0), "r"(b1));
+#else
+    (void)d; (void)a0; (void)a1; (void)b0; (void)b1;
+#endif
+}
 // Convert Volta HMMA.884 16x16 quad-pair accumulator d[8] (qp = (lane>>2)&3: qp_m=qp>>1, qp_n=qp&1) to standard fv8 layout ONCE after the K-loop.
 __device__ __forceinline__ void sm70_d8_to_fv8(const float (&d)[8], float (&out)[8]) {
     const int lane = threadIdx.x & 31;
