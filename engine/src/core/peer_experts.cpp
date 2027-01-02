@@ -704,6 +704,7 @@ bool PeerExperts::adapt(const float* usage, const int32_t* res0, int max_swaps, 
                 if (!ck(cudaMemcpyAsync(cache_.device_slot(slot), b, (size_t) need_bytes, cudaMemcpyHostToDevice,
                                         refill_), "refill", err))
                     return false;
+                src_->note_async_read(b, refill_);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
             }
         } else {
             const uint8_t* b = src_->blob(s.layer, s.in);
@@ -712,6 +713,7 @@ bool PeerExperts::adapt(const float* usage, const int32_t* res0, int max_swaps, 
             if (!ck(cudaMemcpyAsync(cache_.device_slot(slot), b, (size_t) lay.blob_bytes(s.layer), cudaMemcpyHostToDevice,
                                     refill_), "refill", err))
                 return false;
+            src_->note_async_read(b, refill_);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
         }
 #else
         const uint8_t* b = src_->blob(s.layer, s.in);
@@ -720,6 +722,7 @@ bool PeerExperts::adapt(const float* usage, const int32_t* res0, int max_swaps, 
         if (!ck(cudaMemcpyAsync(cache_.device_slot(slot), b, (size_t) lay.blob_bytes(s.layer), cudaMemcpyHostToDevice,
                                 refill_), "refill", err))
             return false;
+        src_->note_async_read(b, refill_);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
 #endif
         if (gated) {
             (*gate_has_)[(size_t) s.layer] = 1;

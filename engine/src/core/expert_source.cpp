@@ -1477,13 +1477,23 @@ void FileExpertSource::set_io_prefetch(bool on, int threads) {
     io_direct_pf_ = !direct_.empty();
     if (!io_direct_pf_) {
         if (unmapped_) return;   // the views are closed and nothing reads unbuffered: nothing to read ahead into
+        // BM2-9: STRATA_IO_PF_RANDOM=0 opens the read-ahead handles without FILE_FLAG_RANDOM_ACCESS (any other value, or unset: with
+        // it, as before).  The flag stops the cache manager reading ahead past each ReadFile, which is what a blob-sized read wants;
+        // but the same flag on the mapping's handle once cost 14x (open_windows: "FILE_FLAG_RANDOM_ACCESS WAS HERE" - it also lets the
+        // cache manager drop the file's pages again quickly), and these handles read the same file the mapping does, to fill the file
+        // cache for it.  Only when and how the bytes reach the file cache can differ, never which bytes the mapping then reads: the
+        // output is the same either way.  The box's A/B decides the default.
+        const char* pf_rand = std::getenv("STRATA_IO_PF_RANDOM");
+        const DWORD pf_flags = (pf_rand != nullptr && pf_rand[0] == '0') ? FILE_ATTRIBUTE_NORMAL : FILE_FLAG_RANDOM_ACCESS;
+        if (pf_flags != FILE_FLAG_RANDOM_ACCESS)
+            std::fprintf(stderr, "FileExpertSource: STRATA_IO_PF_RANDOM=0: the io prefetch handles read without FILE_FLAG_RANDOM_ACCESS\n");
         std::vector<void*> hs;
         for (const std::string& path : paths_) {
             const int wide = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
             std::vector<wchar_t> w((size_t) (wide > 0 ? wide : 1), L'\0');
             if (wide > 0) MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, w.data(), wide);
             HANDLE h = CreateFileW(w.data(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-                                   FILE_FLAG_RANDOM_ACCESS, nullptr);
+                                   pf_flags, nullptr);
             if (h == INVALID_HANDLE_VALUE) {
                 for (void* x : hs) CloseHandle((HANDLE) x);
                 return;
@@ -1706,7 +1716,7 @@ void FileExpertSource::io_worker() {
             const bool have = claim_stage((int64_t) layer * n_expert_ + expert, v, fill, /*ahead=*/true);
             if (have || !fill) continue;   // already staged or being read, or no buffer
             stage_pf_[v] = 1;
-            dst = stage_buf_[v].get();
+            dst = stage_ptr(v);
         }
 #if defined(STRATA_Q4_LITE)
         const bool hit = fcache_hit(layer, expert);
@@ -2019,8 +2029,19 @@ void FileExpertSource::close() {
         std::lock_guard<std::mutex> lk(stage_mu_);
         // the buffers' last copies end before they are freed (#1237)
         if (!stage_ev_.empty()) (void) cudaDeviceSynchronize();
+        if (stage_direct_.load(std::memory_order_relaxed) == 1 || stage_fence_waits_.load(std::memory_order_relaxed) > 0)   // BM2-8 (opt-in modes only)
+            std::fprintf(stderr, "FileExpertSource: %llu blobs read straight into their stage buffers (STRATA_STAGE_DIRECT), %llu refills "
+                                 "waited for a queued copy (STRATA_STAGE_PIN)\n",
+                         (unsigned long long) stage_direct_reads_.load(std::memory_order_relaxed),
+                         (unsigned long long) stage_fence_waits_.load(std::memory_order_relaxed));
         stage_free_events();
         stage_buf_.clear();
+        stage_off_.clear();
+        {
+            std::lock_guard<std::mutex> dk(stage_direct_mu_);
+            stage_direct_raw_.clear();
+        }
+        stage_direct_.store(-1, std::memory_order_relaxed);
         stage_key_.clear();
         stage_epoch_.clear();
         stage_used_.clear();
@@ -2492,11 +2513,33 @@ void FileExpertSource::verify_blob(int64_t layer, int64_t expert, const uint8_t*
 // Pinned stage buffers (PR 1237): opt-in (STRATA_STAGE_PIN=1).  On by default they corrupted IQ3_S decode after a 4096-token
 // prompt in the 0.1.41 release gate (48 tokens of id 0; off = identical to 0.1.40.4): with page-locked buffers the cache-fill
 // copy is truly asynchronous, so a recycled stage buffer can be overwritten before its copy finishes.  Off until that is fixed.
+// BM2-8: the fix that followed (#1237: note_async_read records an event after the copy, and claim_stage waits on it before it
+// refills the buffer) covers only the copies that announce themselves.  Five consumers queued a cudaMemcpyAsync out of a
+// blob_stable() pointer - a stage buffer whenever the tier is staged - and never called note_async_read: the adaptive tier's
+// swap-ins (generate.cpp, serve and generate, one copy at a time and batched; the decode path that runs after a long prompt), the
+// elastic K/V refills, the tp2 startup fill and PeerExperts::adapt.  With page-locked buffers their copies could still be reading a
+// buffer that claim_stage had already handed to the next blob (with pageable ones the driver has copied it before the call returns,
+// so the default never saw it).  They announce their copies now; STRATA_STAGE_PIN stays opt-in until the box confirms identical
+// greedy output with it (docs/v100-bigmodels/batch2-core.md, BM2-8).
 #define STAGE_PIN_DEFAULT 0
 constexpr uint64_t kStagePinFloor = 3ull << 30;   // RAM left available after a pinned stage buffer
 void FileExpertSource::StageBufFree::operator()(uint8_t* p) const noexcept {
     if (pinned) (void) cudaFreeHost(p);
+#if defined(_WIN32)
+    else if (aligned) _aligned_free(p);
+#else
+    else if (aligned) std::free(p);
+#endif
     else delete[] p;
+}
+
+// BM2-8 STRATA_STAGE_DIRECT: whether [raw, raw + size) is one direct-mode stage buffer's start and fits in it, with the sector
+// alignment an unbuffered read needs (a page-locked buffer is page-aligned only)
+bool FileExpertSource::stage_direct_window(const uint8_t* raw, uint64_t size) const {
+    if (stage_direct_.load(std::memory_order_acquire) != 1 || ((uintptr_t) raw & (uintptr_t) (stage_sector_ - 1)) != 0) return false;
+    std::lock_guard<std::mutex> lk(stage_direct_mu_);
+    const auto it = stage_direct_raw_.find(raw);
+    return it != stage_direct_raw_.end() && size <= it->second;
 }
 
 // A blob assembled from the three role slices.  The buffer of a (layer, expert) is reused for another only once
@@ -2544,15 +2587,55 @@ bool FileExpertSource::claim_stage(int64_t key, size_t& v, bool& fill, bool ahea
             uint64_t avail = 0;
             want_pin = STAGE_PIN_DEFAULT && available_memory_bytes(avail) && avail >= (uint64_t) stage_blob_ + kStagePinFloor;
         }
+        // BM2-8 STRATA_STAGE_DIRECT=1 (opt-in): decided once, at the first buffer - Windows, unbuffered reads (direct_), experts.bin (one
+        // contiguous range per blob).  The buffers are then sector-aligned and a sector-rounded blob longer, so the drive can read
+        // the aligned window around a blob straight into its buffer (read_direct) instead of into the thread's scratch plus a memcpy.
+        if (stage_direct_.load(std::memory_order_relaxed) < 0) {
+            int on = 0;
+#if defined(_WIN32)
+            const char* dv = std::getenv("STRATA_STAGE_DIRECT");
+            if (dv != nullptr && dv[0] == '1') {
+                if (!direct_.empty() && role_ptr_.empty()) {
+                    on = 1;
+                    stage_sector_ = direct_sector_ >= 4096 ? direct_sector_ : 4096;
+                    stage_cap_ = (stage_blob_ + 2 * stage_sector_ - 1) / stage_sector_ * stage_sector_;
+                    std::fprintf(stderr, "FileExpertSource: STRATA_STAGE_DIRECT=1: blobs read straight into %llu-byte, %llu-aligned stage buffers\n",
+                                 (unsigned long long) stage_cap_, (unsigned long long) stage_sector_);
+                } else {
+                    std::fprintf(stderr, "FileExpertSource: STRATA_STAGE_DIRECT=1 ignored: it needs unbuffered reads (--resident-budget-gib / "
+                                         "--ssd-experts) of experts.bin\n");
+                }
+            }
+#endif
+            stage_direct_.store(on, std::memory_order_release);
+        }
+        const bool sdirect = stage_direct_.load(std::memory_order_relaxed) == 1;
+        const size_t alloc = sdirect ? (size_t) stage_cap_ : (size_t) stage_blob_;
         void* p = nullptr;
         cudaError_t pin_err = cudaSuccess;
-        if (want_pin) pin_err = cudaHostAlloc(&p, (size_t) stage_blob_, cudaHostAllocDefault);
+        if (want_pin) pin_err = cudaHostAlloc(&p, alloc, cudaHostAllocDefault);
         const bool pinned = want_pin && pin_err == cudaSuccess && p != nullptr;
         if (!pinned) (void) cudaGetLastError();   // the failed alloc's sticky error is ours, not the caller's
-        uint8_t* raw = pinned ? (uint8_t*) p : new (std::nothrow) uint8_t[(size_t) stage_blob_];
+        bool aligned = false;
+        uint8_t* raw = nullptr;
+        if (pinned) {
+            raw = (uint8_t*) p;
+        } else if (sdirect) {
+#if defined(_WIN32)
+            raw = (uint8_t*) _aligned_malloc(alloc, (size_t) stage_sector_);
+#endif
+            aligned = raw != nullptr;
+        } else {
+            raw = new (std::nothrow) uint8_t[alloc];
+        }
         if (raw == nullptr) return false;
-        stage_buf_.emplace_back(raw, StageBufFree{pinned});
+        stage_buf_.emplace_back(raw, StageBufFree{pinned, aligned});
         stage_idx_[raw] = stage_buf_.size() - 1;
+        stage_off_.push_back(0);
+        if (sdirect) {
+            std::lock_guard<std::mutex> dk(stage_direct_mu_);
+            stage_direct_raw_[raw] = (uint64_t) alloc;
+        }
         stage_ev_.push_back(nullptr);
         stage_ev_live_.push_back(0);
         if (pinned && !stage_pin_said_) {
@@ -2588,6 +2671,18 @@ bool FileExpertSource::claim_stage(int64_t key, size_t& v, bool& fill, bool ahea
                 }
                 (void) cudaGetLastError();
             }
+        }
+    }
+    if (stage_direct_.load(std::memory_order_relaxed) == 1) {
+        // BM2-8: the blob sits at its file offset modulo the sector, so the aligned window around it is the buffer's start
+        const int64_t l = key / n_expert_, e = key % n_expert_;
+        const uint64_t off = layer_offsets_[(size_t) l] + (uint64_t) e * layer_blob_bytes_[(size_t) l];
+        const uint32_t so = (uint32_t) (off % stage_sector_);
+        if (so != stage_off_[v]) {
+            const auto old = stage_idx_.find(stage_ptr(v));
+            if (old != stage_idx_.end() && old->second == v) stage_idx_.erase(old);
+            stage_off_[v] = so;
+            stage_idx_[stage_ptr(v)] = v;
         }
     }
     stage_key_[v] = key;
@@ -2814,7 +2909,7 @@ const uint8_t* FileExpertSource::staged_blob(int64_t layer, int64_t expert) {
         std::unique_lock<std::mutex> lk(stage_mu_);
         const bool have = claim_stage(key, v, fill);
         if (!have && !fill) return nullptr;
-        dst = stage_buf_[v].get();
+        dst = stage_ptr(v);
         if (have) {
             // another thread (a prefetch, the adaptive tier) is filling it: wait for that
             stage_cv_.wait(lk, [&] { return !stage_busy_[v] || stage_key_[v] != key; });
@@ -2910,7 +3005,7 @@ void FileExpertSource::claim_todo(int64_t layer, const int64_t* experts, int64_t
             size_t v = 0;
             bool fill = false;
             if (!claim_stage(layer * n_expert_ + e, v, fill) && fill) {
-                todo.push_back({v, layer, e, stage_buf_[v].get()});
+                todo.push_back({v, layer, e, stage_ptr(v)});
                 if (pending != nullptr) pending[i] = 1;
                 if (warm_stamp_) {
                     const uint32_t s = warm_stamp_[index].load(std::memory_order_relaxed);
@@ -3049,7 +3144,7 @@ void FileExpertSource::prefetch_pairs(const std::pair<int32_t, int32_t>* pairs, 
             if (l < 0 || e < 0 || l >= n_layers_ || e >= n_expert_) continue;
             size_t v = 0;
             bool fill = false;
-            if (!claim_stage(l * n_expert_ + e, v, fill) && fill) todo.push_back({v, l, e, stage_buf_[v].get()});
+            if (!claim_stage(l * n_expert_ + e, v, fill) && fill) todo.push_back({v, l, e, stage_ptr(v)});
         }
     }
     fill_many(todo);
@@ -3768,8 +3863,9 @@ bool FileExpertSource::read_direct(const Fill* fills, size_t n) const {
     // windows less than kGap apart (the same role of nearby experts) are merged into requests of up to kMerge bytes.
     constexpr uint64_t kGap = 1ull << 20, kMerge = 32ull << 20;
     const uint64_t kSector = direct_sector_ >= 4096 ? direct_sector_ : 4096ull;
-    struct Window { int file; uint64_t a0, size, skip, n, at; uint8_t* dst; size_t req; uint64_t in_req; };
-    struct Req { HANDLE h; uint64_t a0, size, pos; };
+    // raw (BM2-8, STRATA_STAGE_DIRECT=1): the window is read by the drive straight into its stage buffer, which starts there
+    struct Window { int file; uint64_t a0, size, skip, n, at; uint8_t* dst; size_t req; uint64_t in_req; uint8_t* raw; };
+    struct Req { HANDLE h; uint64_t a0, size, pos; uint8_t* raw; };
     // this thread's aligned buffer and events, kept for its next batch
     struct Scratch {
         uint8_t* buf = nullptr;
@@ -3794,7 +3890,10 @@ bool FileExpertSource::read_direct(const Fill* fills, size_t n) const {
             const uint64_t per = layer_blob_bytes_[(size_t) f.layer];
             const uint64_t off = layer_offsets_[(size_t) f.layer] + (uint64_t) f.e * per;
             const uint64_t a0 = off / kSector * kSector, a1 = (off + per + kSector - 1) / kSector * kSector;
-            sc.win.push_back({0, a0, a1 - a0, off - a0, per, 0, f.dst, 0, 0});
+            // BM2-8: a direct-mode stage buffer holds its blob at off - a0 (claim_stage), so the window's start is the buffer's
+            uint8_t* const raw = f.dst - (off - a0);
+            const bool into = stage_direct_.load(std::memory_order_relaxed) == 1 && stage_direct_window(raw, a1 - a0);
+            sc.win.push_back({0, a0, a1 - a0, off - a0, per, 0, f.dst, 0, 0, into ? raw : nullptr});
             continue;
         }
         uint64_t at = 0;
@@ -3804,7 +3903,7 @@ bool FileExpertSource::read_direct(const Fill* fills, size_t n) const {
             const Map& m = maps_[(size_t) role_file_[i]];
             const uint64_t off = (uint64_t) (role_ptr_[i] - m.base) + (uint64_t) f.e * per;
             const uint64_t a0 = off / kSector * kSector, a1 = (off + per + kSector - 1) / kSector * kSector;
-            sc.win.push_back({role_file_[i], a0, a1 - a0, off - a0, per, at, f.dst, 0, 0});
+            sc.win.push_back({role_file_[i], a0, a1 - a0, off - a0, per, at, f.dst, 0, 0, nullptr});
             at += per;
         }
     }
@@ -3818,6 +3917,13 @@ bool FileExpertSource::read_direct(const Fill* fills, size_t n) const {
     int last_file = -1;
     for (size_t w : sc.order) {
         Window& x = sc.win[w];
+        if (x.raw != nullptr) {   // BM2-8: a request of its own, into its stage buffer; nothing merges into it
+            sc.req.push_back({(HANDLE) direct_[(size_t) x.file], x.a0, x.size, 0, x.raw});
+            x.req = sc.req.size() - 1;
+            x.in_req = 0;
+            last_file = -1;
+            continue;
+        }
         if (!sc.req.empty() && x.file == last_file) {
             Req& q = sc.req.back();
             const uint64_t end = q.a0 + q.size, xend = x.a0 + x.size;
@@ -3831,7 +3937,7 @@ bool FileExpertSource::read_direct(const Fill* fills, size_t n) const {
                 continue;
             }
         }
-        sc.req.push_back({(HANDLE) direct_[(size_t) x.file], x.a0, x.size, total});
+        sc.req.push_back({(HANDLE) direct_[(size_t) x.file], x.a0, x.size, total, nullptr});
         total += x.size;
         last_file = x.file;
         x.req = sc.req.size() - 1;
@@ -3861,7 +3967,7 @@ bool FileExpertSource::read_direct(const Fill* fills, size_t n) const {
         ResetEvent(sc.ev[q]);
 #endif
         o.hEvent = sc.ev[q];
-        if (!ReadFile(r.h, sc.buf + r.pos, (DWORD) r.size, nullptr, &o) && GetLastError() != ERROR_IO_PENDING) {
+        if (!ReadFile(r.h, r.raw != nullptr ? r.raw : sc.buf + r.pos, (DWORD) r.size, nullptr, &o) && GetLastError() != ERROR_IO_PENDING) {
             ok = false;
             break;
         }
@@ -3875,6 +3981,10 @@ bool FileExpertSource::read_direct(const Fill* fills, size_t n) const {
     for (const Window& x : sc.win) {
         // a request may run past the end of the file: only the role's own bytes have to arrive
         if ((uint64_t) got[x.req] < x.in_req + x.skip + x.n) return false;
+        if (x.raw != nullptr) {   // BM2-8: already in place (x.dst == x.raw + x.skip)
+            stage_direct_reads_.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
         std::memcpy(x.dst + x.at, sc.buf + sc.req[x.req].pos + x.in_req + x.skip, (size_t) x.n);
     }
     return true;
@@ -5960,7 +6070,7 @@ bool FileExpertSource::replace_resident_staged(int64_t layer, int64_t in, int64_
         const auto it = stage_of_.find((int64_t) i_in);
         if (it == stage_of_.end() || stage_busy_[it->second] || stage_key_[it->second] != (int64_t) i_in) return false;
         if (fs != nullptr) fs->hold(layer, (int32_t) out);
-        std::memcpy((uint8_t*) complement_host_ + (size_t) at, stage_buf_[it->second].get(), (size_t) bytes);
+        std::memcpy((uint8_t*) complement_host_ + (size_t) at, stage_ptr(it->second), (size_t) bytes);
         moved = detail::exchange_cache_complement(complement_offsets_, i_out, i_in);
         if (fs != nullptr) fs->unhold(layer, (int32_t) out);
     }

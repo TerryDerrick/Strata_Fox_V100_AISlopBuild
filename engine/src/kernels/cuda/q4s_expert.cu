@@ -1074,6 +1074,41 @@ __device__ __forceinline__ uint4 decode8_int_h(uint32_t w0, uint32_t w1) {
     }
 }
 
+// BM2-5c (STRATA_Q4S_LOP3=1, opt-in): code 4's eight nibbles straight to the same eight FP16 integers 2q - 15, without unpack8's byte spread.
+//
+// The packed form.  unpack8<4> reads the lane's four bytes b0..b3 (blk + 6 + 4 lane) and spreads their nibbles into two words of one value a
+// byte, low nibble first: value i is nibble i of W = b0 | b1 << 8 | b2 << 16 | b3 << 24, and the pair (2k, 2k + 1) is byte k.  decode8_int_h
+// then puts each byte under an FP16 exponent (1024 + q), subtracts 1024 and does 2u - 15: about 14 shifts / masks / ors for the spread,
+// then 4 PRMT, 4 HSUB2 and 4 HFMA2 per eight values.
+//
+// The magic form (after LMDeploy TurboMind's cvt_f16x8_u4 idea; our own code).  Half 0x5400 is 64, with a mantissa step of 1/16, so a nibble
+// in bits 4-7 of a half reads as 64 + q.  One PRMT puts byte k of (W << 4) (nibble 2k in its top half) in the low half and byte k of W (nibble
+// 2k + 1 in its top half) in the high half; one LOP3, (p & 0x00F000F0) | 0x54005400, leaves exactly those nibbles under the exponent: the
+// half2 (64 + q_2k, 64 + q_2k+1); one HFMA2, x * 2 - 143, gives 2q - 15.  1 SHL + 4 PRMT + 4 LOP3 + 4 HFMA2 per eight values.
+//
+// Exact.  64 + q, 128 + 2q (at most 158) and 2q - 15 are integers FP16 holds exactly, so the fused multiply-add rounds nothing, and 2q - 15 is
+// odd, never a zero of either sign: every output half is bitwise decode8_int_h<4>'s (q4s_lop3_selfcheck runs all 256 byte values at all four
+// byte positions through both; q4s_parity [5]).  Codes other than 4 keep unpack8: their bits are not nibbles in k order.
+__device__ __forceinline__ uint32_t q4s_word4(const uint8_t* blk, int lane) {
+    const uint8_t* p = blk + 6 + lane * 4;   // unpack8<4>'s four bytes
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}
+__device__ __forceinline__ uint32_t q4s_lop3_pair(uint32_t s, uint32_t w, uint32_t sel) {
+    const uint32_t m = (__byte_perm(s, w, sel) & 0x00F000F0u) | 0x54005400u;   // one LOP3: (64 + q_lo, 64 + q_hi)
+    const __half2 v = __hfma2(*reinterpret_cast<const __half2*>(&m), __floats2half2_rn(2.0f, 2.0f), __floats2half2_rn(-143.0f, -143.0f));
+    return *reinterpret_cast<const uint32_t*>(&v);
+}
+__device__ __forceinline__ uint4 decode8_q4_lop3(uint32_t w) {
+    const uint32_t s = w << 4;   // nibble 2k of w in the top half of byte k of s
+    // selector byte 0 <- s.byte k (value 2k), byte 2 <- w.byte k (value 2k + 1); bytes 1 and 3 are masked off
+    return make_uint4(q4s_lop3_pair(s, w, 0x4400u), q4s_lop3_pair(s, w, 0x5511u), q4s_lop3_pair(s, w, 0x6622u), q4s_lop3_pair(s, w, 0x7733u));
+}
+bool q4s_lop3_on() {
+    static const bool on = [] { const char* v = std::getenv("STRATA_Q4S_LOP3"); return v != nullptr && v[0] == '1'; }();
+    return on;
+}
+
 template <int C>
 struct TcStage {
     static constexpr int kB = sb_bytes(C);
@@ -1154,7 +1189,8 @@ k_q4s_split_act(const float* __restrict__ x, size_t n_groups,
 
 // Per-code Tensor-Core grouped kernel (kTcM = 64 rows x kTcN = 32 entries per CTA).
 // ZERO local C arrays (all scalars) -> guaranteed STACK == 0 and LOCAL == 0 on all sm_70..sm_121.
-template <int C, bool DN>
+// L3 (BM2-5c, code 4 only): the weight tile decoded by decode8_q4_lop3 instead of unpack8 + decode8_int_h (the same halves).
+template <int C, bool DN, bool L3 = false>
 __global__ void __launch_bounds__(128)
 k_q4s_tc(const unsigned long long* __restrict__ grp_ptr,
          const int32_t* __restrict__ grp_start,
@@ -1292,9 +1328,14 @@ k_q4s_tc(const unsigned long long* __restrict__ grp_ptr,
             uint4* wd = reinterpret_cast<uint4*>(Ws + wr * kTcLd + half_col);
 #pragma unroll
             for (int c = 0; c < 4; ++c) {
-                uint32_t w0, w1;
-                unpack8<C>(blk, g * 8 + (tid & 1) * 4 + c, s_tab, w0, w1);
-                wd[c] = decode8_int_h<C>(w0, w1);
+                if constexpr (L3) {
+                    static_assert(C == 4, "the LOP3 decode is code 4's");
+                    wd[c] = decode8_q4_lop3(q4s_word4(blk, g * 8 + (tid & 1) * 4 + c));
+                } else {
+                    uint32_t w0, w1;
+                    unpack8<C>(blk, g * 8 + (tid & 1) * 4 + c, s_tab, w0, w1);
+                    wd[c] = decode8_int_h<C>(w0, w1);
+                }
             }
             __syncthreads();
 
@@ -1811,6 +1852,8 @@ struct Q4sPrefillWork {
 #if !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
     std::atomic<int> smem_hmma_set[9][2]{};
     std::atomic<int> smem_hmma_sc_set[9][2]{};   // BM-R2: the STRATA_HMMA_ACT_SCALE=1 instances
+    std::atomic<int> smem_l3_set[2]{};            // BM2-5c: the STRATA_Q4S_LOP3=1 instances (code 4): k_q4s_tc [DN]
+    std::atomic<int> smem_hmma_l3_set[2][2]{};    // ... and k_q4s_hmma_4p8c [SC][DN]
 #endif
 #if defined(STRATA_RTX30_CUDA) || defined(STRATA_USE_HIP) || defined(__HIPCC__)
     // INT8 TC / Wave32 INT8 WMMA prefill activation buffers (4x smaller than xh+xl)
@@ -2058,8 +2101,15 @@ void launch_hmma_4p8c_code(Q4sPrefillWork& w,
     const bool sc = q4s_hmma_act_scale();
     const size_t smem = sc ? hmma_grouped::smem_bytes<C, true>() : hmma_grouped::smem_bytes<C>();
     auto kern = sc ? hmma_grouped::k_q4s_hmma_4p8c<C, DN, true> : hmma_grouped::k_q4s_hmma_4p8c<C, DN>;
+    std::atomic<int>* setp = sc ? &w.smem_hmma_sc_set[C][DN ? 1 : 0] : &w.smem_hmma_set[C][DN ? 1 : 0];
+    if constexpr (C == 4) {   // BM2-5c: STRATA_Q4S_LOP3=1, the producers' nibble decode (the same halves)
+        if (q4s_lop3_on()) {
+            kern = sc ? hmma_grouped::k_q4s_hmma_4p8c<4, DN, true, true> : hmma_grouped::k_q4s_hmma_4p8c<4, DN, false, true>;
+            setp = &w.smem_hmma_l3_set[sc ? 1 : 0][DN ? 1 : 0];
+        }
+    }
     const int need = static_cast<int>(smem);
-    std::atomic<int>& set = sc ? w.smem_hmma_sc_set[C][DN ? 1 : 0] : w.smem_hmma_set[C][DN ? 1 : 0];
+    std::atomic<int>& set = *setp;
     if (set.load(std::memory_order_relaxed) < need) {
         cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, need);
         int cur = set.load(std::memory_order_relaxed);
@@ -2083,11 +2133,18 @@ void launch_tc_code(Q4sPrefillWork& w, int cc,
     const size_t volta_extra = (cc == 70) ? kVoltaCwBytes : 0;
     const size_t smem = tc_smem_bytes<C>(volta_extra);
     auto kern = k_q4s_tc<C, DN>;
+    std::atomic<int>* setp = &w.smem_set[C][DN ? 1 : 0];
+    if constexpr (C == 4) {   // BM2-5c: STRATA_Q4S_LOP3=1, the LOP3 magic decode of the weight tile (the same halves)
+        if (q4s_lop3_on()) {
+            kern = k_q4s_tc<4, DN, true>;
+            setp = &w.smem_l3_set[DN ? 1 : 0];
+        }
+    }
     const int need = static_cast<int>(smem);
-    if (w.smem_set[C][DN ? 1 : 0].load(std::memory_order_relaxed) < need) {
+    if (setp->load(std::memory_order_relaxed) < need) {
         cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, need);
-        int cur = w.smem_set[C][DN ? 1 : 0].load(std::memory_order_relaxed);
-        while (cur < need && !w.smem_set[C][DN ? 1 : 0].compare_exchange_weak(cur, need, std::memory_order_relaxed)) {}
+        int cur = setp->load(std::memory_order_relaxed);
+        while (cur < need && !setp->compare_exchange_weak(cur, need, std::memory_order_relaxed)) {}
     }
     const dim3 grid((rows + kTcM - 1) / kTcM, max_tiles_tc);
     kern<<<grid, 128, smem, s>>>(
@@ -2095,9 +2152,75 @@ void launch_tc_code(Q4sPrefillWork& w, int cc,
         w.tile_g + C * tile_stride, w.tile_j + C * tile_stride, w.code_ntiles + C,
         ent_dst, ent_tok, xh, xl, xs, out, rows, K, e8p, trit);
 }
+
+// BM2-5c: every input the two code-4 LOP3 decodes can see, through them and through the default decodes, on the device.  Block y = one
+// finite fp16 scale D (all 63,488 patterns with an exponent field below 31, subnormals and both zeros included); thread = one packed word:
+// word (j, r) holds the bytes 4j .. 4j + 3 rotated by r, so the 256 words put every byte value at every byte position once.  Per word:
+//   [0] decode8_q4_lop3 against decode8_int_h<4> (unpack8<4>'s spread of the same bytes), block 0 only (no scale)
+//   [1] decode8_scaled_h2_q4nib against decode8_scaled_h2<4>, for eff = D * (u / 255) at six scale bytes u, as the 4P+8C producers make it
+//   [2] decode8_scaled_h2<4> against (q - 7.5) * eff rounded once to FP16, the CPU reference's value (q4_moe_cpu.cpp)
+// counting the halves that differ in any bit.
+__global__ void __launch_bounds__(256) k_q4s_lop3_selfcheck(unsigned long long* __restrict__ bad) {
+    const uint32_t j = threadIdx.x >> 2, r = threadIdx.x & 3;
+    uint8_t blk[12] = {};
+    for (uint32_t i = 0; i < 4; ++i) blk[6 + i] = static_cast<uint8_t>(4 * j + ((i + r) & 3));
+    const uint32_t w = q4s_word4(blk, 0);
+    const uint32_t dbits = blockIdx.x < 31744u ? blockIdx.x : blockIdx.x - 31744u + 0x8000u;   // 0x0000..0x7BFF, 0x8000..0xFBFF
+    auto differ = [](__half2 a, __half2 b) {
+        const uint32_t x = *reinterpret_cast<const uint32_t*>(&a), y = *reinterpret_cast<const uint32_t*>(&b);
+        return (int) ((x & 0xFFFFu) != (y & 0xFFFFu)) + (int) ((x >> 16) != (y >> 16));
+    };
+    uint32_t w0 = 0, w1 = 0;
+    unpack8<4>(blk, 0, nullptr, w0, w1);
+    if (blockIdx.x == 0) {
+        const uint4 a = decode8_q4_lop3(w), b = decode8_int_h<4>(w0, w1);
+        const int n = (int) (a.x != b.x) + (int) (a.y != b.y) + (int) (a.z != b.z) + (int) (a.w != b.w);
+        if (n) atomicAdd(&bad[0], (unsigned long long) n);
+    }
+    const float D = __half2float(__ushort_as_half(static_cast<unsigned short>(dbits)));
+    const uint32_t us[6] = {0u, 1u, 17u, 128u, 200u, 255u};
+    int n1 = 0, n2 = 0;
+    for (int k = 0; k < 6; ++k) {
+        const float uf = __uint_as_float(us[k] | 0x4B000000u) - 8388608.0f;
+        const float eff = D * (uf * (1.0f / 255.0f));   // as k_q4s_hmma_4p8c's producers
+        __half2 ha[4], hb[4];
+        hmma_grouped::decode8_scaled_h2<4>(w0, w1, eff, ha);
+        hmma_grouped::decode8_scaled_h2_q4nib(w, eff * 0.0625f, hb);
+        for (int i = 0; i < 4; ++i) {
+            n1 += differ(ha[i], hb[i]);
+            const float lo = static_cast<float>((w >> (8 * i)) & 15u), hi = static_cast<float>((w >> (8 * i + 4)) & 15u);
+            n2 += differ(ha[i], __halves2half2(__float2half_rn((lo - 7.5f) * eff), __float2half_rn((hi - 7.5f) * eff)));
+        }
+    }
+    if (n1) atomicAdd(&bad[1], (unsigned long long) n1);
+    if (n2) atomicAdd(&bad[2], (unsigned long long) n2);
+}
 #endif
 
 }  // namespace
+
+bool q4s_lop3_selfcheck(unsigned long long* counts, void* stream) {
+#if !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
+    unsigned long long* d = nullptr;
+    const cudaStream_t s = static_cast<cudaStream_t>(stream);
+    if (cudaMalloc(&d, 3 * sizeof(unsigned long long)) != cudaSuccess) { (void) cudaGetLastError(); return false; }
+    bool ok = cudaMemsetAsync(d, 0, 3 * sizeof(unsigned long long), s) == cudaSuccess;
+    if (ok) {
+        k_q4s_lop3_selfcheck<<<63488, 256, 0, s>>>(d);
+        ok = cudaGetLastError() == cudaSuccess &&
+             cudaMemcpyAsync(counts, d, 3 * sizeof(unsigned long long), cudaMemcpyDeviceToHost, s) == cudaSuccess &&
+             cudaStreamSynchronize(s) == cudaSuccess;
+    }
+    cudaFree(d);
+    if (!ok) (void) cudaGetLastError();
+    counts[3] = 256ull * 4;                  // [0]: 256 words x 4 half2 words
+    counts[4] = counts[5] = 63488ull * 256 * 6 * 8;   // [1], [2]: scales x words x scale bytes x halves
+    return ok;
+#else
+    (void) counts; (void) stream;
+    return false;
+#endif
+}
 
 // -----------------------------------------------------------------------------
 // Public API implementations

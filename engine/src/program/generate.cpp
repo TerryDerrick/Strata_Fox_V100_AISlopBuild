@@ -15792,11 +15792,13 @@ int main(int argc, char** argv) {
                     else {
                         const uint8_t* b = srcp->blob_stable(l, e);
                         ok1 = b != nullptr && xcache1.fill_slot_queued(sl, b, e1, nb);
+                        if (ok1) srcp->note_async_read(b, nullptr);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
                     }
 #else
                     const int64_t nb = (int64_t) lay1.blob_bytes(l);
                     const uint8_t* b = srcp->blob_stable(l, e);
                     ok1 = b != nullptr && xcache1.fill_slot_queued(sl, b, e1, nb);
+                    if (ok1) srcp->note_async_read(b, nullptr);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
 #endif
                     if (!ok1) {
                         std::fprintf(stderr, "strata generate: [strata-tp2] CUDA%d expert fill failed at (%d,%d): %s\n",
@@ -18273,6 +18275,7 @@ int main(int argc, char** argv) {
                         nib::guard_raw(l, "the elastic slot K/V's refill (kvg_return_from_slot)");
                         cudaMemcpyAsync(xcache.device_slot((int32_t) s), b, (size_t) lay.blob_bytes(l),
                                         cudaMemcpyHostToDevice, nullptr);
+                        srcp->note_async_read(b, nullptr);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
                         filled.emplace_back(i, (int32_t) s);
                         host_res[i] = (int32_t) s;
                         ++pi;
@@ -18707,6 +18710,7 @@ int main(int argc, char** argv) {
                         if (b == nullptr) continue;
                         cudaMemcpyAsync(xcache.device_slot((int32_t) s), b, (size_t) eb, cudaMemcpyHostToDevice,
                                         nullptr);
+                        srcp->note_async_read(b, nullptr);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
                     }
 #else
                     if (host_res[i] >= 0) continue;
@@ -18716,6 +18720,7 @@ int main(int argc, char** argv) {
                     nib::guard_raw(l, "the elastic K/V's refill (kvg_trim)");
                     cudaMemcpyAsync(xcache.device_slot((int32_t) s), b, (size_t) lay.blob_bytes(l), cudaMemcpyHostToDevice,
                                     nullptr);
+                    srcp->note_async_read(b, nullptr);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
 #endif
                     filled.emplace_back(i, (int32_t) s);
                     ++pi;
@@ -18779,6 +18784,7 @@ int main(int argc, char** argv) {
                     if (b == nullptr) continue;
                     cudaMemcpyAsync(xcache.device_slot((int32_t) s), b, (size_t) eb, cudaMemcpyHostToDevice,
                                     nullptr);
+                    srcp->note_async_read(b, nullptr);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
                 }
 #else
                 if (host_res[i] >= 0 || lay.blob_bytes(l) > room) continue;
@@ -18787,6 +18793,7 @@ int main(int argc, char** argv) {
                 nib::guard_raw(l, "the elastic K/V's refill (kvg_trim)");
                 cudaMemcpyAsync(xcache.device_slot((int32_t) s), b, (size_t) lay.blob_bytes(l), cudaMemcpyHostToDevice,
                                 nullptr);
+                srcp->note_async_read(b, nullptr);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
 #endif
                 filled.emplace_back(i, (int32_t) s);
                 ++pi;
@@ -18857,6 +18864,7 @@ int main(int argc, char** argv) {
                                 const uint8_t* b = srcp->blob_stable(l, e);
                                 if (b == nullptr) continue;
                                 cudaMemcpyAsync(xcache1.device_slot((int32_t) s), b, (size_t) eb, cudaMemcpyHostToDevice, nullptr);
+                                srcp->note_async_read(b, nullptr);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
                             }
 #else
                             const uint64_t eb = lay1.blob_bytes(l);
@@ -18865,6 +18873,7 @@ int main(int argc, char** argv) {
                             const uint8_t* b = srcp->blob_stable(l, e);
                             if (b == nullptr) continue;
                             cudaMemcpyAsync(xcache1.device_slot((int32_t) s), b, (size_t) eb, cudaMemcpyHostToDevice, nullptr);
+                            srcp->note_async_read(b, nullptr);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
 #endif
                             filled1.emplace_back(i, (int32_t) s);
                             ++pi1;
@@ -25123,6 +25132,7 @@ int main(int argc, char** argv) {
                                      (int) s.layer, (int) slot, pin_live.empty() ? 0 : 1, cudaGetErrorString(cudaGetLastError()));
                         return false;
                     }
+                    srcp->note_async_read(b, gs ? gs->adapt_stream : adapt_stream);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
 #else
                 const size_t in = (size_t) s.layer * g.n_expert + s.in, out = (size_t) s.layer * g.n_expert + s.out;
                 const int32_t slot = fenced_slots.empty() ? host_res[out] : fenced_slots[si];
@@ -25151,6 +25161,9 @@ int main(int argc, char** argv) {
                     return false;
 #endif
                 }
+#if !defined(STRATA_HAVE_Q4S)
+                srcp->note_async_read(b, gs ? gs->adapt_stream : adapt_stream);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
+#endif
                 if (gs) gs->adapt_live = true;
                 else main_live = true;
                 host_res[out] = strata::core::kNotResident;   // evicted now: the CPU computes it meanwhile
@@ -25188,6 +25201,7 @@ int main(int argc, char** argv) {
                              cudaGetErrorString(cudaGetLastError()));
                 return false;
             }
+            for (const void* p : cp_src) srcp->note_async_read(static_cast<const uint8_t*>(p), adapt_stream);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
             if (!swaps.empty()) {
                 if (zs_on) {
                     for (const auto& pr : pending) promo_cd.mark_promoted(pr.second);
@@ -44627,6 +44641,7 @@ int main(int argc, char** argv) {
                         std::fprintf(stderr, "strata generate: an adaptive refill failed\n");
                         return false;
                     }
+                    if (dma_mode == 0) srcp->note_async_read(b, adapt_stream);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
                 }
                 host_res[out] = strata::core::kNotResident;   // evicted now: the CPU computes it meanwhile
                 srcp->prefetch(s.out_layer, s.out);   // a file-backed arena released its pages: read them back ahead
@@ -44649,6 +44664,7 @@ int main(int argc, char** argv) {
                     std::fprintf(stderr, "strata generate: an adaptive refill failed\n");
                     return false;
                 }
+                if (dma_mode == 0) srcp->note_async_read(b, adapt_stream);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
                 host_res[out] = strata::core::kNotResident;   // evicted now: the CPU computes it meanwhile
                 srcp->prefetch(s.layer, s.out);   // a file-backed arena released its pages: read them back ahead
 #endif
@@ -44668,6 +44684,7 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata generate: an adaptive refill failed\n");
                 return false;
             }
+            for (const void* p : cp_src) srcp->note_async_read(static_cast<const uint8_t*>(p), adapt_stream);   // BM2-8: a page-locked stage buffer (STRATA_STAGE_PIN=1) is not recycled under this queued copy (#1237)
             if (!swaps.empty()) {
                 if (zs_on) {
                     for (const auto& pr : pending) promo_cd.mark_promoted(pr.second);

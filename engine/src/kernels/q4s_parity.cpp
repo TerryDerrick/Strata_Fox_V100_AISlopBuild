@@ -11,6 +11,8 @@
 //      (a) scalar exact path (small batch & force_exact=true) across all 8 codes -> 0 ULP.
 //      (b) large batch (n_entries >= 64) with q4s_prefill_prep_x + Tensor-Core path on CUDA sm_70+
 //          (tight FP32 rel-L2 tolerance on TC codes {1,3..8}, 0 ULP on code 2 S2_K; 0 ULP on HIP/sm_60).
+//   5. (BM2-5c, CUDA) the code-4 LOP3 decodes (STRATA_Q4S_LOP3=1) against the default decodes over every byte value, position and finite
+//      fp16 scale, and the 4P+8C scaled decode against (q - 7.5) * eff -> 0 differing bits.
 
 #include "strata/core/q4s_header.hpp"
 #include "strata/kernels/q4s_expert.hpp"
@@ -561,6 +563,22 @@ bool test_prefill(cudaStream_t stream, float in_scale = 1.0f) {
     return ok;
 }
 
+// [5] (BM2-5c) the code-4 decodes, exhaustively, on the device (q4s_lop3_selfcheck): the STRATA_Q4S_LOP3=1 forms must give every half of
+// the default forms bit for bit, and the 4P+8C producers' scaled decode must give (q - 7.5) * eff rounded once (the CPU reference's value;
+// before the BM2-5c zero-point fix it gave (q - 8) * eff).  Runs before the other tests so its verdict is printed whatever they do.
+bool test_lop3(cudaStream_t stream) {
+    unsigned long long c[6] = {};
+    if (!strata::kernels::q4s_lop3_selfcheck(c, stream)) {
+        std::printf("SKIP [5] q4s LOP3 decode self-check: not available here (CUDA only)\n");
+        return true;
+    }
+    const bool ok = c[0] == 0 && c[1] == 0 && c[2] == 0;
+    std::printf("%s [5] q4s code-4 decodes: LOP3 vs decode8_int_h %llu of %llu half2 differ; 4P+8C nibble vs default %llu of %llu halves differ; "
+                "4P+8C default vs (q - 7.5) * eff %llu of %llu halves differ\n", ok ? "PASS" : "FAIL", c[0], c[3], c[1], c[4], c[2], c[5]);
+    if (c[2] != 0) std::fprintf(stderr, "FAIL [5] the 4P+8C scaled decode does not give (q - 7.5) * eff: the zero-point constant (strata_hmma_grouped_experts.cuh)\n");
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -579,6 +597,7 @@ int main() {
     cudaStream_t stream = nullptr;
     CU_CHECK(cudaStreamCreate(&stream));
 
+    const bool lop3_ok = test_lop3(stream);
     bool ok = true;
     ok = ok && test_fwht128(stream);
     ok = ok && test_grouped_and_graph(stream);
@@ -587,5 +606,5 @@ int main() {
     ok = ok && test_prefill(stream, 1e-6f);   // BM-R2: activations in FP16's subnormals
 
     CU_CHECK(cudaStreamDestroy(stream));
-    return ok ? 0 : 1;
+    return ok && lop3_ok ? 0 : 1;
 }

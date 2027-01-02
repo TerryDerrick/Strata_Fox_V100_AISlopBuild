@@ -13,8 +13,21 @@
 //
 // Shape.  A block of 256 threads (8 warps) owns 64 weight rows (gate/up: 32 gate + the same 32 up features, as i8_kernel) x 64 entries of one expert, K in stages of
 // 128 values (4 sub-blocks).  Warp w: rows 16 (w % 4) .. +16, entries 32 (w / 4) .. +32.  Per k-step of 4 values each of the warp's four quad pairs computes one 8 x 8
-// tile; two mma per k-step cover the warp's 16 x 32.  FP16 operands in shared memory (one buffer, the next stage's raw bytes held in registers meanwhile): 44 KB, two
+// tile; two mma per k-step cover the warp's 16 x 32.  FP16 operands in shared memory (one buffer, the next stage's raw bytes held in registers meanwhile): 45 KB, two
 // blocks per SM.
+//
+// The shared row pitch (BM2-1).  Each quad pair reads its A rows and B columns with one LDS.64 per k-step, and a 64-bit load is served per half warp.  Half warp 0
+// (lanes 0-15, h = 0) touches rows r0 + 0..3 and r0 + 8..11 (quad pairs 0 / 2 and 1 / 3 read the same rows: broadcasts), half warp 1 rows r0 + 4..7 and r0 + 12..15.  The
+// old pitch of 136 halves is 272 B = 17 x 16 B, so rows r and r + 8 are 8 x 272 = 2,176 B = 17 x 128 B apart: the same banks, and every A and every B load was a 2-way
+// conflict (the "bank spread" the 8 halves of padding were meant to give only spreads rows with an odd 16 B stride, which this access pattern never uses).  140 halves
+// = 280 B = 70 words, an odd number of 8 B units: row r starts at bank 6 r mod 32, and the eight rows a half warp reads, {0-3, 8-11} -> banks {0, 6, 12, 18, 16, 22, 28,
+// 2} (+1 for the second word), {4-7, 12-15} -> {24, 30, 4, 10, 8, 14, 20, 26}, are 16 distinct bank pairs: conflict-free.  (132 would be as good for the loads; 140 keeps
+// the 8-halves-plus alignment of the old comment and costs 1 KB.)  The stage stores (store_w / store_a: thread wp writes halves wp * 32 of its row) stay 2-way at
+// either pitch (wp and wp + 2 are 128 B apart), as they were; there are 8 of them per 64 loads.  Shared memory: 64 + 64 rows x 280 B = 35,840 B of operands plus
+// scales, activation scales, entries and the formats' tables, at most 45,312 B (IQ2_XXS / IQ3_S: a 2 KB grid and a 2 KB sign table) against 44,288 B before; two blocks
+// need 90,624 B of the V100's 96 KB, the same carveout as before, so the occupancy (2 blocks, 16 warps per SM; __launch_bounds__(256, 2)) does not change, and no
+// instance passes 48 KB (no opt-in attribute).  Only addresses move: every product, sum and epilogue operation is the same, in the same order, so the output bits
+// are unchanged (native_i8_parity --i8h prints each call's hash for the build-to-build comparison and checks tile 5 against tile 2 bit for bit).
 //
 // The m8n8k4 fragments (PTX ISA, mma.m8n8k4 .row.col, f16 inputs, f32 accumulators; checked on the V100 by phaseA-tests/tune0216/probe_m884.cu): quad pair
 // q = (lane % 16) / 4 holds lanes 4q..4q+3 and 4q+16..4q+19, local index t = lane % 4 + 4 (lane / 16); thread t supplies row t of A (k 0..3) and column t of B
@@ -22,7 +35,7 @@
 #pragma once
 
 constexpr int I8H_BM = 64;            // entries of a tile
-constexpr int I8H_LDH = 136;          // halves per shared row: 128 + 8 (bank spread)
+constexpr int I8H_LDH = 140;          // halves per shared row: 128 + 12, an odd number of 8 B units (the LDS.64 of A and B conflict-free; see above)
 constexpr int I8H_RS = 16;            // words per row of the scale records: 4 sub-blocks x {m0, m1, base, 0}
 // formats of the Volta form: the decodes with no per-32 minimum (the minimum formats Q2_K / Q4_K / Q5_K / Q5_1 keep the dp4a kernels)
 __host__ __device__ constexpr bool i8h_type(int t) { return t != 10 && t != 11 && !i8_min_type(t) && (i8_gu_type(t) || i8_d_type(t)); }
@@ -238,7 +251,7 @@ i8h_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __rest
     // epilogues
     if constexpr (GU) {
         // the 64 rows x 64 entries of sums through shared memory (the weight and activation buffers are free now): F[row][entry]
-        float* const F = (float*) s_w;   // 64 x 65 floats (16.6 KB) inside the two buffers (34.8 KB)
+        float* const F = (float*) s_w;   // 64 x 65 floats (16.6 KB) inside the two buffers (35.8 KB)
 #pragma unroll
         for (int j = 0; j < 2; ++j)
 #pragma unroll

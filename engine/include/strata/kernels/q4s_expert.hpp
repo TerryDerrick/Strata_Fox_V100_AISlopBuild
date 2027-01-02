@@ -82,4 +82,10 @@ void q4s_prefill_grouped_host(const uint64_t* host_grp_ptr, const int32_t* host_
 /// Returns true if the current device supports the CUDA sm_70+ Tensor-Core prefill path.
 bool q4s_prefill_tc_available(int device = -1);
 
+/// BM2-5c test hook (q4s_parity [5]): the code-4 LOP3 decodes (STRATA_Q4S_LOP3=1) against the default decodes on the device, over every
+/// byte value at every byte position (and, for the 4P+8C producers' scaled decode, every finite fp16 block scale at six scale bytes).
+/// counts[0..2]: differing (0) half2 words, LOP3 vs decode8_int_h<4>; (1) halves, nibble vs decode8_scaled_h2<4>; (2) halves,
+/// decode8_scaled_h2<4> vs (q - 7.5) * eff rounded once; counts[3..5]: how many were compared.  False without CUDA (HIP) or on an error.
+bool q4s_lop3_selfcheck(unsigned long long* counts, void* stream);
+
 }  // namespace strata::kernels

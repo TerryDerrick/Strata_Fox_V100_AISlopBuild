@@ -75,21 +75,55 @@ __device__ __forceinline__ void bar_sync(int id, int count) {
 #endif
 }
 
+// The unsigned codes' zero point (sk_half: 1.5 / 3.5 / 7.5 / 15.5 / 31.5) is subtracted after the magic, in a second step.  It used to be
+// folded into the magic's constant, `8388608.0f + half_off`, but 8388608 + 7.5 is not a float (the spacing at 2^23 is 1): the constant
+// rounded (ties to even) to 8388616, and every code-4 weight decoded as (q - 8) * eff instead of (q - 7.5) * eff (codes 2 / 3 / 5 / 6 as
+// q - 2 / 4 / 16 / 32).  That is half a code step on every weight of this kernel, the Volta / Turing default for q4_lite prompts
+// (STRATA_HMMA_GROUPED), against the CPU reference (q4_moe_cpu.cpp: (q - sk_half) * eff), the scalar GPU path (decode_q8_f32: (magic -
+// 2^23) - half) and q4s_parity [4b]'s 5e-4 bound.  Both steps are exact (an integer below 256, then a half-integer), so the product with
+// eff is rounded once, as in those paths.  The signed codes keep their single exact constant (8388608 + 128).
 template <int C>
 __device__ __forceinline__ void decode8_scaled_h2(uint32_t w0, uint32_t w1, float eff, __half2 (&out)[4]) {
-    const bool is_sgn = ::strata::q4lite::code_signed(C);
-    const float half_off = ::strata::q4lite::sk_half(C);
+    constexpr bool is_sgn = ::strata::q4lite::code_signed(C);
+    constexpr float half_off = is_sgn ? 0.0f : ::strata::q4lite::sk_half(C);
     const uint32_t p0 = is_sgn ? (w0 ^ 0x80808080u) : w0;
     const uint32_t p1 = is_sgn ? (w1 ^ 0x80808080u) : w1;
-    const float bias = is_sgn ? 8388736.0f : (8388608.0f + half_off);
-    const float q0 = (__uint_as_float((p0 & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q1 = (__uint_as_float(((p0 >> 8) & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q2 = (__uint_as_float(((p0 >> 16) & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q3 = (__uint_as_float(((p0 >> 24) & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q4 = (__uint_as_float((p1 & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q5 = (__uint_as_float(((p1 >> 8) & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q6 = (__uint_as_float(((p1 >> 16) & 0xFFu) | 0x4B000000u) - bias) * eff;
-    const float q7 = (__uint_as_float(((p1 >> 24) & 0xFFu) | 0x4B000000u) - bias) * eff;
+    constexpr float bias = is_sgn ? 8388736.0f : 8388608.0f;
+    auto q = [&](uint32_t byte) {
+        const float v = __uint_as_float(byte | 0x4B000000u) - bias;
+        if constexpr (is_sgn) return v * eff;
+        else return (v - half_off) * eff;
+    };
+    const float q0 = q(p0 & 0xFFu);
+    const float q1 = q((p0 >> 8) & 0xFFu);
+    const float q2 = q((p0 >> 16) & 0xFFu);
+    const float q3 = q((p0 >> 24) & 0xFFu);
+    const float q4 = q(p1 & 0xFFu);
+    const float q5 = q((p1 >> 8) & 0xFFu);
+    const float q6 = q((p1 >> 16) & 0xFFu);
+    const float q7 = q((p1 >> 24) & 0xFFu);
+    out[0] = __float22half2_rn(make_float2(q0, q1));
+    out[1] = __float22half2_rn(make_float2(q2, q3));
+    out[2] = __float22half2_rn(make_float2(q4, q5));
+    out[3] = __float22half2_rn(make_float2(q6, q7));
+}
+
+// BM2-5c (STRATA_Q4S_LOP3=1, opt-in): decode8_scaled_h2<4> from the lane's packed word, without unpack8's byte spread (w: the four bytes
+// unpack8<4> reads, value i = nibble i; see q4s_expert.cu decode8_q4_lop3).  Every nibble is taken in the top half of a byte: value 2k + 1
+// is already there (byte k of w), value 2k from byte k of w << 4.  One mask-or (a LOP3) puts it under the float magic as 2^23 + 16 q, and
+// (x - (2^23 + 16 * 7.5)) = 16 (q - 7.5) exactly (an integer), which times eff / 16 is the same real number as (q - 7.5) * eff and so rounds
+// to the same float: eff / 16 is exact (a power of two; eff = D * u / 255 is at least 2^-32 in magnitude when not zero, far from the
+// subnormals), and a zero keeps its sign (16 * 0 = 0, times eff / 16 gives the sign eff gives).  Then the same __float22half2_rn.  About 11
+// integer ops per eight values instead of about 22, one float subtract less per value than decode8_scaled_h2's two-step zero point; the
+// bits are decode8_scaled_h2<4>'s (q4s_lop3_selfcheck runs all 256 bytes at all byte positions against it over the finite fp16 scales).
+__device__ __forceinline__ void decode8_scaled_h2_q4nib(uint32_t w, float eff16, __half2 (&out)[4]) {
+    constexpr float bias16 = 8388608.0f + 16.0f * 7.5f;   // 8388728: exact
+    const uint32_t s = w << 4;
+    auto q = [&](uint32_t v) { return (__uint_as_float((v & 0xF0u) | 0x4B000000u) - bias16) * eff16; };
+    const float q0 = q(s), q1 = q(w);
+    const float q2 = q(s >> 8), q3 = q(w >> 8);
+    const float q4 = q(s >> 16), q5 = q(w >> 16);
+    const float q6 = q(s >> 24), q7 = q(w >> 24);
     out[0] = __float22half2_rn(make_float2(q0, q1));
     out[1] = __float22half2_rn(make_float2(q2, q3));
     out[2] = __float22half2_rn(make_float2(q4, q5));
@@ -98,7 +132,8 @@ __device__ __forceinline__ void decode8_scaled_h2(uint32_t w0, uint32_t w1, floa
 
 // 4P+8C FP16 WMMA grouped kernel for Strata Q4S super-blocks on Volta (sm_70) / Turing (sm_75).
 // Uses existing tile_g / tile_j built with tile_n = kMCap (or single-pass chunks <= kMCap).
-template <int C, bool DN, bool SC = false>
+// L3 (BM2-5c, code 4 only): the producers decode with decode8_scaled_h2_q4nib (the same halves as decode8_scaled_h2<4>).
+template <int C, bool DN, bool SC = false, bool L3 = false>
 __global__ void __launch_bounds__(kNT, 1)
 k_q4s_hmma_4p8c(const unsigned long long* __restrict__ grp_ptr,
                 const int32_t* __restrict__ grp_start,
@@ -216,12 +251,21 @@ k_q4s_hmma_4p8c(const unsigned long long* __restrict__ grp_ptr,
             const float uf = __uint_as_float(static_cast<uint32_t>(blk[2 + g_sub]) | 0x4B000000u) - 8388608.0f;
             const float eff = w_ok ? (D * (uf * (1.0f / 255.0f))) : 0.0f;
             __half2* wdst2 = reinterpret_cast<__half2*>(s_wgt[b] + w_row * kWP);
+            [[maybe_unused]] const float eff16 = eff * 0.0625f;   // (L3) exact: a power of two
 #pragma unroll
             for (int seg = 0; seg < 8; ++seg) {
-                uint32_t w0 = 0, w1 = 0;
-                ::strata::kernels::unpack8_public<C>(blk, g_sub * 8 + seg, s_tab, w0, w1);
                 __half2 h2[4];
-                decode8_scaled_h2<C>(w0, w1, eff, h2);
+                if constexpr (L3) {
+                    static_assert(C == 4, "the nibble decode is code 4's");
+                    const uint8_t* p = blk + 6 + (g_sub * 8 + seg) * 4;   // unpack8<4>'s four bytes
+                    const uint32_t wq = static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+                                        (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+                    decode8_scaled_h2_q4nib(wq, eff16, h2);
+                } else {
+                    uint32_t w0 = 0, w1 = 0;
+                    ::strata::kernels::unpack8_public<C>(blk, g_sub * 8 + seg, s_tab, w0, w1);
+                    decode8_scaled_h2<C>(w0, w1, eff, h2);
+                }
                 wdst2[seg * 4 + 0] = h2[0];
                 wdst2[seg * 4 + 1] = h2[1];
                 wdst2[seg * 4 + 2] = h2[2];

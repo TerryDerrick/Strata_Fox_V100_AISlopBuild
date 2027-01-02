@@ -38,6 +38,12 @@ bool native_mmvq_multi_exact();
 // Set before graph capture.
 void native_mmvq_set_b6_rows(int mode);
 int native_mmvq_b6_rows();
+// BM2-4 (lab, opt-in STRATA_SM70_MMVQ_NW_EXACT=1): on a compute capability 7.0 / 7.2 card the ncols = 1 Q3_K / Q4_K / Q5_K / Q6_K kernels
+// run on 2 warps, each thread holding the stock 4-warp kernel's threads t and t + 64 (bitwise the same output, so the multi_exact contract
+// holds). 1 = on, 0 = off, -1 = back to the environment (the default). native_mmvq_sm70_nw_exact(): whether the current device takes it.
+// Set before graph capture.
+void native_mmvq_set_sm70_nw_exact(int mode);
+bool native_mmvq_sm70_nw_exact();
 
 // One quantization may serve multiple weight matrices sharing the same input.
 // Q8_1 stores FP16 scale and FP16 warp sum of the ORIGINAL float inputs; it does
