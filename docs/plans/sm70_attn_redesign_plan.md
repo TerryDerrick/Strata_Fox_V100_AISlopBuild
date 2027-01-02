@@ -234,3 +234,7 @@ BR L31: 218 219 250 251 222 223 254 255
 ## U10 - occupancy probe FAILED, register-pipelined K WON (2027-01-02)
 - Lever 1 (half-staged Q, SMALLTILE, 2 blocks/SM): PASS 9/9 but bench 140/142/147 - way slower (half-staging re-stages Q per tile; tiny tiles halve K amortization). Reverted, not committed.
 - Lever 3 (K preloaded into registers for tile j+1 during softmax/PV, symmetric with V): PASS 9/9, bench x2: 86.33/84.11/83.87 and 86.33/84.13/83.89 -> FIRST native kernel that measurably beats the golden 88.5/86.7/86.2 (~2.5%). The old worry that K-through-registers changed results was the projection race C7 fixed; the gate confirms bit-clean.
+
+## U11 - wide probe geometrically dead; earlier-preload slower (2027-01-02)
+- L32_MLA_WIDE (8 warps x 16 tokens = 128 rows, half-staged Q 53.2 KB): IMA - the 128-row score tiles (c1/cx 32 KB) do not fit the 17.4 KB region they alias; the stage aliasing caps rows at 64. Dead, no bench.
+- Moving ldg_k(j+1) to the loop top (covered by score too, not just softmax/PV): PASS 9/9 but 86.8/84.5/84.3 - SLOWER than committed placement (86.3/84.1/83.9). Reverted; committed position (after score readback) stands.
