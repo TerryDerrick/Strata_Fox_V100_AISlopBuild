@@ -1274,6 +1274,23 @@ bool win_read_full(void* h, uint8_t* dst, uint64_t n, uint64_t off) {
     }
     return true;
 }
+/// BM-S5a: whether the first, last and two inner pages of [p, p + n) are valid in this process's working set (QueryWorkingSetEx,
+/// kernel32's K32 export: no psapi link).  Windows has no mincore for the file cache: a page that sits only in the standby list reads
+/// as not resident here, so this is a cheap "certainly cached" test (the kernels or the copy to the GPU touched the blob and it was
+/// not trimmed since), not a complete one.  False when the call is missing or fails.
+bool win_resident_sampled(const uint8_t* p, uint64_t n) {
+    struct WsInfo { PVOID va; ULONG_PTR attr; };   // PSAPI_WORKING_SET_EX_INFORMATION: bit 0 of attr = Valid
+    using Qws = BOOL(WINAPI*)(HANDLE, PVOID, DWORD);
+    static const Qws qws = (Qws) (void*) GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "K32QueryWorkingSetEx");
+    if (qws == nullptr || p == nullptr || n == 0) return false;
+    const uintptr_t a = (uintptr_t) p & ~(uintptr_t) 4095, e = ((uintptr_t) p + (uintptr_t) n - 1) & ~(uintptr_t) 4095;
+    const uintptr_t pages = (e - a) / 4096;
+    WsInfo w[4] = {{(PVOID) a, 0}, {(PVOID) (a + (pages / 3) * 4096), 0}, {(PVOID) (a + (pages * 2 / 3) * 4096), 0}, {(PVOID) e, 0}};
+    if (!qws(GetCurrentProcess(), w, (DWORD) sizeof w)) return false;
+    for (const WsInfo& x : w)
+        if ((x.attr & 1u) == 0) return false;
+    return true;
+}
 /// BM-S5a, STRATA_IO_PF_PVM=1: PrefetchVirtualMemory on the mapped range (one request list; the memory manager reads it in large
 /// I/Os), then a byte of every page read so the worker returns once the pages are in (the call itself does not wait for them).
 bool win_prefetch_touch(const uint8_t* p, uint64_t n) {
@@ -1639,14 +1656,16 @@ void FileExpertSource::io_worker() {
             }
             else io_pf_skips_.fetch_add(1, std::memory_order_relaxed);
 #elif defined(_WIN32)
-            // BM-S5a: experts.bin (one file, io_handles_[0]).  No residency query: Windows has no mincore for the file cache
-            // (QueryWorkingSetEx sees only this process's working set), so a blob is read every time it is predicted - a read of
-            // cached pages is a copy out of the file cache, not a disk read; the decode gate closes the read-ahead when it stops paying.
+            // BM-S5a: experts.bin (one file, io_handles_[0]).  Windows has no mincore for the file cache: a blob whose sampled pages
+            // are in this process's working set is skipped (win_resident_sampled, as resident_sampled_n above); any other is read -
+            // a read of pages in the standby list is a copy out of the file cache, not a disk read, and the decode gate closes the
+            // read-ahead when it stops paying.
             static thread_local std::vector<uint8_t> scratch;
             Span sp[3];
             const int ns = spans(layer, expert, sp);
             uint64_t got = 0;
             for (int i = 0; i < ns; ++i) {
+                if (win_resident_sampled(sp[i].p, sp[i].n)) continue;
                 const auto t0 = std::chrono::steady_clock::now();
                 bool ok = false;
                 if (io_win_pvm_) {
