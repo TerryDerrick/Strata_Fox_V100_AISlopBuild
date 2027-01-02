@@ -484,6 +484,7 @@ struct MidSpliceResult {
 #include <tlhelp32.h>
 #include <dbghelp.h>
 #include <io.h>
+#include <winioctl.h>   // BM-S5b: IOCTL_STORAGE_QUERY_PROPERTY (the drive class for the prompt planner)
 
 #include "strata/platform/commit.hpp"
 #else
@@ -2658,13 +2659,71 @@ void disk_wait_threads(std::FILE* f) {
 }
 #endif
 
+// BM-S5b: STRATA_PREFILL_HOST_PLAN_WIN=1 - the prompt planner's Windows inputs (the drive class below, and the page cache as the
+// free + standby memory in host_plan_chunk).  Unset (the default): the planner runs on Windows as before, with the commit-clamped
+// available memory and an assumed 1.5 GB/s drive.  A different chunk changes only the prompt's chunk shape, but a chunk shape changes
+// where the prompt GEMMs round, so it stays opt-in until the box has compared the outputs.
+bool host_plan_win() {
+#if defined(_WIN32)
+    static const bool on = [] { const char* v = ::strata::program::RuntimeConfig::value("STRATA_PREFILL_HOST_PLAN_WIN"); return v != nullptr && v[0] == '1'; }();
+    return on;
+#else
+    return false;
+#endif
+}
+
+#if defined(_WIN32)
+// BM-S5b: the class of the drive under `path` on Windows, as the Linux branch below tells it: 1 = seek penalty (rotational), 2 = NVMe,
+// 3 = another SSD (SATA / SAS), 0 = unknown.  The volume of `path` (GetVolumePathNameW) opened as \\.\X: (no access rights are
+// needed for the two property queries); a volume over several disks reports its first.
+int win_drive_class(const std::string& path, std::string& dev) {
+    const int wide = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+    if (wide <= 0) return 0;
+    std::vector<wchar_t> w((size_t) wide, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, w.data(), wide);
+    wchar_t vol[MAX_PATH] = {};
+    if (!GetVolumePathNameW(w.data(), vol, MAX_PATH) || vol[0] == L'\0' || vol[1] != L':') return 0;
+    const wchar_t dev_path[] = {L'\\', L'\\', L'.', L'\\', vol[0], L':', L'\0'};
+    dev = std::string(1, (char) vol[0]) + ":";
+    HANDLE h = CreateFileW(dev_path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int cls = 0;
+    DWORD got = 0;
+    STORAGE_PROPERTY_QUERY q{};
+    q.QueryType = PropertyStandardQuery;
+    q.PropertyId = StorageDeviceSeekPenaltyProperty;
+    DEVICE_SEEK_PENALTY_DESCRIPTOR sp{};
+    const bool have_sp = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, &sp, sizeof sp, &got, nullptr) && got >= sizeof sp;
+    q.PropertyId = StorageAdapterProperty;
+    STORAGE_ADAPTER_DESCRIPTOR ad{};
+    got = 0;
+    const bool have_ad = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, &ad, sizeof ad, &got, nullptr) &&
+                         got >= offsetof(STORAGE_ADAPTER_DESCRIPTOR, BusType) + sizeof ad.BusType;
+    CloseHandle(h);
+    if (have_sp && sp.IncursSeekPenalty) cls = 1;
+    else if (have_ad && ad.BusType == BusTypeNvme) cls = 2;
+    else if (have_sp) cls = 3;
+    return cls;
+}
+#endif
+
 // #2824: what the drive under `path` reads at, GB/s, for the prompt planner (it prices the file set a chunk re-reads).  Linux:
 // rotational disk 0.15, NVMe 2.5, other 0.45 (SATA); elsewhere 1.5.  STRATA_SSD_GBPS overrides.  `why` says where it came from.
+// BM-S5b: Windows too with STRATA_PREFILL_HOST_PLAN_WIN=1 (the same three figures, from the storage property queries).
 double drive_read_gbps(const std::string& path, std::string& why) {
     if (const char* e = ::strata::program::RuntimeConfig::value("STRATA_SSD_GBPS"); e != nullptr && std::atof(e) > 0.0) {
         why = "STRATA_SSD_GBPS";
         return std::atof(e);
     }
+#if defined(_WIN32)
+    if (host_plan_win()) {
+        std::string dev;
+        const int cls = win_drive_class(path, dev);
+        if (cls == 1) { why = dev + " is a rotational disk"; return 0.15; }
+        if (cls == 2) { why = dev + " is NVMe"; return 2.5; }
+        if (cls == 3) { why = dev + " is a SATA-class SSD (assumed)"; return 0.45; }
+    }
+#endif
 #if !defined(_WIN32)
     std::string dev;
     const int rot = on_rotational_disk(path, dev);
@@ -13546,8 +13605,22 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata generate: io prefetch scheduling ON (STRATA_IO_PF_SCHED=1): a deadline per read, "
                                      "confidence admission (STRATA_IO_PF_MINCONF), a per-window byte budget (STRATA_IO_PF_BUDGET_MB / _FRAC)\n");
             if (!src.io_prefetch() && !io_pf_default)
-                std::fprintf(stderr, "strata generate: STRATA_IO_PREFETCH=1 is not available here (Linux mapped file tier "
-                                     "only, not with unbuffered reads); the file tier reads as before\n");
+                std::fprintf(stderr, "strata generate: STRATA_IO_PREFETCH=1 is not available here (the Linux mapped file tier, "
+                                     "or Windows: mapped or unbuffered); the file tier reads as before\n");
+#if defined(_WIN32)
+            // BM-S5a: which Windows shape runs (FileExpertSource::set_io_prefetch)
+            if (src.io_prefetch())
+                std::fprintf(stderr, "strata generate: Windows io prefetch (BM-S5a, opt-in): the look-ahead's predictions are %s; the decode gate "
+                                     "%s (STRATA_IO_PF_GATE=0: always); the page cache has room for %.0f%% of the experts\n",
+                             src.unbuffered() ? "read unbuffered into stage buffers (overlapped FILE_FLAG_NO_BUFFERING, read_direct)"
+                             : [] { const char* v = std::getenv("STRATA_IO_PF_PVM"); return v != nullptr && std::atoi(v) != 0; }()
+                                 ? "brought into the file cache with PrefetchVirtualMemory (STRATA_IO_PF_PVM=1)"
+                                 : "read into the file cache with buffered ReadFile (STRATA_IO_PF_PVM=1: PrefetchVirtualMemory)",
+                             src.gate_on() ? (src.unbuffered() ? "closes the read-ahead while it does not pay (no room test: stage buffers)"
+                                                               : "closes the read-ahead below 55% room or while it does not pay")
+                                           : "is off",
+                             src.cache_room_ratio() * 100.0);
+#endif
             if (src.io_prefetch()) {   // recommend, never force: the engine runs as asked
                 const char* st = ::strata::program::RuntimeConfig::value("STRATA_IO_PF_STAGE");
                 if (st != nullptr && std::atoi(st) != 0)
@@ -17800,7 +17873,15 @@ int main(int argc, char** argv) {
         if (!hm) return chunk;
         const uint64_t slack = 1200ull << 20;   // MemAvailable overstates what the cache can hold (~1 GiB on the #2824 box)
         pp::Host host;
-        host.page_cache = src.unbuffered() ? 0 : (hm->available > slack ? hm->available - slack : 0);
+        // BM-S5b (Windows, STRATA_PREFILL_HOST_PLAN_WIN=1): the file cache's room is the free + standby memory (FileExpertSource's
+        // gate room, GlobalMemoryStatusEx's ullAvailPhys), not sample_host_memory's figure, which is clamped to the commit limit
+        // (the file cache takes no commit); the same slack
+        uint64_t avail = hm->available;
+        if (host_plan_win()) {
+            const double room = src.cache_room_ratio() * (double) src.expert_bytes();
+            if (room > 0.0) avail = (uint64_t) room;
+        }
+        host.page_cache = src.unbuffered() ? 0 : (avail > slack ? avail - slack : 0);
         host.h2d_gbps = g_last_h2d_gbps > 0.0 ? g_last_h2d_gbps : 12.0;
         std::string why;
         host.ssd_gbps = drive_read_gbps(o.native_preset.empty() ? o.pack : o.native_preset, why);   // where the experts live

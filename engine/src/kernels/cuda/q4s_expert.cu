@@ -1810,6 +1810,7 @@ struct Q4sPrefillWork {
     std::atomic<int> smem_set[9][2]{};
 #if !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
     std::atomic<int> smem_hmma_set[9][2]{};
+    std::atomic<int> smem_hmma_sc_set[9][2]{};   // BM-R2: the STRATA_HMMA_ACT_SCALE=1 instances
 #endif
 #if defined(STRATA_RTX30_CUDA) || defined(STRATA_USE_HIP) || defined(__HIPCC__)
     // INT8 TC / Wave32 INT8 WMMA prefill activation buffers (4x smaller than xh+xl)
@@ -2040,6 +2041,12 @@ inline bool q4s_hmma_4p8c_enabled(int dev) {
     if (env > 0) return cc >= 70;
     return cc == 70 || cc == 75;
 }
+// BM-R2: STRATA_HMMA_ACT_SCALE=1 - the 4P+8C kernel scales a token whose activations leave FP16's range by a power of two (see
+// hmma_grouped::act_scale_of).  Unset / 0 (the default): the kernel as before.
+inline bool q4s_hmma_act_scale() {
+    static const bool on = [] { const char* v = std::getenv("STRATA_HMMA_ACT_SCALE"); return v != nullptr && v[0] == '1'; }();
+    return on;
+}
 
 template <int C, bool DN>
 void launch_hmma_4p8c_code(Q4sPrefillWork& w,
@@ -2048,13 +2055,15 @@ void launch_hmma_4p8c_code(Q4sPrefillWork& w,
                            const int32_t* ent_dst, const int32_t* ent_tok,
                            const float* x_f32, float* out, int rows, int K,
                            const uint32_t* e8p, const uint32_t* trit, cudaStream_t s) {
-    const size_t smem = hmma_grouped::smem_bytes<C>();
-    auto kern = hmma_grouped::k_q4s_hmma_4p8c<C, DN>;
+    const bool sc = q4s_hmma_act_scale();
+    const size_t smem = sc ? hmma_grouped::smem_bytes<C, true>() : hmma_grouped::smem_bytes<C>();
+    auto kern = sc ? hmma_grouped::k_q4s_hmma_4p8c<C, DN, true> : hmma_grouped::k_q4s_hmma_4p8c<C, DN>;
     const int need = static_cast<int>(smem);
-    if (w.smem_hmma_set[C][DN ? 1 : 0].load(std::memory_order_relaxed) < need) {
+    std::atomic<int>& set = sc ? w.smem_hmma_sc_set[C][DN ? 1 : 0] : w.smem_hmma_set[C][DN ? 1 : 0];
+    if (set.load(std::memory_order_relaxed) < need) {
         cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, need);
-        int cur = w.smem_hmma_set[C][DN ? 1 : 0].load(std::memory_order_relaxed);
-        while (cur < need && !w.smem_hmma_set[C][DN ? 1 : 0].compare_exchange_weak(cur, need, std::memory_order_relaxed)) {}
+        int cur = set.load(std::memory_order_relaxed);
+        while (cur < need && !set.compare_exchange_weak(cur, need, std::memory_order_relaxed)) {}
     }
     const dim3 grid((rows + hmma_grouped::kBN - 1) / hmma_grouped::kBN, max_tiles_hmma);
     kern<<<grid, hmma_grouped::kNT, smem, s>>>(

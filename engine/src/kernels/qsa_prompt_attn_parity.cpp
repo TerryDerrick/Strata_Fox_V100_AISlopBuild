@@ -47,14 +47,17 @@ template <typename T> T* up(const std::vector<T>& h) {
 float h2f(uint16_t b) { __half h; *reinterpret_cast<uint16_t*>(&h) = b; return __half2float(h); }
 uint16_t f2h(float f) { __half h = __float2half(f); return *reinterpret_cast<uint16_t*>(&h); }
 
-int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2 q4_0
+// `holes` (BM-R1): every 7th page of the table is -1 - a page the KV streaming left non-resident - and the reference masks its cells
+int run(int fmt, int64_t ctx, int64_t nq, int reps, bool holes = false) {   // fmt 1 int8, 0 fp16, 2 q4_0
 #if !defined(__HIPCC__) && !defined(STRATA_USE_HIP)
     if (fmt == 2) {   // mode 4 (Q4_0 KV) runs on sm_80 and newer only: below that the dispatcher keeps the old kernel
         int dev = 0, major = 0;
         ck(cudaGetDevice(&dev), "device");
         ck(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev), "cc");
         const int eff_major = strata::cc_major_of(major);
-        if (eff_major < 8) {
+        // BM-V7b: Volta runs mode 4 on the m8n8k4 kernel with STRATA_PROMPT_ATTN_Q4_V70=1 (opt-in)
+        const char* v70 = std::getenv("STRATA_PROMPT_ATTN_Q4_V70");
+        if (eff_major < 8 && !(eff_major == 7 && major == 7 && v70 != nullptr && v70[0] == '1')) {
             std::printf("SKIP q4_0 ctx %lld: the tensor-core kernel takes Q4_0 KV on sm_80+ only (this device: sm_%d)\n",
                         (long long) ctx, eff_major);
             return 0;
@@ -100,6 +103,8 @@ int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2
     std::vector<int32_t> table(pages);
     for (int64_t i = 0; i < pages; ++i) table[i] = (int32_t) i;
     std::shuffle(table.begin(), table.end(), rng);
+    if (holes)
+        for (int64_t i = 3; i < pages; i += 7) table[i] = -1;
     // queries at positions ctx - nq .. ctx - 1
     const int64_t cap = k::qsa_selection_width(ctx, s);
     std::vector<int32_t> ids((size_t) (nq * cap), 0), steps((size_t) (nq * k::kStepCount), 0);
@@ -267,6 +272,7 @@ int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2
             std::vector<double> sco((size_t) w);
             double mx = -1e300;
             for (int64_t c = 0; c < w; ++c) {
+                if (table[sel[c] / PS] < 0) { sco[c] = -INFINITY; continue; }   // BM-R1: a non-resident page is masked
                 const int64_t cell = sel[c], row = ((int64_t) table[cell / PS] * NKV + kvh) * PS + cell % PS;
                 double a = 0;
                 for (int64_t d = 0; d < HD; ++d) {
@@ -282,6 +288,7 @@ int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2
             for (int64_t d = 0; d < HD; ++d) {
                 double a = 0;
                 for (int64_t c = 0; c < w; ++c) {
+                    if (table[sel[c] / PS] < 0) continue;
                     const int64_t cell = sel[c], row = ((int64_t) table[cell / PS] * NKV + kvh) * PS + cell % PS;
                     const double vv = fmt == 2 ? q4v(v4, row, d)
                                       : fmt == 1 ? (double) vq[row * HD + d] * h2f(vs[row * 4 + d / 64]) : h2f(vh[row * HD + d]);
@@ -492,9 +499,9 @@ int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2
         std::memcpy(&b, &f, 4);
         sum = (sum ^ b) * 1099511628211ull;
     }
-    std::printf("%s %s ctx %lld, %lld queries: vs FP64 old %.3g new %.3g (output scale %.3g); new vs old %.3g (%.2g of "
+    std::printf("%s %s%s ctx %lld, %lld queries: vs FP64 old %.3g new %.3g (output scale %.3g); new vs old %.3g (%.2g of "
                 "scale); %.3f -> %.3f ms per chunk (%.2fx); new output checksum %016llx\n",
-                ok1 && ok2 ? "PASS" : "FAIL", fmt == 2 ? "q4_0" : fmt == 1 ? "int8" : "fp16", (long long) ctx, (long long) nq, err_old,
+                ok1 && ok2 ? "PASS" : "FAIL", fmt == 2 ? "q4_0" : fmt == 1 ? "int8" : "fp16", holes ? " (non-resident pages)" : "", (long long) ctx, (long long) nq, err_old,
                 err_new, ref_scale, diff, diff / scale, ms_old / reps, ms_new / reps, ms_old / ms_new, (unsigned long long) sum);
     cudaFree((void*) d_ids); cudaFree((void*) d_steps); cudaFree((void*) d_q); cudaFree(d_old); cudaFree(d_new);
     cudaFree(scratch);
@@ -736,6 +743,13 @@ int main(int argc, char** argv) {
 #endif
     fails += run(1, 1500, std::min<int64_t>(nq, 1500), reps);   // short context: the selection is every cell
     fails += run(1, 2100, std::min<int64_t>(nq, 256), reps);    // the identity-to-sparse edge
+    // BM-R1: pages the KV streaming left non-resident (page table -1) are masked, as the decode kernel masks them
+    fails += run(1, ctx, nq, reps, true);
+    fails += run(1, 1500, std::min<int64_t>(nq, 1500), reps, true);
+#if !defined(__HIP_PLATFORM_AMD__)
+    fails += run(0, ctx, nq, reps, true);
+    fails += run(2, ctx, nq, reps, true);
+#endif
     std::printf("FAILURES: %d\n", fails);
     return fails;
 }

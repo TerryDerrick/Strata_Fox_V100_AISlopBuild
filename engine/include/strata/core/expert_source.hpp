@@ -1072,7 +1072,7 @@ public:
     bool io_sched() const { return io_sched_; }
     bool wants_scores() const override { return io_sched_ && io_pf_; }
     /// Not when the reads are unbuffered: the warmed pages would be read through the file cache, a second time.
-    bool warms() const override { return (!role_ptr_.empty() || io_pf_) && direct_.empty(); }
+    bool warms() const override { return (!role_ptr_.empty() || io_pf_) && (direct_.empty() || io_direct_pf_); }
     /// Of the blobs the file tier read for the decode, how many had been warmed for their layer beforehand.
     int64_t warmed_hits() const { return warm_hits_.load(std::memory_order_relaxed); }
     int64_t warmed() const { return warm_count_.load(std::memory_order_relaxed); }
@@ -1349,6 +1349,16 @@ private:
     void io_window_tick();                             ///< begin_layer: a new decode window starts at layer 0
     std::vector<char> stage_pf_;                      ///< per stage buffer: filled ahead, not yet used by a layer
     std::vector<int> io_fds_;                         ///< per mapped file: a plain descriptor (POSIX_FADV_RANDOM) for the preads
+    /// BM-S5a, Windows io prefetch (STRATA_IO_PREFETCH=1, off by default there until measured):
+    ///   `io_direct_pf_`: the file tier reads unbuffered (--resident-budget-gib / --ssd-experts: the overlapped FILE_FLAG_NO_BUFFERING
+    ///     readers of read_direct) and the look-ahead's predictions are read by the I/O workers into stage buffers with those readers;
+    ///     the decode then finds them staged.  Never set on Linux (there the unbuffered readers batch their own reads, as before).
+    ///   `io_handles_`: the mapped tier's buffered handles (FILE_FLAG_RANDOM_ACCESS), one per mapped file: the workers' ReadFile fills
+    ///     the system file cache the mapping reads from (the Linux pread's role).  `io_win_pvm_` (STRATA_IO_PF_PVM=1): the workers call
+    ///     PrefetchVirtualMemory on the mapping instead and touch a byte per page (it returns before the reads complete).
+    bool io_direct_pf_ = false;
+    bool io_win_pvm_ = false;
+    std::vector<void*> io_handles_;
     mutable std::atomic<uint64_t> io_cached_{0}, io_uncached_{0}, io_pread_bytes_{0}, io_pread_us_{0}, io_pread_n_{0};
     std::atomic<uint64_t> io_pf_jobs_{0}, io_pf_demand_{0}, io_pf_blobs_{0}, io_pf_skips_{0}, io_pf_dropped_{0}, io_pf_used_{0}, io_pf_unused_{0},
         io_crit_us_{0}, io_crit_n_{0};

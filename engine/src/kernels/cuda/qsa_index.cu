@@ -17,6 +17,7 @@
 #include "strata/kernels/mrope.hpp"
 #include "strata/kernels/native_qsa_indexer.hpp"
 #include "strata/kernels/pdl.hpp"
+#include "strata/kernels/sm70_ungate.hpp"
 #include "strata/kernels/qsa_index.hpp"
 #include "s26_tsum.cuh"
 
@@ -260,7 +261,8 @@ bool device_ok() {
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) { (void) cudaGetLastError(); return false; }
     int s = state[dev].load(std::memory_order_acquire);
     if (s == 0) {
-        s = cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) == cudaSuccess && major >= 8 ? 2 : 1;
+        // BM-V7a: nothing here is sm_80-only (FP32, shuffles, atomics): a Volta card runs it with STRATA_SM70_UNGATE=1 (or =qsa_index), else 8.0+ as before
+        s = cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) == cudaSuccess && sm80_gate_or_sm70_ungated(major, "qsa_index") ? 2 : 1;
         (void) cudaGetLastError();
         state[dev].store(s, std::memory_order_release);
     }
