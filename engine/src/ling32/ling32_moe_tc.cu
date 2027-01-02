@@ -2,6 +2,7 @@
 // each expert slab is read once per batch, and the S_K weights are decoded to fp16 tiles for the tensor cores (wmma 16x16x16, fp32 accumulate).
 // The per-pair kernels in ling32_layers.cu stay the path for single-token decode.  A null slab address (an expert the store does not hold) writes nothing.
 #include "ling32_dev.cuh"
+#include "ling32_volta.cuh"
 
 #include <cuda_fp16.h>
 #if !defined(STRATA_USE_HIP)
@@ -12,6 +13,7 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <type_traits>
 #include <cstdio>
 #include <cstdlib>
 
@@ -266,6 +268,50 @@ __global__ void __launch_bounds__(128) moe_tc_kernel(const uint8_t* __restrict__
     }
 }
 
+// BM-V3 (opt-in, sm_70): the same tiles through ling32_volta.cuh (see there); FRESH models tc_mode bit 1.  Shared memory: the largest code of the launch (v3_moe_smem).
+template <bool DN, int MODE, int TN, bool FRESH>
+__global__ void __launch_bounds__(128, 2) moe_tc70_kernel(const uint8_t* __restrict__ sec4, const ExpertDesc* __restrict__ desc, int layer_base, const uint8_t* const* __restrict__ slab_ptrs,
+                                                       const int* __restrict__ perm, const int* __restrict__ exp_start, const int* __restrict__ exp_cnt, const int* __restrict__ tile_e,
+                                                       const int* __restrict__ tile_j, const int* __restrict__ ntiles, int top_k, int rows, int K, const float* __restrict__ x, float* __restrict__ out, int cls) {
+#if defined(L32_VOLTA_PATH)
+    const int t = blockIdx.y;
+    if (t >= ntiles[0]) return;
+    const int e = tile_e[t], j = tile_j[t];
+    const ExpertDesc d = desc[layer_base + e];
+    const uint8_t* slab = slab_ptrs ? slab_ptrs[layer_base + e] : sec4 + d.off;
+    if (!slab) return;
+    const int first = exp_start[e] + j * TN, nt = min(TN, exp_cnt[e] - j * TN);
+    const uint8_t* wbase = slab + (DN ? d.dn_off : rows);
+    const int code = DN ? d.dn_code : d.gu_code;
+    if ((cls == 0 && code > 6) || (cls == 1 && code <= 6)) return;
+    const int row0 = blockIdx.x * kTm;
+    const int* pairs = perm + first;
+    extern __shared__ __align__(128) uint8_t smem[];
+    auto row_of = [=](int c) { return DN ? pairs[c] : pairs[c] / top_k; };
+    auto put = [=](int c, int r, float v) { out[static_cast<size_t>(pairs[c]) * rows + row0 + r] = v; };
+    switch (code) {
+    case 2: v3_tile<2, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, row_of, put); break;
+    case 3: v3_tile<3, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, row_of, put); break;
+    case 4: v3_tile<4, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, row_of, put); break;
+    case 5: v3_tile<5, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, row_of, put); break;
+    case 6: v3_tile<6, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, row_of, put); break;
+    default: v3_tile<8, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, row_of, put); break;
+    }
+#endif
+}
+
+template <int MODE, int TN>
+static size_t v3_moe_smem(int code) {
+    switch (code) {
+    case 2: return V3Smem<2, MODE, TN>::kBytes;
+    case 3: return V3Smem<3, MODE, TN>::kBytes;
+    case 4: return V3Smem<4, MODE, TN>::kBytes;
+    case 5: return V3Smem<5, MODE, TN>::kBytes;
+    case 6: return V3Smem<6, MODE, TN>::kBytes;
+    default: return V3Smem<8, MODE, TN>::kBytes;
+    }
+}
+
 #endif   // !STRATA_USE_HIP
 
 #if defined(STRATA_USE_HIP)
@@ -296,6 +342,29 @@ void set_moe_max_code(int code) { g_moe_max_code.store(code < 4 ? 4 : code > 8 ?
 void moe_tc_route(const MoeTcWork& w, const int* idx, int P, cudaStream_t s) {
     moe_route_kernel<<<1, 1024, 0, s>>>(idx, P, w.n_exp, w.perm, w.exp_start, w.exp_cnt, w.tile_e, w.tile_j, w.ntiles, tn_for(P, w.n_exp));
 }
+
+#if !defined(STRATA_USE_HIP)
+// BM-V3 launcher (sm_70, opt-in): one launch per code class like the default path below (S4..S6 with the small shared memory, then S8); the attribute is set once per device for the S8 size
+template <bool DN, int MODE, int TN>
+static void launch_moe_v3(int v3, const MoeTcWork& w, const uint8_t* sec4, const ExpertDesc* desc, int layer_base, const uint8_t* const* slab_ptrs, int P, int top_k, int rows, int K, const float* x, float* out, cudaStream_t s) {
+    constexpr bool kCanFresh = (MODE & 2) != 0;
+    const bool fresh = kCanFresh && v3 == 1;
+    static std::atomic<unsigned> attr{0};   // bit dev: the chain kernel, bit dev + 16: the fresh one
+    int dev = 0;
+    cudaGetDevice(&dev);
+    dev &= 15;
+    auto kern = fresh ? moe_tc70_kernel<DN, MODE, TN, kCanFresh> : moe_tc70_kernel<DN, MODE, TN, false>;
+    const unsigned bit = 1u << (dev + (fresh ? 16 : 0));
+    if (!(attr.load() & bit)) { set_dyn_smem(kern, v3_moe_smem<MODE, TN>(8), 0, "moe_tc70_kernel"); attr.fetch_or(bit); }
+    const dim3 grid((rows + kTm - 1) / kTm, tiles_for(w, P));
+    auto run = [&](int cls, int code) {
+        kern<<<grid, 128, v3_moe_smem<MODE, TN>(code), s>>>(sec4, desc, layer_base, slab_ptrs, w.perm, w.exp_start, w.exp_cnt, w.tile_e, w.tile_j, w.ntiles, top_k, rows, K, x, out, cls);
+    };
+    const int mc = g_moe_max_code.load();
+    if (mc >= 8) { run(0, 6); run(1, 8); }
+    else run(2, mc);
+}
+#endif
 
 template <bool DN, int MODE>
 static void launch_moe_tc(const MoeTcWork& w, const uint8_t* sec4, const ExpertDesc* desc, int layer_base, const uint8_t* const* slab_ptrs, int P, int top_k, int rows, int K, const float* x, float* out, cudaStream_t s, bool low_codes) {
@@ -328,6 +397,15 @@ static void launch_moe_tc(const MoeTcWork& w, const uint8_t* sec4, const ExpertD
         return;
     }
 #else
+    if constexpr ((MODE & 1) == 0) {   // BM-V3 (opt-in, sm_70): the two-term modes through ling32_volta.cuh, one weight stage, same tile widths and code classes as below
+        if (const int v3 = volta_v3_active()) {
+            const int tn = tn_for(P, w.n_exp);
+            if (tn == 64) launch_moe_v3<DN, MODE, 64>(v3, w, sec4, desc, layer_base, slab_ptrs, P, top_k, rows, K, x, out, s);
+            else if (tn == 32) launch_moe_v3<DN, MODE, 32>(v3, w, sec4, desc, layer_base, slab_ptrs, P, top_k, rows, K, x, out, s);
+            else launch_moe_v3<DN, MODE, 16>(v3, w, sec4, desc, layer_base, slab_ptrs, P, top_k, rows, K, x, out, s);
+            return;
+        }
+    }
     static std::atomic<unsigned> attr_done[3][2] = {{{0}, {0}}, {{0}, {0}}, {{0}, {0}}};   // one bit per device, tile width and stage variant: the attribute is per device
     static std::atomic<int> pick[3][16] = {};   // per tile width and device: 0 unknown, 1 two stages, 2 one stage (prefer_one_stage)
     int dev = 0;

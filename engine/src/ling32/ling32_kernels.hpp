@@ -131,9 +131,15 @@ void repack_s8(const uint8_t* W, int rows, int K, int8_t* q, float* sc, cudaStre
 void gemv_s8p(const int8_t* q, const float* sc, int rows, int K, const float* x, int N, float* out, int out_stride, bool accumulate, cudaStream_t s);
 // Packed S8_K (single-token decode, float activations): repack once at load, then gemv_s8p1 is bit-identical to gemv_sk and reads the weights with aligned wide loads
 void gemv_s8p1(const int8_t* q, const float* ep, int rows, int K, const float* x, float* out, bool accumulate, cudaStream_t s);
+extern int g_s8p1_nr;   // BM-R47: rows per warp of gemv_s8p1 (1 default, 2 or 4; STRATA_L32_S8P1_NR), bit-identical
 // Tensor-core GEMM (wmma, fp16 tiles, fp32 accumulate) for float activations; gemv_sk routes there when N >= g_tc_min_n (> 0).
 extern int g_tc_min_n;
 extern int g_tc_mode;   // precision of the tensor-core paths: bit 0 = three-term activation split, bit 1 = fresh accumulator per MMA
+// BM-V3 (sm_70 only, ling32_volta.cuh): the Volta tile of the trunk GEMM and the grouped experts.  0 = the default WMMA group step; 1 = V3 with tc_mode modelled (bit 1: a fresh accumulator
+// per 16-k MMA, like every other card); 2 = V3 with the old WMMA chain (bit-identical to 0).  -1 (the start value) = read STRATA_L32_V3 once.  Ignored on any other compute capability
+// and for tc_mode 1 / 3 (three-term split).  Tests set it directly.
+extern int g_volta_v3;
+int volta_v3_active();   // the value above as it applies to the current device (0 unless the device is cc 7.0)
 void gemm_sk_tc(const uint8_t* W, int code, int rows, int K, const float* x, int N, float* out, int out_stride, bool accumulate, cudaStream_t s);
 void gemv_sk(const uint8_t* W, int code, int rows, int K, const void* act, bool act_q8, int N, float* out, int out_stride, bool accumulate,
              cudaStream_t s);

@@ -2,6 +2,7 @@
 // (docs 02 / 05 of the hand-off pack and the upstream modeling file); the S_K superblock layout is the one of src/quant/sk_codecs.cpp.
 // Built without fast-math: the float steps are IEEE, so the FWHT and the Q8_1 quantiser reproduce the CPU functions bit for bit.
 #include "ling32_dev.cuh"
+#include "ling32_volta.cuh"
 
 #include <cuda_fp16.h>
 #if !defined(STRATA_USE_HIP)
@@ -363,6 +364,20 @@ __global__ void __launch_bounds__(128) gemm_sk_tc_kernel(const uint8_t* __restri
     }
 }
 
+// BM-V3: the same 64 x 64 tile on sm_70 through ling32_volta.cuh (register-prefetched single weight stage, hand-loaded fragments, accumulators read in place; FRESH models tc_mode bit 1)
+template <int CODE, int MODE, bool FRESH>
+__global__ void __launch_bounds__(128) gemm_sk_tc70_kernel(const uint8_t* __restrict__ W, int rows, int K, const float* __restrict__ x, int N, float* __restrict__ out, int out_stride, int accumulate) {
+#if defined(L32_VOLTA_PATH)
+    extern __shared__ __align__(128) uint8_t smem[];
+    const int row0 = blockIdx.x * kTcM, tok0 = blockIdx.y * kTcN;
+    v3_tile<CODE, MODE, FRESH, 64>(W, rows, K, x, min(kTcN, N - tok0), row0, smem, [=](int slot) { return tok0 + slot; },
+                                   [=](int c, int r, float v) {
+                                       float* o = out + static_cast<size_t>(tok0 + c) * out_stride + row0 + r;
+                                       *o = accumulate ? *o + v : v;
+                                   });
+#endif
+}
+
 #endif   // !STRATA_USE_HIP
 
 
@@ -470,6 +485,60 @@ __global__ void __launch_bounds__(128) gemv_s8p1_kernel(const int8_t* __restrict
     }
 }
 
+// BM-R47: NR rows per warp (STRATA_L32_S8P1_NR = 2 / 4; default 1 = the kernel above).  The activation is 4x the weight bytes of a row and one row per warp re-reads it for every row
+// (L2 / L1 traffic, and on sm_70 prefetch_row_l2 / pdl_* are no-ops): here the 8 activation floats of a lane are loaded once per superblock for NR rows.  Each row keeps its own chain:
+// the same s += q * x_j (j = 0..7) and acc += eff * s per superblock, then the same xor butterfly, so every row's result is bit-identical to gemv_s8p1_kernel.
+template <int NR>
+__global__ void __launch_bounds__(128) gemv_s8p1n_kernel(const int8_t* __restrict__ q, const float* __restrict__ ep, int rows, int K, const float* __restrict__ x, float* __restrict__ out, int accumulate) {
+    const int row0 = (blockIdx.x * 4 + (threadIdx.x >> 5)) * NR;
+    pdl_trigger();
+    if (row0 >= rows) return;
+    const int lane = threadIdx.x & 31, nsb = K >> 8;
+    const int g = lane >> 3, idx0 = g * 64 + (lane & 7) * 8;
+    const int8_t* qr[NR];
+    const float* er[NR];
+#pragma unroll
+    for (int r = 0; r < NR; ++r) {
+        const int row = row0 + r < rows ? row0 + r : row0;   // a missing row recomputes row0 and is not stored
+        qr[r] = q + static_cast<size_t>(row) * K;
+        er[r] = ep + static_cast<size_t>(row) * (K >> 6);
+        prefetch_row_l2(qr[r], K, lane);
+        prefetch_row_l2(er[r], (K >> 6) * 4, lane);
+    }
+    pdl_wait();
+    float acc[NR];
+#pragma unroll
+    for (int r = 0; r < NR; ++r) acc[r] = 0.0f;
+#pragma unroll 2
+    for (int sb = 0; sb < nsb; ++sb) {
+        const float4* xp = reinterpret_cast<const float4*>(x + sb * 256 + idx0);
+        const float4 xa = xp[0], xb2 = xp[1];
+        const float xs[8] = {xa.x, xa.y, xa.z, xa.w, xb2.x, xb2.y, xb2.z, xb2.w};
+#pragma unroll
+        for (int r = 0; r < NR; ++r) {
+            const float eff = er[r][sb * 4 + g];
+            const uint2 w = *reinterpret_cast<const uint2*>(qr[r] + sb * 256 + idx0);
+            const uint32_t ww[2] = {w.x, w.y};
+            float s = 0.0f;
+#pragma unroll
+            for (int j = 0; j < 8; ++j) {
+                const uint32_t byte = (ww[j >> 2] >> (8 * (j & 3))) & 0xFFu;
+                s += static_cast<float>(static_cast<int8_t>(byte)) * xs[j];
+            }
+            acc[r] += eff * s;
+        }
+    }
+#pragma unroll
+    for (int r = 0; r < NR; ++r) {
+#pragma unroll
+        for (int off = 16; off >= 1; off >>= 1) acc[r] += __shfl_xor_sync(0xFFFFFFFFu, acc[r], off);
+        if (lane == 0 && row0 + r < rows) {
+            float* o = out + row0 + r;
+            *o = accumulate ? *o + acc[r] : acc[r];
+        }
+    }
+}
+
 #if defined(STRATA_USE_HIP)
 #define W2_SUNROLL 4
 #include "ling32_wmma2.inc"
@@ -516,7 +585,11 @@ void gemv_s8p(const int8_t* q, const float* sc, int rows, int K, const float* x,
     else gemv_s8p_kernel<4><<<dim3((rows + 3) / 4, (N + 3) / 4), 128, 0, s>>>(q, sc, rows, K, x, N, out, out_stride, accumulate ? 1 : 0);
 }
 
+int g_s8p1_nr = [] { const char* e = std::getenv("STRATA_L32_S8P1_NR"); const int v = e ? std::atoi(e) : 1; return v == 2 || v == 4 ? v : 1; }();
+
 void gemv_s8p1(const int8_t* q, const float* ep, int rows, int K, const float* x, float* out, bool accumulate, cudaStream_t s) {
+    if (g_s8p1_nr == 2) { launch_pdl(gemv_s8p1n_kernel<2>, dim3((rows + 7) / 8), dim3(128), 0, s, q, ep, rows, K, x, out, accumulate ? 1 : 0); return; }
+    if (g_s8p1_nr == 4) { launch_pdl(gemv_s8p1n_kernel<4>, dim3((rows + 15) / 16), dim3(128), 0, s, q, ep, rows, K, x, out, accumulate ? 1 : 0); return; }
     launch_pdl(gemv_s8p1_kernel, dim3((rows + 3) / 4), dim3(128), 0, s, q, ep, rows, K, x, out, accumulate ? 1 : 0);
 }
 
@@ -524,12 +597,45 @@ int g_tc_min_n = 0;   // 0: the float / dp4a GEMV always; n > 0: float activatio
 
 int g_tc_mode = 0;   // bit 0: split the activation in three fp16 terms (exact float); bit 1: a fresh accumulator per MMA, summed in fp32 (no long chain in the tensor core)
 
+int g_volta_v3 = -1;
+int volta_v3_active() {
+    if (g_volta_v3 < 0) {
+        const char* e = std::getenv("STRATA_L32_V3");
+        g_volta_v3 = (e && (e[0] == '1' || e[0] == '2') && e[1] == 0) ? e[0] - '0' : 0;
+    }
+#if defined(STRATA_USE_HIP)
+    return 0;
+#else
+    return (g_volta_v3 > 0 && volta_extra_smem() > 0) ? g_volta_v3 : 0;   // volta_extra_smem() is non-zero on a cc 7.0 device only
+#endif
+}
+
 template <int CODE, int MODE>
 static void launch_tc_mode(const uint8_t* W, int rows, int K, const float* x, int N, float* out, int out_stride, bool accumulate, cudaStream_t s) {
 #if defined(STRATA_USE_HIP)
     launch_w2<CODE, MODE>(W, rows, K, x, N, out, out_stride, accumulate, s);   // AMD: WMMA from registers (ling32_wmma2.inc)
     return;
 #else
+    if constexpr ((MODE & 1) == 0) {   // BM-V3 (opt-in, sm_70): the two-term modes through ling32_volta.cuh
+        if (const int v3 = volta_v3_active()) {
+            constexpr size_t smem = V3Smem<CODE, MODE, 64>::kBytes;
+            const dim3 grid((rows + kTcM - 1) / kTcM, (N + kTcN - 1) / kTcN);
+            int dev = 0;
+            cudaGetDevice(&dev);
+            dev &= 15;
+            static std::atomic<unsigned> attr{0};
+            if constexpr ((MODE & 2) != 0) {
+                if (v3 == 1) {   // tc_mode bit 1 modelled (a fresh accumulator per 16-k MMA)
+                    if (!(attr.load() & (1u << dev))) { set_dyn_smem(gemm_sk_tc70_kernel<CODE, MODE, true>, smem, 0, "gemm_sk_tc70_kernel"); attr.fetch_or(1u << dev); }
+                    gemm_sk_tc70_kernel<CODE, MODE, true><<<grid, 128, smem, s>>>(W, rows, K, x, N, out, out_stride, accumulate ? 1 : 0);
+                    return;
+                }
+            }
+            if (!(attr.load() & (1u << (dev + 16)))) { set_dyn_smem(gemm_sk_tc70_kernel<CODE, MODE, false>, smem, 0, "gemm_sk_tc70_kernel"); attr.fetch_or(1u << (dev + 16)); }
+            gemm_sk_tc70_kernel<CODE, MODE, false><<<grid, 128, smem, s>>>(W, rows, K, x, N, out, out_stride, accumulate ? 1 : 0);
+            return;
+        }
+    }
     const size_t vx = volta_extra_smem();   // sm_70: the per-warp accumulator tiles of the WMMA group step
     const size_t smem1 = 1 * Stage<CODE>::kBytes + (3 + (MODE & 1)) * kTcM * kTcLd * 2 + 64 * 4 + vx, smem2 = 2 * Stage<CODE>::kBytes + (3 + (MODE & 1)) * kTcM * kTcLd * 2 + 64 * 4 + vx;   // the weight stage(s), the weight tile, the hi / lo (/ mid) activation tiles
     static_assert(1 * Stage<CODE>::kBytes + kTcM * kTcLd * 2 >= kTcN * (kTcM + 4) * 4, "epilogue tile fits the staging area (and the weight tile behind it, free by then)");

@@ -303,7 +303,7 @@ __device__ __forceinline__ int wmma_row_of(int i, int lane) {
 }
 #else
 // m16n8k16 exists from sm_80.  Turing (sm_75) has m16n8k8 only: the k16 step is two k8 steps on the same accumulators (A registers {a0, a1} and B register b0 carry k 0..7, {a2, a3} and b1
-// carry k 8..15 in the same fragment layout), fp32 accumulation.  ldmatrix exists from sm_75.  Volta (sm_70) has neither: its kernels are the WMMA ones (ling32_volta.cu); this path never runs there.
+// carry k 8..15 in the same fragment layout), fp32 accumulation.  ldmatrix exists from sm_75.  Volta (sm_70) has neither: its kernels are the WMMA ones (volta_group_step below, and the opt-in BM-V3 tile of ling32_volta.cuh); this path never runs there.
 __device__ __forceinline__ void mma16816(float (&c)[4], const uint32_t (&a)[4], uint32_t b0, uint32_t b1) {
 #if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 800
     asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
