@@ -3430,7 +3430,10 @@ __device__ __forceinline__ void q8_load4blocks_warp(const uint8_t* base, int lan
     }
 }
 
-template <int T, int RPW = Q8_RPW>
+// BM-R4 (PF, STRATA_GR_V2_PREFETCH=1, opt-in until the box has timed it): the weights of row 0 are in flight before the activations are
+// staged, and row r + 1's while row r computes (register double buffer), where the plain kernel issues each row's loads only after
+// the barrier and then waits for them.  The same loads of the same bytes, the same arithmetic in the same order: bit-identical.
+template <int T, int RPW = Q8_RPW, bool PF = false>
 __global__ void __launch_bounds__(THREADS, (T <= 4) ? 4 : 3) gr_down_q8_sm70_v2_kernel(GrMulti m, float* __restrict__ part,
                                                                                           float* __restrict__ ssg) {
     constexpr int P = pow2_ceil(T);
@@ -3448,6 +3451,17 @@ __global__ void __launch_bounds__(THREADS, (T <= 4) ? 4 : 3) gr_down_q8_sm70_v2_
     const int tk = tsum_token<P>(lane);
     const bool owner = lane == tsum_lane<P>(tk) && tk < T;
     static_assert(Q8_KC / 4 <= THREADS, "single-pass staging");
+    // BM-R4: row r's quantized weights (the loads the loop below issues for it)
+    auto load_row = [&](int r, uint32_t (&qs)[Q8_SPB], float (&dqs)[Q8_SPB]) {
+        const uint8_t* row = wb + (size_t) (row0 + r) * (D / 32) * Q8B + (size_t) kc * (Q8_KC / 32) * Q8B;
+#pragma unroll
+        for (int s = 0; s < Q8_SPB; ++s) q8_load4blocks_warp(row + (size_t) (4 * s) * Q8B, lane, 4, qs[s], dqs[s]);
+    };
+    uint32_t pqs[Q8_SPB];
+    float pdqs[Q8_SPB];
+    if constexpr (PF) {
+        if (!inj_bf16 && nrows > 0) load_row(0, pqs, pdqs);   // in flight across the staging and its barrier
+    }
     float ssp[P];
 #pragma unroll
     for (int k = 0; k < P; ++k) ssp[k] = 0.0f;
@@ -3488,7 +3502,13 @@ __global__ void __launch_bounds__(THREADS, (T <= 4) ? 4 : 3) gr_down_q8_sm70_v2_
         if (r >= nrows) break;
         uint32_t qs[Q8_SPB];
         float dqs[Q8_SPB];
-        if (!inj_bf16) {
+        if constexpr (PF) {
+            if (!inj_bf16) {
+#pragma unroll
+                for (int s = 0; s < Q8_SPB; ++s) { qs[s] = pqs[s]; dqs[s] = pdqs[s]; }
+                if (r + 1 < nrows) load_row(r + 1, pqs, pdqs);   // the next row's loads overlap this row's FMAs
+            }
+        } else if (!inj_bf16) {
             const uint8_t* row = wb + (size_t) (row0 + r) * (D / 32) * Q8B + (size_t) kc * (Q8_KC / 32) * Q8B;
 #pragma unroll
             for (int s = 0; s < Q8_SPB; ++s) {
@@ -3522,7 +3542,9 @@ __global__ void __launch_bounds__(THREADS, (T <= 4) ? 4 : 3) gr_down_q8_sm70_v2_
     }
 }
 
-template <int T, int UCOLS>
+// BM-R4 (PF, STRATA_GR_V2_PREFETCH=1): as gr_down_q8_sm70_v2_kernel's - row 0's weights before the staging, row qq + 1's while
+// row qq computes.  Bit-identical.
+template <int T, int UCOLS, bool PF = false>
 __global__ void __launch_bounds__(THREADS, (T <= 4) ? 4 : 3) gr_up_q8_split_v2_kernel(GrMulti m) {
     constexpr int P = pow2_ceil(T);
     constexpr int RPW_U = HC * UCOLS / WARPS;
@@ -3535,6 +3557,33 @@ __global__ void __launch_bounds__(THREADS, (T <= 4) ? 4 : 3) gr_up_q8_split_v2_k
     const int d0 = blockIdx.x * UCOLS;
     const int tk = tsum_token<P>(lane);
     const bool owner = lane == tsum_lane<P>(tk) && tk < T;
+    // BM-R4: row qq's quantized weights (the loads the loop below issues for it)
+    auto load_row = [&](int qq, uint32_t (&qs)[Q8_UPS], float (&dqs)[Q8_UPS]) {
+        const int r = warp + qq * WARPS;
+        const int c = r / UCOLS, dd = r - c * UCOLS, i = c * N + d0 + dd;
+        const uint8_t* row = m.a[0].q8_up + (size_t) i * (LR / 32) * Q8B;
+#pragma unroll
+        for (int s = 0; s < Q8_UPS; ++s) {
+            const int rem = (LR / 32) - 4 * s;
+            const int nb = rem >= 4 ? 4 : rem;
+            if (nb >= 2 && (nb & 1) == 0) {
+                q8_load4blocks_warp(row + (size_t) (4 * s) * Q8B, lane, nb, qs[s], dqs[s]);
+            } else {
+                const int v = 4 * lane + 128 * s;
+                if (v < LR) {
+                    const uint8_t* blk = row + (v >> 5) * Q8B;
+                    dqs[s] = q8_half(q8_ld16(blk));
+                    qs[s] = q8_ld16(blk + 2 + (v & 31)) | q8_ld16(blk + 4 + (v & 31)) << 16;
+                } else {
+                    dqs[s] = 0.0f;
+                    qs[s] = 0u;
+                }
+            }
+        }
+    };
+    uint32_t pqs[Q8_UPS];
+    float pdqs[Q8_UPS];
+    if constexpr (PF) load_row(0, pqs, pdqs);   // in flight across the staging and its barrier
     if (t < T * HC) {
         const int k = t / HC, c = t - k * HC;
         rsS[k][c] = m.a[k].rs[c];
@@ -3553,6 +3602,11 @@ __global__ void __launch_bounds__(THREADS, (T <= 4) ? 4 : 3) gr_up_q8_split_v2_k
         const uint8_t* row = m.a[0].q8_up + (size_t) i * (LR / 32) * Q8B;
         uint32_t qs[Q8_UPS];
         float dqs[Q8_UPS];
+        if constexpr (PF) {
+#pragma unroll
+            for (int s = 0; s < Q8_UPS; ++s) { qs[s] = pqs[s]; dqs[s] = pdqs[s]; }
+            if (qq + 1 < RPW_U) load_row(qq + 1, pqs, pdqs);
+        } else
 #pragma unroll
         for (int s = 0; s < Q8_UPS; ++s) {
             const int rem = (LR / 32) - 4 * s;
@@ -3618,8 +3672,10 @@ __global__ void __launch_bounds__(THREADS, (T <= 4) ? 4 : 3) gr_up_q8_split_v2_k
 template <int T> void configure_q8_sm70_carveout_t() {
     (void) cudaFuncSetAttribute(gr_down_q8_sm70_kernel<T, 4, true>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
     (void) cudaFuncSetAttribute(gr_down_q8_sm70_v2_kernel<T, 4>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+    (void) cudaFuncSetAttribute(gr_down_q8_sm70_v2_kernel<T, 4, (T <= 6)>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
     (void) cudaFuncSetAttribute(gr_up_q8_split_kernel<T, 16>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
     (void) cudaFuncSetAttribute(gr_up_q8_split_v2_kernel<T, 16>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+    (void) cudaFuncSetAttribute(gr_up_q8_split_v2_kernel<T, 16, true>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
     (void) cudaFuncSetAttribute(gr_up_q8_split_kernel<T, 8>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
     (void) cudaFuncSetAttribute(gr_up_q8_split_kernel<T, 4>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
     (void) cudaFuncSetAttribute(gr_up_q8_split_kernel<T, 2>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
@@ -5857,6 +5913,13 @@ static int hc_q8_tc_mode() {
 #endif
 }
 
+// BM-R4: STRATA_GR_V2_PREFETCH=1 - the Volta HC read kernels (STRATA_GR_Q8_DOWN_MODE=2 / UP_MODE=2, the sm_70 defaults) with their
+// weight loads issued a row ahead (PF).  Unset / 0 (the default): as before.  Bit-identical either way.
+static bool gr_v2_prefetch() {
+    static const bool on = [] { const char* v = std::getenv("STRATA_GR_V2_PREFETCH"); return v != nullptr && v[0] == '1'; }();
+    return on;
+}
+
 static bool hc_q8_sm80_fast() {
 #if defined(__HIPCC__)
     return false;
@@ -6197,7 +6260,10 @@ template <int T> void launch_q8_t(const GrMulti& m, float* part, float* ssg, cud
     if (ts && pfs) launch_down_fast_pfs<T>(m, part, ssg, st);
     else if (ts) {
 #if !defined(__HIPCC__)
-        if (down_mode == 2) gr_down_q8_sm70_v2_kernel<T, 4><<<dim3(LR / (WARPS * 4) + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
+        // (BM-R4: the prefetching down read only for T <= 6 - at T = 7, 8 its double buffer spills under the 3-blocks-a-SM bound;
+        // PF = (T <= 6) so no spilling instance is compiled, the T > 6 branch is never taken)
+        if (down_mode == 2 && T <= 6 && gr_v2_prefetch()) gr_down_q8_sm70_v2_kernel<T, 4, (T <= 6)><<<dim3(LR / (WARPS * 4) + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
+        else if (down_mode == 2) gr_down_q8_sm70_v2_kernel<T, 4><<<dim3(LR / (WARPS * 4) + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
         else if (down_mode == 1) gr_down_q8_sm70_kernel<T, 4, true><<<dim3(LR / (WARPS * 4) + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
         else gr_down_q8_fast_kernel<T, 4><<<dim3(LR / (WARPS * 4) + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
 #else
@@ -6222,7 +6288,8 @@ template <int T> void launch_q8_t(const GrMulti& m, float* part, float* ssg, cud
             switch (up_cols) {
                 case 16:
 #if !defined(__HIPCC__)
-                    if (up_mode == 2) gr_up_q8_split_v2_kernel<T, 16><<<N / 16, THREADS, 0, st>>>(m);
+                    if (up_mode == 2 && gr_v2_prefetch()) gr_up_q8_split_v2_kernel<T, 16, true><<<N / 16, THREADS, 0, st>>>(m);
+                    else if (up_mode == 2) gr_up_q8_split_v2_kernel<T, 16><<<N / 16, THREADS, 0, st>>>(m);
                     else gr_up_q8_split_kernel<T, 16><<<N / 16, THREADS, 0, st>>>(m);
 #else
                     gr_up_q8_split_kernel<T, 16><<<N / 16, THREADS, 0, st>>>(m);
