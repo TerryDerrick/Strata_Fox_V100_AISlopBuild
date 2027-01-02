@@ -940,6 +940,13 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn70n_kernel(const fl
         l_b = l_b * corr_b + ps_b;
 #ifdef L32_MLA_DBG
         if (blockIdx.y == 26 && gw == 0 && ta < 2) printf("DBG940 L%02d w%d ta%d l_a=%.9g l_b=%.9g\n", lane, w, ta, l_a, l_b);
+        if (blockIdx.y == 26 && gw == 0 && ta == 0) {
+#pragma unroll
+            for (int n = 0; n < 2; ++n)
+#pragma unroll
+                for (int i = 0; i < 4; ++i)
+                    if ((i & 2) == 0) printf("DBGS L%02d w%d n%d i%d kl%d qp%d N%d vis%d s=%.6g\n", lane, w, n, i, kBK * 0 + 16 * (w & 1) + 8 * n + 2 * tq + (i & 1), qa_pos, N, (kBK * 0 + 16 * (w & 1) + 8 * n + 2 * tq + (i & 1)) < nk_valid && k0 + (kBK * 0 + 16 * (w & 1) + 8 * n + 2 * tq + (i & 1)) <= qa_pos && ta < N, s[n][i]);
+        }
 #endif
         l_a += __shfl_xor_sync(0xffffffffu, l_a, 1);
         l_a += __shfl_xor_sync(0xffffffffu, l_a, 2);
