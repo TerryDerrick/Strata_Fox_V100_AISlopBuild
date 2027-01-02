@@ -373,7 +373,7 @@ __global__ void __launch_bounds__(128) gemm_sk_tc70_kernel(const uint8_t* __rest
 #if defined(L32_VOLTA_PATH)
     extern __shared__ __align__(128) uint8_t smem[];
     const int row0 = blockIdx.x * kTcM, tok0 = blockIdx.y * kTcN;
-    v3_tile<CODE, MODE, FRESH, 64>(W, rows, K, x, min(kTcN, N - tok0), row0, smem, s4l != 0, [=](int slot) { return tok0 + slot; },
+    v3_tile<CODE, MODE, FRESH, 64>(W, rows, K, x, min(kTcN, N - tok0), row0, smem, s4l != 0, false, [=](int slot) { return tok0 + slot; },
                                    [=](int c, int r, float v) {
                                        float* o = out + static_cast<size_t>(tok0 + c) * out_stride + row0 + r;
                                        *o = accumulate ? *o + v : v;
@@ -777,6 +777,82 @@ void gemv_f32(const float* W, int rows, int K, const float* x, int N, float* out
 void rmsnorm(const float* x, const float* gamma, float eps, float* y, int N, int D, cudaStream_t s) { rmsnorm_kernel<<<N, 256, 0, s>>>(x, gamma, eps, y, D); }
 
 void embed_s8k(const uint8_t* W, int D, const int* ids, int N, float* x, cudaStream_t s) { embed_s8k_kernel<<<N, 256, 0, s>>>(W, D, ids, x); }
+
+// ------------------------------------------------------------------------------------------------ BM2-7l: the packed form of the resident expert slabs (layout: ling32_dev.cuh)
+#if !defined(STRATA_USE_HIP)
+namespace {
+std::atomic<uintptr_t> g_pk_lo{0}, g_pk_hi{0};   // the registered packed region (one per process; device addresses are unique under UVA)
+std::mutex g_pk_mu;
+// 128 superblocks of one matrix per block: the span is staged in shared memory (coalesced byte loads), then written back permuted (coalesced byte stores).  In place: every byte of
+// the span is read before the barrier and written after it, and blocks touch disjoint spans.
+__global__ void sk_pack_kernel(uint8_t* __restrict__ W, long long nsbt, int kB) {
+    extern __shared__ uint8_t sbuf[];
+    const long long first = static_cast<long long>(blockIdx.x) * 128;
+    const int cnt = static_cast<int>(min(128LL, nsbt - first));
+    uint8_t* base = W + first * kB;
+    const int bytes = cnt * kB, P = kB - 6;
+    for (int i = threadIdx.x; i < bytes; i += blockDim.x) sbuf[i] = base[i];
+    __syncthreads();
+    for (int i = threadIdx.x; i < bytes; i += blockDim.x) {
+        const int sb = i / kB, j = i - sb * kB;
+        const bool a2 = (reinterpret_cast<uintptr_t>(base + sb * kB) & 2u) != 0;
+        const int dpos = a2 ? 0 : P, ppos = a2 ? 2 : 0;   // packed positions of D and of the payload; the 4 scales go to P + 2
+        int src;                                          // the original byte that packed byte j takes
+        if (j >= P + 2) src = 2 + (j - P - 2);
+        else if (j >= dpos && j < dpos + 2) src = j - dpos;
+        else src = 6 + (j - ppos);
+        base[i] = sbuf[sb * kB + src];
+    }
+}
+}  // namespace
+bool rowdot_pack_requested() {
+    static const bool on = [] { const char* e = std::getenv("STRATA_L32_ROWDOT_PACK"); return e && e[0] == '1' && e[1] == 0; }();
+    return on;
+}
+void expert_pack_range(uintptr_t& lo, uintptr_t& hi) {
+    lo = g_pk_lo.load();
+    hi = g_pk_hi.load();
+}
+void clear_expert_pack_range(const void* base) {
+    std::lock_guard<std::mutex> lk(g_pk_mu);
+    if (base && g_pk_lo.load() == reinterpret_cast<uintptr_t>(base)) {
+        g_pk_hi.store(0);
+        g_pk_lo.store(0);
+    }
+}
+long long pack_expert_region(uint8_t* base, uint64_t bytes, const ExpertDesc* descs, size_t n, int D, int I, cudaStream_t s) {
+    std::lock_guard<std::mutex> lk(g_pk_mu);
+    if (!base || bytes == 0 || g_pk_hi.load() != g_pk_lo.load() || (D & 255) || (I & 255) || D <= 0 || I <= 0) return -1;
+    long long packed = 0;
+    auto pack = [&](uint8_t* W, int code, int rows, int K) {
+        if (code < 4 || code > 6 || (reinterpret_cast<uintptr_t>(W) & 1u)) return;
+        const int kB = sk_sb_bytes(code);
+        const long long nsbt = static_cast<long long>(rows) * (K / 256);
+        sk_pack_kernel<<<static_cast<unsigned>((nsbt + 127) / 128), 256, 128 * kB, s>>>(W, nsbt, kB);
+        ++packed;
+    };
+    for (size_t i = 0; i < n; ++i) {
+        const ExpertDesc& d = descs[i];
+        if (d.off + static_cast<uint64_t>(d.body_bytes) > bytes) continue;   // not wholly inside the region: never read from it
+        uint8_t* slab = base + d.off;
+        pack(slab + static_cast<size_t>(2) * I, d.gu_code, 2 * I, D);
+        pack(slab + d.dn_off, d.dn_code, D, I);
+    }
+    if (cudaGetLastError() != cudaSuccess || cudaStreamSynchronize(s) != cudaSuccess) {
+        cudaGetLastError();
+        std::fprintf(stderr, "ling32: BM2-7l expert pack FAILED after %lld matrices: the region is in an undefined state\n", packed);
+        std::abort();   // half-permuted weights must never be read as either layout
+    }
+    g_pk_lo.store(reinterpret_cast<uintptr_t>(base));
+    g_pk_hi.store(reinterpret_cast<uintptr_t>(base) + bytes);
+    return packed;
+}
+#else
+bool rowdot_pack_requested() { return false; }
+void expert_pack_range(uintptr_t& lo, uintptr_t& hi) { lo = hi = 0; }
+void clear_expert_pack_range(const void*) {}
+long long pack_expert_region(uint8_t*, uint64_t, const ExpertDesc*, size_t, int, int, cudaStream_t) { return -1; }
+#endif
 
 // ------------------------------------------------------------------------------------------------ BM2-5l: the LOP3 S4 decode against the default one, every payload word
 #if !defined(STRATA_USE_HIP)

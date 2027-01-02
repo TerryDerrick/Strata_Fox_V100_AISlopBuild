@@ -83,8 +83,10 @@ __global__ void __launch_bounds__(1024) moe_route_kernel(const int* __restrict__
 }
 
 #if !defined(STRATA_USE_HIP)   // the CUDA kernels (PTX mma); AMD uses ling32_wmma2.inc
+// pk (BM2-7l): the expert matrix is in the packed superblock form (ling32_dev.cuh sb_pl / sb_d / sb_u; the stage keeps ua & 3, so the staged rows have the same form)
 template <int CODE, bool DN, int MODE, int TN, bool ONE>
-__device__ __forceinline__ void tile_body(const uint8_t* wbase, int rows, int K, const float* __restrict__ x, float* __restrict__ out, const int* pairs, int nt, int top_k, int row0, uint8_t* smem) {
+__device__ __forceinline__ void tile_body(const uint8_t* wbase, int rows, int K, const float* __restrict__ x, float* __restrict__ out, const int* pairs, int nt, int top_k, int row0, uint8_t* smem,
+                                          bool pk) {
     constexpr int SB = Stage<CODE>::kBytes;
     constexpr bool kOne = ONE;   // one weight stage: three blocks of a TN = 32 tile fit the 100 KB of an SM (two stages: two); the launcher picks by the measured occupancy (prefer_one_stage)
     constexpr int NST = kOne ? 1 : Stage<CODE>::kStages;
@@ -147,8 +149,11 @@ __device__ __forceinline__ void tile_body(const uint8_t* wbase, int rows, int K,
         const uint8_t* blk = stage_row<CODE>(stg[sb & 1], wbase, grow, wr, nsb, sb);
         const uint8_t* blkA = stage_row<CODE>(stg[sb & 1], wbase, row0 + rA < rows ? row0 + rA : row0, rA, nsb, sb);
         const uint8_t* blkB = stage_row<CODE>(stg[sb & 1], wbase, row0 + rB < rows ? row0 + rB : row0, rB, nsb, sb);
-        const float DhA = __half2float(__ushort_as_half(static_cast<unsigned short>(blkA[0] | (blkA[1] << 8))));
-        const float DhB = __half2float(__ushort_as_half(static_cast<unsigned short>(blkB[0] | (blkB[1] << 8))));
+        const uint8_t* dA = sb_d<CODE>(blkA, pk);
+        const uint8_t* dB = sb_d<CODE>(blkB, pk);
+        const float DhA = __half2float(__ushort_as_half(static_cast<unsigned short>(dA[0] | (dA[1] << 8))));
+        const float DhB = __half2float(__ushort_as_half(static_cast<unsigned short>(dB[0] | (dB[1] << 8))));
+        const uint8_t* pl = sb_pl<CODE>(blk, pk);
         for (int g = 0; g < 4; ++g) {
             const int gi = sb * 4 + g;
             if (gi + 1 < nsb * 4) fetch_x(gi + 1, xn);
@@ -156,7 +161,7 @@ __device__ __forceinline__ void tile_body(const uint8_t* wbase, int rows, int K,
 #pragma unroll
             for (int c = 0; c < 4; ++c) {
                 uint32_t w[2];
-                load_w8<CODE>(blk + 6, g * 64 + half_ + c * 8, w);
+                load_w8<CODE>(pl, g * 64 + half_ + c * 8, w);
                 wd[c] = decode8_int<CODE>(w);
             }
 #pragma unroll
@@ -214,7 +219,7 @@ __device__ __forceinline__ void tile_body(const uint8_t* wbase, int rows, int K,
                 }
             }
 #endif
-            const float effA = okA ? group_scale<CODE>(blkA, DhA, g) : 0.0f, effB = okB ? group_scale<CODE>(blkB, DhB, g) : 0.0f;
+            const float effA = okA ? group_scale_u<CODE>(sb_u<CODE>(blkA, pk), DhA, g) : 0.0f, effB = okB ? group_scale_u<CODE>(sb_u<CODE>(blkB, pk), DhB, g) : 0.0f;
 #pragma unroll
             for (int j = 0; j < TN / 8; ++j) {
                 const float c0 = Sx[j * 8 + 2 * tq], c1 = Sx[j * 8 + 2 * tq + 1];
@@ -245,7 +250,8 @@ __device__ __forceinline__ void tile_body(const uint8_t* wbase, int rows, int K,
 template <bool DN, int MODE, int TN, bool ONE>
 __global__ void __launch_bounds__(128) moe_tc_kernel(const uint8_t* __restrict__ sec4, const ExpertDesc* __restrict__ desc, int layer_base, const uint8_t* const* __restrict__ slab_ptrs,
                                                      const int* __restrict__ perm, const int* __restrict__ exp_start, const int* __restrict__ exp_cnt, const int* __restrict__ tile_e,
-                                                     const int* __restrict__ tile_j, const int* __restrict__ ntiles, int top_k, int rows, int K, const float* __restrict__ x, float* __restrict__ out, int cls) {
+                                                     const int* __restrict__ tile_j, const int* __restrict__ ntiles, int top_k, int rows, int K, const float* __restrict__ x, float* __restrict__ out, int cls,
+                                                     uintptr_t pk_lo, uintptr_t pk_hi) {
     const int t = blockIdx.y;
     if (t >= ntiles[0]) return;
     const int e = tile_e[t], j = tile_j[t];
@@ -257,14 +263,15 @@ __global__ void __launch_bounds__(128) moe_tc_kernel(const uint8_t* __restrict__
     const int code = DN ? d.dn_code : d.gu_code;
     if ((cls == 0 && code > 6) || (cls == 1 && code <= 6)) return;   // cls 0: the experts of codes S4..S6 (small stages), 1: S8 (large stages), 2: all
     const int row0 = blockIdx.x * kTm;
+    const bool pk = pk_packed(wbase, code, pk_lo, pk_hi);   // BM2-7l
     extern __shared__ __align__(128) uint8_t smem[];
     switch (code) {
-    case 2: tile_body<2, DN, MODE, TN, ONE>(wbase, rows, K, x, out, perm + first, nt, top_k, row0, smem); break;
-    case 3: tile_body<3, DN, MODE, TN, ONE>(wbase, rows, K, x, out, perm + first, nt, top_k, row0, smem); break;
-    case 4: tile_body<4, DN, MODE, TN, ONE>(wbase, rows, K, x, out, perm + first, nt, top_k, row0, smem); break;
-    case 5: tile_body<5, DN, MODE, TN, ONE>(wbase, rows, K, x, out, perm + first, nt, top_k, row0, smem); break;
-    case 6: tile_body<6, DN, MODE, TN, ONE>(wbase, rows, K, x, out, perm + first, nt, top_k, row0, smem); break;
-    default: tile_body<8, DN, MODE, TN, ONE>(wbase, rows, K, x, out, perm + first, nt, top_k, row0, smem); break;
+    case 2: tile_body<2, DN, MODE, TN, ONE>(wbase, rows, K, x, out, perm + first, nt, top_k, row0, smem, pk); break;
+    case 3: tile_body<3, DN, MODE, TN, ONE>(wbase, rows, K, x, out, perm + first, nt, top_k, row0, smem, pk); break;
+    case 4: tile_body<4, DN, MODE, TN, ONE>(wbase, rows, K, x, out, perm + first, nt, top_k, row0, smem, pk); break;
+    case 5: tile_body<5, DN, MODE, TN, ONE>(wbase, rows, K, x, out, perm + first, nt, top_k, row0, smem, pk); break;
+    case 6: tile_body<6, DN, MODE, TN, ONE>(wbase, rows, K, x, out, perm + first, nt, top_k, row0, smem, pk); break;
+    default: tile_body<8, DN, MODE, TN, ONE>(wbase, rows, K, x, out, perm + first, nt, top_k, row0, smem, pk); break;
     }
 }
 
@@ -274,7 +281,7 @@ template <bool DN, int MODE, int TN, bool FRESH>
 __global__ void __launch_bounds__(128, 2) moe_tc70_kernel(const uint8_t* __restrict__ sec4, const ExpertDesc* __restrict__ desc, int layer_base, const uint8_t* const* __restrict__ slab_ptrs,
                                                        const int* __restrict__ perm, const int* __restrict__ exp_start, const int* __restrict__ exp_cnt, const int* __restrict__ tile_e,
                                                        const int* __restrict__ tile_j, const int* __restrict__ ntiles, int top_k, int rows, int K, const float* __restrict__ x, float* __restrict__ out, int cls,
-                                                       int s4l) {
+                                                       int s4l, uintptr_t pk_lo, uintptr_t pk_hi) {
 #if defined(L32_VOLTA_PATH)
     const int t = blockIdx.y;
     if (t >= ntiles[0]) return;
@@ -287,17 +294,18 @@ __global__ void __launch_bounds__(128, 2) moe_tc70_kernel(const uint8_t* __restr
     const int code = DN ? d.dn_code : d.gu_code;
     if ((cls == 0 && code > 6) || (cls == 1 && code <= 6)) return;
     const int row0 = blockIdx.x * kTm;
+    const bool pk = pk_packed(wbase, code, pk_lo, pk_hi);   // BM2-7l
     const int* pairs = perm + first;
     extern __shared__ __align__(128) uint8_t smem[];
     auto row_of = [=](int c) { return DN ? pairs[c] : pairs[c] / top_k; };
     auto put = [=](int c, int r, float v) { out[static_cast<size_t>(pairs[c]) * rows + row0 + r] = v; };
     switch (code) {
-    case 2: v3_tile<2, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, row_of, put); break;
-    case 3: v3_tile<3, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, row_of, put); break;
-    case 4: v3_tile<4, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, s4l != 0, row_of, put); break;
-    case 5: v3_tile<5, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, row_of, put); break;
-    case 6: v3_tile<6, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, row_of, put); break;
-    default: v3_tile<8, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, row_of, put); break;
+    case 2: v3_tile<2, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, pk, row_of, put); break;
+    case 3: v3_tile<3, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, pk, row_of, put); break;
+    case 4: v3_tile<4, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, s4l != 0, pk, row_of, put); break;
+    case 5: v3_tile<5, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, pk, row_of, put); break;
+    case 6: v3_tile<6, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, pk, row_of, put); break;
+    default: v3_tile<8, MODE, FRESH, TN>(wbase, rows, K, x, nt, row0, smem, false, pk, row_of, put); break;
     }
 #endif
 }
@@ -359,9 +367,11 @@ static void launch_moe_v3(int v3, const MoeTcWork& w, const uint8_t* sec4, const
     const unsigned bit = 1u << (dev + (fresh ? 16 : 0));
     if (!(attr.load() & bit)) { set_dyn_smem(kern, v3_moe_smem<MODE, TN>(8), 0, "moe_tc70_kernel"); attr.fetch_or(bit); }
     const dim3 grid((rows + kTm - 1) / kTm, tiles_for(w, P));
+    uintptr_t pk_lo = 0, pk_hi = 0;
+    expert_pack_range(pk_lo, pk_hi);   // BM2-7l: the packed region (empty unless STRATA_L32_ROWDOT_PACK=1 packed one)
     auto run = [&](int cls, int code) {
         kern<<<grid, 128, v3_moe_smem<MODE, TN>(code), s>>>(sec4, desc, layer_base, slab_ptrs, w.perm, w.exp_start, w.exp_cnt, w.tile_e, w.tile_j, w.ntiles, top_k, rows, K, x, out, cls,
-                                                            s4_lop3_on() ? 1 : 0);
+                                                            s4_lop3_on() ? 1 : 0, pk_lo, pk_hi);
     };
     const int mc = g_moe_max_code.load();
     if (mc >= 8) { run(0, 6); run(1, 8); }
@@ -426,9 +436,11 @@ static void launch_moe_tc(const MoeTcWork& w, const uint8_t* sec4, const ExpertD
             attr_done[ti][one ? 1 : 0].fetch_or(1u << dev);
         }
         const dim3 grid((rows + kTm - 1) / kTm, tiles_for(w, P));
+        uintptr_t pk_lo = 0, pk_hi = 0;
+        expert_pack_range(pk_lo, pk_hi);   // BM2-7l: the packed region (empty unless STRATA_L32_ROWDOT_PACK=1 packed one)
         auto run = [&](int cls, int code) {
-            if (one) kern1<<<grid, 128, smem_of(code, true), s>>>(sec4, desc, layer_base, slab_ptrs, w.perm, w.exp_start, w.exp_cnt, w.tile_e, w.tile_j, w.ntiles, top_k, rows, K, x, out, cls);
-            else kern2<<<grid, 128, smem_of(code, false), s>>>(sec4, desc, layer_base, slab_ptrs, w.perm, w.exp_start, w.exp_cnt, w.tile_e, w.tile_j, w.ntiles, top_k, rows, K, x, out, cls);
+            if (one) kern1<<<grid, 128, smem_of(code, true), s>>>(sec4, desc, layer_base, slab_ptrs, w.perm, w.exp_start, w.exp_cnt, w.tile_e, w.tile_j, w.ntiles, top_k, rows, K, x, out, cls, pk_lo, pk_hi);
+            else kern2<<<grid, 128, smem_of(code, false), s>>>(sec4, desc, layer_base, slab_ptrs, w.perm, w.exp_start, w.exp_cnt, w.tile_e, w.tile_j, w.ntiles, top_k, rows, K, x, out, cls, pk_lo, pk_hi);
         };
         if (mc >= 8) { run(0, 6); run(1, 8); }
         else run(2, mc);

@@ -59,8 +59,9 @@ struct V3Smem {
 // One 64-row x TN-token tile.  row_of(slot) -> the activation row of token slot (< nt); put(c, r, v) stores the result of token slot c, tile row r.
 // s4l (BM2-5l, CODE 4 only): decode the S4_K weights with decode8_s4_lop3 from the raw payload words (load16_any) instead of load_w8 + decode8_int: the same fp16 bits.  A run-time
 // flag (block-uniform), not a template parameter: a second tile body in the grouped-expert kernel pushed its TN = 64 variants over 255 registers (spills).
+// pk (BM2-7l): the matrix is in the packed superblock form (ling32_dev.cuh sb_pl / sb_d / sb_u); the stage keeps ua & 15, so the staged copy has the same form.  The trunk passes false.
 template <int CODE, int MODE, bool FRESH, int TN, class RowOf, class Put>
-__device__ __forceinline__ void v3_tile(const uint8_t* __restrict__ wbase, int rows, int K, const float* __restrict__ x, int nt, int row0, uint8_t* smem, bool s4l, RowOf row_of, Put put) {
+__device__ __forceinline__ void v3_tile(const uint8_t* __restrict__ wbase, int rows, int K, const float* __restrict__ x, int nt, int row0, uint8_t* smem, bool s4l, bool pk, RowOf row_of, Put put) {
     using namespace nvcuda;
     using St = V3Stage<CODE>;
     using Sm = V3Smem<CODE, MODE, TN>;
@@ -150,8 +151,11 @@ __device__ __forceinline__ void v3_tile(const uint8_t* __restrict__ wbase, int r
         const uint8_t* blk = srow(wr, sb);
         const uint8_t* blkA = srow(rA, sb);
         const uint8_t* blkB = srow(rB, sb);
-        const float DhA = __half2float(__ushort_as_half(static_cast<unsigned short>(blkA[0] | (blkA[1] << 8))));
-        const float DhB = __half2float(__ushort_as_half(static_cast<unsigned short>(blkB[0] | (blkB[1] << 8))));
+        const uint8_t* dA = sb_d<CODE>(blkA, pk);
+        const uint8_t* dB = sb_d<CODE>(blkB, pk);
+        const float DhA = __half2float(__ushort_as_half(static_cast<unsigned short>(dA[0] | (dA[1] << 8))));
+        const float DhB = __half2float(__ushort_as_half(static_cast<unsigned short>(dB[0] | (dB[1] << 8))));
+        const uint8_t* pl = sb_pl<CODE>(blk, pk);
 #pragma unroll 1
         for (int g = 0; g < 4; ++g) {
             const int gi = sb * 4 + g;
@@ -163,7 +167,7 @@ __device__ __forceinline__ void v3_tile(const uint8_t* __restrict__ wbase, int r
                     // past the superblock, inside the row: kRc * 16 >= 15 + kB + 3), then 8 weights per word.  Word c holds the bytes load_w8<4> reads for idx0 = g * 64 + half_ + 8 c.
                     static_assert(V3Stage<4>::kRc * 16 >= 15 + V3Stage<4>::kB + 3, "load16_any stays inside the stage row");
                     uint32_t xw[4];
-                    load16_any(blk + 6 + ((g * 64 + half_) >> 1), xw);
+                    load16_any(pl + ((g * 64 + half_) >> 1), xw);
 #pragma unroll
                     for (int c = 0; c < 4; ++c) {
                         const int ch = (half_ >> 3) + c;
@@ -173,14 +177,14 @@ __device__ __forceinline__ void v3_tile(const uint8_t* __restrict__ wbase, int r
 #pragma unroll
                     for (int c = 0; c < 4; ++c) {
                         uint32_t w[2];
-                        load_w8<CODE>(blk + 6, g * 64 + half_ + c * 8, w);
+                        load_w8<CODE>(pl, g * 64 + half_ + c * 8, w);
                         const int ch = (half_ >> 3) + c;
                         *reinterpret_cast<uint4*>(wrow + ((ch ^ sw) << 3)) = decode8_int<CODE>(w);
                     }
                 }
             }
             // the group scales now: after this group's first barrier the stage may already hold the next superblock (g == 3)
-            const float effA = okA ? group_scale<CODE>(blkA, DhA, g) : 0.0f, effB = okB ? group_scale<CODE>(blkB, DhB, g) : 0.0f;
+            const float effA = okA ? group_scale_u<CODE>(sb_u<CODE>(blkA, pk), DhA, g) : 0.0f, effB = okB ? group_scale_u<CODE>(sb_u<CODE>(blkB, pk), DhB, g) : 0.0f;
 #pragma unroll
             for (int q = 0; q < TQ; ++q) {
                 const int tk = tk0 + 16 * q;

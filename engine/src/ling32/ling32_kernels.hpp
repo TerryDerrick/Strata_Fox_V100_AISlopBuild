@@ -249,6 +249,37 @@ void moe_act(const uint8_t* sec4, const ExpertDesc* desc, int layer_base, const 
 void moe_dn(const uint8_t* sec4, const ExpertDesc* desc, int layer_base, const int* idx, int N, int top_k, int E, int D, int I, const void* act, bool act_q8, float* ye, cudaStream_t s,
             const uint8_t* const* slab_ptrs = nullptr);
 
+// ---- BM2-7l: the aligned ("packed") form of the GPU-resident S4 / S5 / S6 expert slabs (layout: ling32_dev.cuh, above sk_packable).  Opt-in: STRATA_L32_ROWDOT_PACK=1.
+// The permutation is in place and size-preserving (no VRAM cost); every GPU reader of expert slabs (moe_gu / moe_dn / moe_experts_fused and the grouped tensor-core tiles, BM-V3
+// included) tells a packed matrix by its address (inside the registered region, even, code 4..6) and reads it with the same arithmetic, so the results are bit-identical.  One region
+// at a time: the tier store's hot prefix on the card, or Mode A's single expert block.  Slabs outside it (RAM / SSD slots, pinned or mapped host memory, Mode A chunks) keep the file
+// layout.  CUDA only (HIP and SYCL never pack).
+bool rowdot_pack_requested();   // STRATA_L32_ROWDOT_PACK=1 (read once); false on HIP
+// Pack, in place, every S4 / S5 / S6 matrix (K % 256 == 0, even address) of the slabs descs[i] (slab = base + off) that lie wholly inside [base, base + bytes), then register
+// [base, base + bytes) as the packed region.  D / I: the routed experts' hidden / intermediate sizes (gate/up rows 2I x D at slab + 2I, down rows D x I at slab + dn_off).
+// Synchronises s.  Returns the number of matrices packed, or -1 (nothing packed) if another region is registered or a launch failed.
+long long pack_expert_region(uint8_t* base, uint64_t bytes, const ExpertDesc* descs, size_t n, int D, int I, cudaStream_t s);
+void clear_expert_pack_range(const void* base);   // forget the registration if base is the registered region (call before freeing it)
+void expert_pack_range(uintptr_t& lo, uintptr_t& hi);   // the registered region [lo, hi) (lo == hi: none); the launchers pass it to the kernels
+// Host model of the layout: slab bytes copied from device address dev_addr (in packed form) back to the file layout, in place (the tier store's STRATA_L32_TIER_CHECK compare).
+inline void sk_unpack_slab_host(uint8_t* slab, uintptr_t dev_addr, const ExpertDesc& d, int D, int I) {
+    auto unpack = [&](size_t off, int code, size_t nsbt) {
+        if (code < 4 || code > 6 || ((dev_addr + off) & 1u)) return;
+        const int B = code == 4 ? 134 : code == 5 ? 166 : 198, P = B - 6;
+        uint8_t tmp[198];
+        for (size_t i = 0; i < nsbt; ++i) {
+            uint8_t* sb = slab + off + i * B;
+            const bool a2 = ((dev_addr + off + i * B) & 2u) != 0;
+            for (int j = 0; j < B; ++j) tmp[j] = sb[j];
+            for (int j = 0; j < 2; ++j) sb[j] = tmp[(a2 ? 0 : P) + j];
+            for (int j = 0; j < 4; ++j) sb[2 + j] = tmp[P + 2 + j];
+            for (int j = 0; j < P; ++j) sb[6 + j] = tmp[(a2 ? 2 : 0) + j];
+        }
+    };
+    if ((D & 255) == 0) unpack(static_cast<size_t>(2) * I, d.gu_code, static_cast<size_t>(2) * I * (D / 256));
+    if ((I & 255) == 0) unpack(static_cast<size_t>(d.dn_off), d.dn_code, static_cast<size_t>(D) * (I / 256));
+}
+
 // ---- routed experts for token batches, grouped by expert (ling32_moe_tc.cu): the pairs are sorted by expert, each slab is read once per batch, tensor-core tiles of 16 pairs.
 // Float activations only.  A null slab address writes nothing.  Output rows are the pair index (p = token * top_k + slot), like moe_gu / moe_dn.
 struct MoeTcWork {

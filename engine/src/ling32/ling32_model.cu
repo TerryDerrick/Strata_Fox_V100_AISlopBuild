@@ -724,6 +724,15 @@ bool GpuModel::load(const Ling32File& f, const LoadOptions& opt, std::string& er
     trunk_tensors_skipped = f.man().trunk.size() > trunk_tensors_loaded ? f.man().trunk.size() - trunk_tensors_loaded : 0;
     if (opt.load_experts) l32::trace("loader: routed experts, Section 4 = %.2f GiB (load_experts, map_experts=%d)", f.section_bytes(4) / 1073741824.0, opt.map_experts ? 1 : 0);
     if (opt.load_experts && !L.experts()) return false;
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_USE_SYCL)
+    // BM2-7l (opt-in, STRATA_L32_ROWDOT_PACK=1): Mode A's single expert block on the card is permuted in place into the aligned superblock form (after the upload verify in experts()).
+    // Chunked (segmented) or mapped experts keep the file layout.  Same size: no VRAM cost.
+    if (opt.load_experts && sec4_ && !experts_segmented && !experts_mapped && gpu::rowdot_pack_requested()) {
+        const long long np = gpu::pack_expert_region(sec4_, expert_bytes, experts.data(), experts.size(), c.D, c.I_moe, 0);
+        if (np >= 0) { sec4_packed_ = true; std::fprintf(stderr, "ling32: BM2-7l: %lld S4/S5/S6 expert matrices packed in place for aligned row_dot loads\n", np); }
+        else std::fprintf(stderr, "ling32: BM2-7l: STRATA_L32_ROWDOT_PACK=1 ignored (another packed region is registered, or the shapes are not multiples of 256)\n");
+    }
+#endif
     l32::trace("loader: experts() returned");
     std::fprintf(stderr, "ling32: %s\n", "experts() returned");
     e = cudaMalloc(reinterpret_cast<void**>(&d_experts), experts.size() * sizeof(ExpertDesc));
@@ -999,6 +1008,10 @@ void GpuModel::release() {
     mla_exp_bytes = 0;
     packed_bytes = 0;
     if (arena_) cudaFree(arena_);
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_USE_SYCL)
+    if (sec4_packed_) gpu::clear_expert_pack_range(sec4_);   // BM2-7l
+#endif
+    sec4_packed_ = false;
     if (sec4_) cudaFree(sec4_);
     if (d_experts) cudaFree(d_experts);
     if (slab_tab_) cudaFree(slab_tab_);
