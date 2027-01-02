@@ -10777,6 +10777,7 @@ static int ncx_vmmtest() {
 #endif
 
 #include "ncx_pptest.inc"
+#include "ncx_v70test.inc"  // BM-V5a / BM-V5b: `ncx v70test`, sm_70 WMMA GDP scan + MQA parity and timing (no model)
 
 static int ncx_main_impl(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: ncx s5check|run|golden|dumptaps --model PACK ...\n"); return 1; }
@@ -10816,6 +10817,7 @@ static int ncx_main_impl(int argc, char** argv) {
         if (cmd.empty()) { std::fprintf(stderr, "ncx: no command (use serve / --serve, --info FILE, --version)\n"); return 1; }
     }
     if (cmd == "pptest") return cmd_pptest();  // sp-pp-trunk: INT8 MMA trunk prefill GEMM unit test (no model)
+    if (cmd == "v70test") return cmd_v70test(argc, argv);  // BM-V5a / BM-V5b (no model)
     if (cmd == "gbench") return ncx::gemv_bench_main();  // trunk GEMV microbench (no model)
 #if defined(STRATA_USE_HIP)
     if (cmd == "vmmtest") return ncx_vmmtest();  // elastic KV buffers: independence + kernel write / read-back
