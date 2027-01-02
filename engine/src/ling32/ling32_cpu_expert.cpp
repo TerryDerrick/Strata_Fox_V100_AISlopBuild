@@ -1,84 +1,32 @@
 // src/ling32/ling32_cpu_expert.cpp - see ling32_cpu_expert.hpp
+//
+// This file is the baseline half: the scalar fmaf kernel (every CPU), the activation transpose, the CPUID + XGETBV check and the dispatch.  The AVX2 kernels live in
+// ling32_cpu_expert_avx2.cpp, the only file compiled with a wide instruction-set flag (BM-V1b: MSVC builds used to run the scalar loop always; see the top of that file).
 #include "ling32_cpu_expert.hpp"
 
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 
-#if defined(__AVX2__) && defined(__FMA__)
-#include <immintrin.h>
-#define LING32_CPU_AVX2 1
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#include <immintrin.h>   // _xgetbv
 #endif
 
 namespace strata::ling32 {
 
 namespace {
 
-float half_to_float(uint16_t h) {
-    const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
-    uint32_t exp = (h >> 10) & 0x1Fu, man = h & 0x3FFu, bits;
-    if (exp == 0) {
-        if (man == 0) bits = sign;
-        else {   // subnormal
-            exp = 1;
-            while (!(man & 0x400u)) { man <<= 1; --exp; }
-            man &= 0x3FFu;
-            bits = sign | ((exp + 112u) << 23) | (man << 13);
-        }
-    } else if (exp == 31) {
-        bits = sign | 0x7F800000u | (man << 13);
-    } else {
-        bits = sign | ((exp + 112u) << 23) | (man << 13);
-    }
-    float f;
-    std::memcpy(&f, &bits, 4);
-    return f;
-}
+#include "ling32_cpu_expert_sk.inc"
 
-// the 256 weights of one superblock payload as floats q[lane * 8 + j] -> qT[j * 32 + lane]
+// the scalar kernel: the 32 lanes one after another, the fma chains with std::fmaf (correctly rounded on every compiler and CPU, with or without FMA hardware), so the result is
+// the AVX2 kernels' bit for bit (ling32_cpu_expert_simd_test checks the three against each other on the host, ling32_cpu_expert_test against the GPU)
 template <int CODE>
-inline void unpack_q(const uint8_t* pl, float* qT) {
-    constexpr float kHalf = CODE == 4 ? 7.5f : CODE == 5 ? 15.5f : CODE == 6 ? 31.5f : 0.0f;
-    for (int idx = 0; idx < 256; ++idx) {
-        const int lane = idx >> 3, j = idx & 7;
-        float q;
-        if (CODE == 8) {
-            q = static_cast<float>(static_cast<int8_t>(pl[idx]));
-        } else {
-            const uint32_t byte = pl[idx >> 1];
-            uint32_t v = (idx & 1) ? (byte >> 4) : (byte & 0xFu);
-            if (CODE == 5) v |= ((pl[128 + (idx >> 3)] >> (idx & 7)) & 1u) << 4;
-            else if (CODE == 6) v |= ((pl[128 + (idx >> 2)] >> (2 * (idx & 3))) & 3u) << 4;
-            q = static_cast<float>(v) - kHalf;
-        }
-        qT[j * 32 + lane] = q;
-    }
-}
-
-template <int CODE>
-void rows_exact(const uint8_t* W, int nsb, int r0, int r1, const float* xT, float* out) {
+void rows_scalar(const uint8_t* W, int nsb, int r0, int r1, const float* xT, float* out) {
     constexpr int kBytes = cpu_sk_bytes(CODE);
     alignas(32) float qT[256];
     for (int r = r0; r < r1; ++r) {
         const uint8_t* rowp = W + static_cast<size_t>(r) * nsb * kBytes;
-#if LING32_CPU_AVX2
-        __m256 acc[4] = {_mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps()};
-        for (int sb = 0; sb < nsb; ++sb) {
-            const uint8_t* blk = rowp + static_cast<size_t>(sb) * kBytes;
-            const float D = half_to_float(static_cast<uint16_t>(blk[0] | (blk[1] << 8)));
-            unpack_q<CODE>(blk + 6, qT);
-            const float* x = xT + static_cast<size_t>(sb) * 256;
-            __m256 s[4] = {_mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps()};
-            for (int j = 0; j < 8; ++j)
-                for (int v = 0; v < 4; ++v) s[v] = _mm256_fmadd_ps(_mm256_load_ps(qT + j * 32 + v * 8), _mm256_loadu_ps(x + j * 32 + v * 8), s[v]);
-            for (int v = 0; v < 4; ++v) {
-                const float eff = D * (static_cast<float>(blk[2 + v]) / 255.0f);
-                acc[v] = _mm256_fmadd_ps(_mm256_set1_ps(eff), s[v], acc[v]);
-            }
-        }
-        alignas(32) float lane[32];
-        for (int v = 0; v < 4; ++v) _mm256_store_ps(lane + v * 8, acc[v]);
-#else
         float lane[32] = {};
         for (int sb = 0; sb < nsb; ++sb) {
             const uint8_t* blk = rowp + static_cast<size_t>(sb) * kBytes;
@@ -92,66 +40,59 @@ void rows_exact(const uint8_t* W, int nsb, int r0, int r1, const float* xT, floa
                 lane[l] = std::fmaf(eff, s, lane[l]);
             }
         }
-#endif
         for (int o = 16; o >= 1; o >>= 1)
             for (int l = 0; l < o; ++l) lane[l] = lane[l] + lane[l + o];
         out[r] = lane[0];
     }
 }
 
-#if LING32_CPU_AVX2
-// The same arithmetic as rows_exact (same q values, same fma order, same accumulation), but the 256 weights of a superblock are unpacked with vector shifts instead of 256 scalar
-// steps: lane l of a superblock owns 8 consecutive weights, which sit in one 32-bit word (code 4: nibble j of dword l; code 5: the same plus bit j of byte l of the second plane;
-// code 6: the same plus 2 bits j of word16 l), so q_j for 8 lanes is (word >> 4j) & 15 [| (hi >> j) & 1 << 4].  Integer -> float conversion and the - kHalf are exact, so the result is bit-identical.
-template <int CODE>
-void rows_fast(const uint8_t* W, int nsb, int r0, int r1, const float* xT, float* out) {
-    constexpr int kBytes = cpu_sk_bytes(CODE);
-    constexpr float kHalf = CODE == 4 ? 7.5f : CODE == 5 ? 15.5f : 31.5f;
-    const __m256 vhalf = _mm256_set1_ps(kHalf);
-    const __m256i m15 = _mm256_set1_epi32(15);
-    const __m256i m1 = _mm256_set1_epi32(1);
-    const __m256i m3 = _mm256_set1_epi32(3);
-    for (int r = r0; r < r1; ++r) {
-        const uint8_t* rowp = W + static_cast<size_t>(r) * nsb * kBytes;
-        __m256 acc[4] = {_mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps()};
-        for (int sb = 0; sb < nsb; ++sb) {
-            const uint8_t* blk = rowp + static_cast<size_t>(sb) * kBytes;
-            if (sb + 2 < nsb) _mm_prefetch(reinterpret_cast<const char*>(blk + 2 * kBytes), _MM_HINT_T0);
-            const float D = _cvtsh_ss(static_cast<unsigned short>(blk[0] | (blk[1] << 8)));
-            const uint8_t* pl = blk + 6;
-            const float* x = xT + static_cast<size_t>(sb) * 256;
-            __m256i d[4], h[4];
-            for (int v = 0; v < 4; ++v) {
-                d[v] = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(pl + v * 32));
-                if (CODE == 5) h[v] = _mm256_cvtepu8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(pl + 128 + v * 8)));
-                if (CODE == 6) h[v] = _mm256_cvtepu16_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(pl + 128 + v * 16)));
-            }
-            __m256 s[4] = {_mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps()};
-#define L32_STEP(J)                                                                                              \
-    for (int v = 0; v < 4; ++v) {                                                                                \
-        __m256i qi = _mm256_and_si256(_mm256_srli_epi32(d[v], 4 * (J)), m15);                                   \
-        if (CODE == 5) qi = _mm256_or_si256(qi, _mm256_slli_epi32(_mm256_and_si256(_mm256_srli_epi32(h[v], (J)), m1), 4));          \
-        if (CODE == 6) qi = _mm256_or_si256(qi, _mm256_slli_epi32(_mm256_and_si256(_mm256_srli_epi32(h[v], 2 * (J)), m3), 4));      \
-        const __m256 q = _mm256_sub_ps(_mm256_cvtepi32_ps(qi), vhalf);                                           \
-        s[v] = _mm256_fmadd_ps(q, _mm256_loadu_ps(x + (J) * 32 + v * 8), s[v]);                                  \
-    }
-            L32_STEP(0) L32_STEP(1) L32_STEP(2) L32_STEP(3) L32_STEP(4) L32_STEP(5) L32_STEP(6) L32_STEP(7)
-#undef L32_STEP
-            for (int v = 0; v < 4; ++v) {
-                const float eff = D * (static_cast<float>(blk[2 + v]) / 255.0f);
-                acc[v] = _mm256_fmadd_ps(_mm256_set1_ps(eff), s[v], acc[v]);
-            }
-        }
-        alignas(32) float lane[32];
-        for (int v = 0; v < 4; ++v) _mm256_store_ps(lane + v * 8, acc[v]);
-        for (int o = 16; o >= 1; o >>= 1)
-            for (int l = 0; l < o; ++l) lane[l] = lane[l] + lane[l + o];
-        out[r] = lane[0];
+void rows_scalar_code(const uint8_t* W, int code, int nsb, int r0, int r1, const float* xT, float* out) {
+    switch (code) {
+    case 4: rows_scalar<4>(W, nsb, r0, r1, xT, out); break;
+    case 5: rows_scalar<5>(W, nsb, r0, r1, xT, out); break;
+    case 6: rows_scalar<6>(W, nsb, r0, r1, xT, out); break;
+    default: rows_scalar<8>(W, nsb, r0, r1, xT, out); break;
     }
 }
+
+// AVX2 + FMA + F16C in the CPU and YMM state enabled by the OS (XCR0 bits 1 and 2); the same checks as glimmer's detect_x86_simd.  Plain cpuid / xgetbv, no wide instruction,
+// so it is safe to run on any x86-64.
+bool cpu_has_avx2_fma_f16c() {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+    int r[4] = {0, 0, 0, 0};
+    __cpuidex(r, 0, 0);
+    if (r[0] < 7) return false;
+    __cpuidex(r, 1, 0);
+    const unsigned c1 = static_cast<unsigned>(r[2]);
+    if (!(c1 & (1u << 27)) || !(c1 & (1u << 28)) || !(c1 & (1u << 12)) || !(c1 & (1u << 29))) return false;   // OSXSAVE, AVX, FMA, F16C
+    if ((_xgetbv(0) & 0x6u) != 0x6u) return false;
+    __cpuidex(r, 7, 0);
+    return (static_cast<unsigned>(r[1]) & (1u << 5)) != 0;   // AVX2
+#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
+    auto cpuid = [](unsigned leaf, unsigned sub, unsigned o[4]) {
+        __asm__ __volatile__("cpuid" : "=a"(o[0]), "=b"(o[1]), "=c"(o[2]), "=d"(o[3]) : "a"(leaf), "c"(sub));
+    };
+    unsigned r[4];
+    cpuid(0, 0, r);
+    if (r[0] < 7) return false;
+    cpuid(1, 0, r);
+    if (!(r[2] & (1u << 27)) || !(r[2] & (1u << 28)) || !(r[2] & (1u << 12)) || !(r[2] & (1u << 29))) return false;
+    unsigned lo = 0, hi = 0;
+    __asm__ __volatile__(".byte 0x0f, 0x01, 0xd0" : "=a"(lo), "=d"(hi) : "c"(0));   // xgetbv without -mxsave
+    if ((lo & 0x6u) != 0x6u) return false;
+    cpuid(7, 0, r);
+    return (r[1] & (1u << 5)) != 0;
+#else
+    return false;
 #endif
+}
 
 }  // namespace
+
+bool sk_cpu_has_avx2() {
+    static const bool ok = sk_rows_avx2_compiled() && cpu_has_avx2_fma_f16c();
+    return ok;
+}
 
 void sk_transpose_x(const float* x, int K, float* xT) {
     for (int sb = 0; sb < K / 256; ++sb)
@@ -159,24 +100,26 @@ void sk_transpose_x(const float* x, int K, float* xT) {
             for (int j = 0; j < 8; ++j) xT[sb * 256 + j * 32 + lane] = x[sb * 256 + lane * 8 + j];
 }
 
+bool sk_rows_kernel(CpuSkKernel k, const uint8_t* W, int code, int nsb, int r0, int r1, const float* xT, float* out) {
+    if (k == CpuSkKernel::Auto) k = sk_cpu_has_avx2() ? CpuSkKernel::Avx2Fast : CpuSkKernel::Scalar;
+    if (k == CpuSkKernel::Scalar) {
+        rows_scalar_code(W, code, nsb, r0, r1, xT, out);
+        return true;
+    }
+    if (!sk_cpu_has_avx2()) return false;
+    return sk_rows_avx2(W, code, nsb, r0, r1, xT, out, k == CpuSkKernel::Avx2Fast);
+}
+
 void sk_rows_exact(const uint8_t* W, int code, int nsb, int r0, int r1, const float* xT, float* out) {
-#if LING32_CPU_AVX2
-    static const bool ref_kernel = [] { const char* e = std::getenv("STRATA_L32_CPU_KERNEL"); return e && std::strcmp(e, "ref") == 0; }();   // =ref: the first (scalar unpack) kernel, for A/B runs
-    if (!ref_kernel) {
-        switch (code) {
-        case 4: rows_fast<4>(W, nsb, r0, r1, xT, out); return;
-        case 5: rows_fast<5>(W, nsb, r0, r1, xT, out); return;
-        case 6: rows_fast<6>(W, nsb, r0, r1, xT, out); return;
-        default: break;
-        }
-    }
-#endif
-    switch (code) {
-    case 4: rows_exact<4>(W, nsb, r0, r1, xT, out); break;
-    case 5: rows_exact<5>(W, nsb, r0, r1, xT, out); break;
-    case 6: rows_exact<6>(W, nsb, r0, r1, xT, out); break;
-    default: rows_exact<8>(W, nsb, r0, r1, xT, out); break;
-    }
+    // STRATA_L32_CPU_KERNEL: unset = the fastest kernel the CPU runs (AVX2 vector unpack, else scalar); =ref: the first AVX2 kernel (scalar unpack), for A/B runs; =scalar: the plain
+    // fmaf loop (what every MSVC build ran before BM-V1b).  All three are bit-identical; the switch only moves time.
+    static const CpuSkKernel kind = [] {
+        const char* e = std::getenv("STRATA_L32_CPU_KERNEL");
+        if (e && std::strcmp(e, "ref") == 0) return sk_cpu_has_avx2() ? CpuSkKernel::Avx2Ref : CpuSkKernel::Scalar;
+        if (e && std::strcmp(e, "scalar") == 0) return CpuSkKernel::Scalar;
+        return CpuSkKernel::Auto;
+    }();
+    sk_rows_kernel(kind, W, code, nsb, r0, r1, xT, out);
 }
 
 }  // namespace strata::ling32

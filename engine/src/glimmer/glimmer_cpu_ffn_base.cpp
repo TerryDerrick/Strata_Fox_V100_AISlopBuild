@@ -21,6 +21,7 @@ extern const uint8_t*  const g_host_kmask_iq2xs     = kmask_iq2xs;
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -931,9 +932,30 @@ void dequant_kv_vec(int kv_qtype, const uint8_t* src, float* dst, int dim) noexc
     }
 }
 
+// STRATA_GLIMMER_CPU_SIMD (BM-V1b) = base | avx2 | avx512: the ceiling for Auto (never above what CPUID reports).  Unset: the CPUID level, except on MSVC where it is capped at
+// avx2: until BM-V1b the MSVC build had no AVX-512 kernels (the file compiled to stubs, see glimmer_cpu_ffn_avx512.cpp), so every Windows run used AVX2, and the AVX-512 kernels
+// are not bit-identical to those.  The owner flips the Windows default after a hardware run shows avx512 is faster and the greedy outputs hold.
+CpuSimdLevel auto_simd_ceiling() noexcept {
+    static const CpuSimdLevel ceiling = [] {
+        const char* e = std::getenv("STRATA_GLIMMER_CPU_SIMD");
+        if (e && std::strcmp(e, "base") == 0) return CpuSimdLevel::Base;
+        if (e && std::strcmp(e, "avx2") == 0) return CpuSimdLevel::Avx2;
+        if (e && std::strcmp(e, "avx512") == 0) return CpuSimdLevel::Avx512Vnni;
+#if defined(_MSC_VER)
+        return CpuSimdLevel::Avx2;
+#else
+        return CpuSimdLevel::Avx512Vnni;
+#endif
+    }();
+    return ceiling;
+}
+
 CpuSimdLevel resolve_simd(CpuSimdLevel req) noexcept {
     const CpuSimdLevel hw = cpu_ffn_detect_simd();
-    if (req == CpuSimdLevel::Auto) return hw;
+    if (req == CpuSimdLevel::Auto) {
+        const CpuSimdLevel cap = auto_simd_ceiling();
+        return (static_cast<int>(hw) <= static_cast<int>(cap)) ? hw : cap;
+    }
     return (static_cast<int>(req) <= static_cast<int>(hw)) ? req : hw;
 }
 
