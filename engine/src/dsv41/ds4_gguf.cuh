@@ -82,6 +82,9 @@ void win_experts_finish(const x3::WinArgs& a, cudaStream_t s);
 void set_gate_up(const x3::SetArgs& a, const float* x, int ldx, const int* row_idx, uint16_t* h16, int ldh,
                  cudaStream_t s);
 void set_down(const x3::SetArgs& a, const uint16_t* h16, int ldh, float* y, int ldy, cudaStream_t s);
+/// (tests, BM-V4b) the sm_70 MXFP4 set kernels: -1 the DS4_MOE884 rule, 0 off (mx_set_tc_kernel), 1 on where the device and build have
+/// them; returns whether that mode can run here (mode 1 on anything but a 7.0 device with sm_70 code: false)
+bool moe884_force(int mode);
 
 /// (tests) rows of k values (k % 256 == 0, rows k apart) rounded as the CPU lane rounds a low-bit expert's activations
 /// (ggml's Q8_K): q[r][k] int8 and d[r][k / 32] (each 256's scale in its eight 32-blocks) - what the low-bit experts'

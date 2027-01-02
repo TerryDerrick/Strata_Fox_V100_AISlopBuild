@@ -122,6 +122,11 @@ struct Stats {
     int64_t store_zc = 0, store_zc_visible = 0;   // experts the GPU computed from the store (zero-copy over PCIe); slots it may read
     double store_wait_ms = 0.0, store_busy_ms = 0.0;
     int64_t store_slots = 0, store_slots_max = 0;
+    int64_t store_demand_bytes = 0;   // (of store_bytes) the reads the CPU lane waited on, not the guesses
+    // BM-S4a (DS4_STORE_MIRROR / DS4_STORE_DRIVE_STATS): each drive's unbuffered expert reads since the load (drives 0: no DriveSet)
+    int drives = 0;
+    double drive_t_s = 0.0;
+    int64_t drive_bytes[8] = {}, drive_reads[8] = {}, drive_busy_us[8] = {}, drive_fails[8] = {};
     int64_t drafts_offered = 0, drafts_accepted = 0, drafts_rounds = 0;
     // per draft position (the 1st .. 8th of a round): verified with all the drafts before it accepted, and accepted
     int64_t draft_reached[8] = {}, draft_kept[8] = {};

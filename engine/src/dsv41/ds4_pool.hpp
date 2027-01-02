@@ -17,6 +17,7 @@
 #include <thread>
 #include <vector>
 
+#include "ds4_drives.hpp"
 #include "ds4_os.hpp"
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -164,6 +165,8 @@ public:
         bool exact = false;             // the len bytes land exactly at dst (a ring slot: no staging slack around them)
         std::atomic<bool>* cancel = nullptr;   // set before the job starts: it is dropped unread (bad is set, left counted down)
         std::chrono::steady_clock::time_point pushed{};   // (DS4_IO_STATS: when it was queued)
+        DriveSet* drives = nullptr;     // (BM-S4a, DS4_STORE_MIRROR) non-null: the unbuffered read goes to the least busy drive
+        int file = -1;                  // ... holding a copy of model file `file` (dfd stays the primary's: the fallback)
     };
     explicit IoQueue(int n) {
         for (int i = 0; i < n; ++i) th_.emplace_back([this] { loop(); });
@@ -203,6 +206,19 @@ public:
     uint64_t buffered_bytes() const { return buffered_.load(std::memory_order_relaxed); }
 
 private:
+    // the job's unbuffered read: on its own handle, or (a DriveSet) on the drive with the fewest bytes in flight that holds the
+    // file - the same bytes either way; a failed read on a copy is tried again on the primary before the buffered fallback
+    static bool read_direct(const Job& j, uint8_t* dst) {
+        if (j.drives == nullptr || j.file < 0) return os::pread_direct(j.dfd, dst, j.len, j.off);
+        const uint64_t span = os::direct_span(j.off, j.len);
+        const int d = j.drives->pick(j.file, span);
+        if (d < 0) return os::pread_direct(j.dfd, dst, j.len, j.off);
+        const auto t0 = std::chrono::steady_clock::now();
+        bool ok = os::pread_direct(j.drives->dfd(d, j.file), dst, j.len, j.off);
+        j.drives->done(d, span, (int64_t) std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count(), ok);
+        if (!ok && d != 0) ok = os::pread_direct(j.dfd, dst, j.len, j.off);
+        return ok;
+    }
     void loop() {
 #if defined(_WIN32)
         if (std::getenv("DS4_IO_PRIO") != nullptr) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);   // (a read in flight is the lane's critical path)
@@ -240,7 +256,7 @@ private:
                 if (bounce.size() < span + os::kDirectAlign) bounce.resize((size_t) span + 2 * os::kDirectAlign);
                 uint8_t* bp = (uint8_t*) (((uintptr_t) bounce.data() + os::kDirectAlign - 1) & ~(uintptr_t) (os::kDirectAlign - 1));
                 if (j.dfd != os::kBadFd && !(j.map != nullptr && os::resident(j.map, (size_t) j.len)) &&
-                    os::pread_direct(j.dfd, bp, j.len, j.off)) {
+                    read_direct(j, bp)) {
                     std::memcpy(j.dst, bp + lead, (size_t) j.len);
                     ok = true;
                     direct_.fetch_add(j.len, std::memory_order_relaxed);
@@ -249,7 +265,7 @@ private:
                     buffered_.fetch_add(j.len, std::memory_order_relaxed);
                 }
             } else if (j.dfd != os::kBadFd && !(j.map != nullptr && os::resident(j.map, (size_t) j.len)) &&
-                       os::pread_direct(j.dfd, j.dst, j.len, j.off)) {   // (the page cache's ones: buffered, below)
+                       read_direct(j, j.dst)) {   // (the page cache's ones: buffered, below)
                 ok = true;
                 direct_.fetch_add(j.len, std::memory_order_relaxed);
             } else if (os::pread_par(j.fd, j.dst + lead, j.len, j.off)) {

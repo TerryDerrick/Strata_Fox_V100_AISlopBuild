@@ -1738,8 +1738,22 @@ struct Model::Impl {
         const char* v = std::getenv("STRATA_DS4_DISK_SKIP_FROM");
         return v != nullptr ? std::max(0, std::atoi(v)) : 0;
     }();
+    // BM-S4a (ds4_drives.hpp): the model files' copies on other drives (DS4_STORE_MIRROR) or the per-drive counters alone
+    // (DS4_STORE_DRIVE_STATS=1): the store's and the prompt stream's unbuffered reads go to the least busy drive (null: off)
+    std::unique_ptr<DriveSet> drives;   // (before the store: it outlives the store's readers)
     // the RAM store (--ssd-cache): the CPU lane's experts in slots a policy owns, read unbuffered (null: off)
     std::unique_ptr<ExpertStore> store;
+    void init_drives() {
+        const char* mir = std::getenv("DS4_STORE_MIRROR");
+        const char* dst = std::getenv("DS4_STORE_DRIVE_STATS");
+        if (drives || !pk.gguf || pk.dfds.empty() || ((mir == nullptr || *mir == 0) && (dst == nullptr || std::atoi(dst) == 0))) return;
+        std::vector<std::string> paths;
+        for (size_t i = 0; i < pk.files.size(); ++i) paths.push_back(pk.file_path(i));
+        auto d = std::make_unique<DriveSet>();
+        d->init(paths, pk.dfds, mir != nullptr ? std::string(mir) : std::string());
+        if (mir != nullptr && *mir != 0 && d->n() < 2) std::fprintf(stderr, "ds4: DS4_STORE_MIRROR: no usable copy - the primary drive only\n");
+        drives = std::move(d);
+    }
     uint8_t* zc_stage_buf = nullptr;   // device: k staging slots for the store's experts of a decode token
     size_t zc_stride = 0;
     bool zc_copy = true;               // DS4_STORE_STAGE=0: the expert kernels read the arena over PCIe themselves
@@ -4272,6 +4286,7 @@ struct Model::Impl {
                     }
                 const char* nr = std::getenv("DS4_READERS");
                 const int n_readers = std::max(1, nr != nullptr ? std::atoi(nr) : 8);
+                init_drives();   // (BM-S4a: before the stream's readers, which take the copies too)
                 const bool flow_on = std::getenv("DS4_FLOW") == nullptr || std::atoi(std::getenv("DS4_FLOW")) != 0;
                 // (a tensor-parallel group's members on the flow only with DS4_FLOW_TP=1 for now: each reads the
                 // whole down of every expert it streams, 25 MB an expert for a pair, 18.8 alone - 3x V100, the
@@ -5550,6 +5565,8 @@ struct Model::Impl {
                     const os::fd_t pf = pk.pfds.empty() ? os::kBadFd : pk.pfds[(size_t) l.mx_file[q]];
                     j.fd = pf != os::kBadFd ? pf : pk.fds[(size_t) l.mx_file[q]];
                     j.dfd = pk.dfds.empty() ? os::kBadFd : pk.dfds[(size_t) l.mx_file[q]];
+                    j.drives = drives.get();   // (BM-S4a)
+                    j.file = l.mx_file[q];
                     j.off = l.mx_off[q] + (uint64_t) it.e * l.mx_stride[q];
                     j.len = mx_part_bytes(l, q);
                     j.dst = dst + lay.trellis[q];
@@ -5593,6 +5610,8 @@ struct Model::Impl {
                     const os::fd_t pf = pk.pfds.empty() ? os::kBadFd : pk.pfds[(size_t) l.mx_file[r]];
                     j.fd = pf != os::kBadFd ? pf : pk.fds[(size_t) l.mx_file[r]];
                     j.dfd = pk.dfds.empty() || c.buffered ? os::kBadFd : pk.dfds[(size_t) l.mx_file[r]];
+                    j.drives = drives.get();   // (BM-S4a)
+                    j.file = l.mx_file[r];
                     j.off = l.mx_off[r] + (uint64_t) it.e * l.mx_stride[r] + mx_read_off(l, it.mi, r);
                     j.len = mx_read_len(l, r);
                     j.dst = sb;
@@ -8033,6 +8052,8 @@ struct Model::Impl {
             std::fprintf(stderr, "ds4: --ssd-cache: the store could not start\n");
             return;
         }
+        init_drives();
+        st->set_drives(drives.get());
         store = std::move(st);
         // (the router lookahead's guesses are not read ahead with the store: measured 4.5 against 4.7 tok/s, 62% of the guesses are right and
         // the SSD is the narrow part; DS4_AHEAD=1 turns them on)
@@ -14865,6 +14886,18 @@ struct Model::Impl {
                     w.push_back({l.il, e});
                 }
             }
+        // BM-S4b, DS4_WARM_STORE=1 (off by default): with the RAM store the CPU lane reads its experts unbuffered, so the page cache
+        // this warm-up fills is never read - the same picks go into the store's slots instead (behind the demand reads, not waited for)
+        static const bool to_store = std::getenv("DS4_WARM_STORE") != nullptr && std::atoi(std::getenv("DS4_WARM_STORE")) != 0;
+        if (to_store && store) {
+            std::vector<std::pair<int, int>> ws;
+            for (const auto& x : w)
+                if (x.first < g.nl) ws.push_back(x);
+            const size_t leave = (size_t) (std::getenv("DS4_STORE_RESERVE") ? std::atoi(std::getenv("DS4_STORE_RESERVE")) : 192) + 64;
+            const size_t got = store->warm(ws, leave);
+            std::fprintf(stderr, "ds4: decode warm-up into the RAM store: %zu of the last rows' %zu experts asked for\n", got, ws.size());
+            return;
+        }
         warm_stop.store(false);
         warm_th = std::thread([this, w = std::move(w), budget = gb * 1e9] {
             const double t0 = now_ms();
@@ -17531,6 +17564,18 @@ const Stats& Model::stats() const {
         st.store_zc_visible = (int64_t) x.visible_count();
         st.store_slots = (int64_t) x.slots_allocated();
         st.store_slots_max = (int64_t) x.slots_max();
+        st.store_demand_bytes = x.stats().demand_bytes.load();
+    }
+    if (p_->drives) {   // (BM-S4a)
+        const DriveSet::Snap d = p_->drives->snap();
+        st.drives = d.n;
+        st.drive_t_s = d.t_s;
+        for (int i = 0; i < d.n && i < 8; ++i) {
+            st.drive_bytes[i] = d.bytes[i];
+            st.drive_reads[i] = d.reads[i];
+            st.drive_busy_us[i] = d.busy_us[i];
+            st.drive_fails[i] = d.fails[i];
+        }
     }
     return st;
 }

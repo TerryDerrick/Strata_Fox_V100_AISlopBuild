@@ -12,11 +12,13 @@
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -924,22 +926,474 @@ void test_sparse_attn_partial_tile_finite() {
     std::printf("  [PASS] sparse_attn partial-tile finiteness & accuracy (#11671)\n");
 }
 
+
+// ---- BM-V4b: the sm_70 MXFP4 set kernels (mx_set_tc70_kernel, DS4_MOE884) against mx_set_tc_kernel, byte for byte, and timed.
+// Random MXFP4 experts (scales 2^-13 .. 2^7: every weight a normal F16), experts of 8 rows (the light kernels'), 17, 40, 64, 100
+// and 129 rows (the tiles', partial and whole), gate/up with the clamped SwiGLU into F16 rows, then down into F32 rows.
+namespace moe884 {
+struct Set {
+    int n_exp = 0, n_embd = 4096, n_ff = 2048, total = 0, max_rows = 0;
+    size_t stride = 0, tr[3] = {0, 0, 0};
+    uint8_t* d_w = nullptr;
+    int* d_bounds = nullptr;
+    int* d_idx = nullptr;
+    float* d_x = nullptr;
+    uint16_t* d_h = nullptr;
+    float* d_y = nullptr;
+};
+void make(Set& S, const std::vector<int>& rows, uint32_t seed) {
+    S.n_exp = (int) rows.size();
+    const size_t gb = (size_t) S.n_ff * (S.n_embd / 32) * 17, db = (size_t) S.n_embd * (S.n_ff / 32) * 17;
+    S.tr[0] = 0;
+    S.tr[1] = gb;
+    S.tr[2] = 2 * gb;
+    S.stride = 2 * gb + db;
+    std::vector<uint8_t> w(S.stride * (size_t) S.n_exp);
+    std::mt19937 rng(seed);
+    for (size_t i = 0; i < w.size(); ++i) w[i] = (uint8_t) rng();
+    for (int e = 0; e < S.n_exp; ++e)   // the E8M0 scale bytes: 115 .. 135
+        for (int r = 0; r < 3; ++r) {
+            const size_t n = r < 2 ? gb / 17 : db / 17;
+            uint8_t* m = w.data() + (size_t) e * S.stride + S.tr[r];
+            for (size_t b = 0; b < n; ++b) m[b * 17] = (uint8_t) (115 + rng() % 21);
+        }
+    std::vector<int> bounds(1, 0);
+    for (int r : rows) bounds.push_back(bounds.back() + r);
+    S.total = bounds.back();
+    S.max_rows = *std::max_element(rows.begin(), rows.end());
+    std::vector<float> x((size_t) S.total * S.n_embd);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    for (float& v : x) v = nd(rng);
+    std::vector<int> idx((size_t) S.total);
+    for (int i = 0; i < S.total; ++i) idx[(size_t) i] = (i * 7919) % S.total;   // (a permutation: gate/up gather rows)
+    CK(cudaMalloc(&S.d_w, w.size()));
+    CK(cudaMemcpy(S.d_w, w.data(), w.size(), cudaMemcpyHostToDevice));
+    CK(cudaMalloc(&S.d_bounds, bounds.size() * sizeof(int)));
+    CK(cudaMemcpy(S.d_bounds, bounds.data(), bounds.size() * sizeof(int), cudaMemcpyHostToDevice));
+    CK(cudaMalloc(&S.d_idx, idx.size() * sizeof(int)));
+    CK(cudaMemcpy(S.d_idx, idx.data(), idx.size() * sizeof(int), cudaMemcpyHostToDevice));
+    CK(cudaMalloc(&S.d_x, x.size() * sizeof(float)));
+    CK(cudaMemcpy(S.d_x, x.data(), x.size() * sizeof(float), cudaMemcpyHostToDevice));
+    CK(cudaMalloc(&S.d_h, (size_t) S.total * S.n_ff * 2));
+    CK(cudaMalloc(&S.d_y, (size_t) S.total * S.n_embd * 4));
+}
+void drop(Set& S) {
+    cudaFree(S.d_w); cudaFree(S.d_bounds); cudaFree(S.d_idx); cudaFree(S.d_x); cudaFree(S.d_h); cudaFree(S.d_y);
+}
+strata::dsv41k::exl3::SetArgs args(const Set& S) {
+    strata::dsv41k::exl3::SetArgs a{};
+    a.wbase = S.d_w;
+    a.stride = S.stride;
+    a.lay.fmt = strata::ds4::gguf::kFmtMXFP4;
+    for (int r = 0; r < 3; ++r) a.lay.trellis[r] = S.tr[r];
+    a.n_exp = S.n_exp;
+    a.bounds = S.d_bounds;
+    a.row0 = 0;
+    a.max_rows = S.max_rows;
+    a.n_embd = S.n_embd;
+    a.n_ff = S.n_ff;
+    a.limit = 10.0f;
+    return a;
+}
+void gate_up(const Set& S) {
+    strata::ds4::gguf::set_gate_up(args(S), S.d_x, S.n_embd, S.d_idx, S.d_h, S.n_ff, 0);
+}
+void down(const Set& S) {
+    strata::ds4::gguf::set_down(args(S), S.d_h, S.n_ff, S.d_y, S.n_embd, 0);
+}
+}  // namespace moe884
+
+void test_moe884(bool bench) {
+    namespace gg = strata::ds4::gguf;
+    if (!gg::moe884_force(1)) {
+        gg::moe884_force(-1);
+        std::printf("  [SKIP] BM-V4b mx_set_tc70 parity: not a compute capability 7.0 device with sm_70 code\n");
+        return;
+    }
+    moe884::Set S;
+    moe884::make(S, {8, 17, 40, 64, 100, 129}, 1234u);
+    const size_t nh = (size_t) S.total * S.n_ff, ny = (size_t) S.total * S.n_embd;
+    std::vector<uint16_t> h_ref(nh), h_new(nh);
+    std::vector<float> y_ref(ny), y_new(ny);
+    gg::moe884_force(0);
+    CK(cudaMemset(S.d_h, 0xff, nh * 2));
+    moe884::gate_up(S);
+    CK(cudaDeviceSynchronize());
+    CK(cudaMemcpy(h_ref.data(), S.d_h, nh * 2, cudaMemcpyDeviceToHost));
+    CK(cudaMemset(S.d_y, 0xff, ny * 4));
+    moe884::down(S);   // (down over the reference h)
+    CK(cudaDeviceSynchronize());
+    CK(cudaMemcpy(y_ref.data(), S.d_y, ny * 4, cudaMemcpyDeviceToHost));
+    gg::moe884_force(1);
+    CK(cudaMemset(S.d_h, 0xff, nh * 2));
+    moe884::gate_up(S);
+    CK(cudaDeviceSynchronize());
+    CK(cudaMemcpy(h_new.data(), S.d_h, nh * 2, cudaMemcpyDeviceToHost));
+    CK(cudaMemcpy(S.d_h, h_ref.data(), nh * 2, cudaMemcpyHostToDevice));   // (down over the same h as the reference's)
+    CK(cudaMemset(S.d_y, 0xff, ny * 4));
+    moe884::down(S);
+    CK(cudaDeviceSynchronize());
+    CK(cudaMemcpy(y_new.data(), S.d_y, ny * 4, cudaMemcpyDeviceToHost));
+    size_t dh = 0, dy = 0;
+    for (size_t i = 0; i < nh; ++i) dh += h_ref[i] != h_new[i];
+    for (size_t i = 0; i < ny; ++i) dy += std::memcmp(&y_ref[i], &y_new[i], 4) != 0;
+    CHECK(dh == 0, "BM-V4b set_gate_up: %zu of %zu F16 outputs differ from mx_set_tc_kernel's", dh, nh);
+    CHECK(dy == 0, "BM-V4b set_down: %zu of %zu F32 outputs differ from mx_set_tc_kernel's", dy, ny);
+    if (dh == 0 && dy == 0)
+        std::printf("  [PASS] BM-V4b mx_set_tc70 (DS4_MOE884) = mx_set_tc_kernel byte for byte (gate/up %zu, down %zu values)\n", nh, ny);
+    moe884::drop(S);
+    if (bench) {   // a prompt chunk's sets: 48 experts of 17 .. 112 rows (the experts of 16 rows or fewer are the light kernels' either way)
+        std::vector<int> rows;
+        std::mt19937 rng(99);
+        for (int e = 0; e < 48; ++e) rows.push_back(17 + (int) (rng() % 96));
+        moe884::Set B;
+        moe884::make(B, rows, 4321u);
+        cudaEvent_t e0, e1;
+        CK(cudaEventCreate(&e0));
+        CK(cudaEventCreate(&e1));
+        double ms[2][2] = {};
+        for (int mode = 0; mode < 2; ++mode) {
+            gg::moe884_force(mode);
+            for (int w = 0; w < 3; ++w) { moe884::gate_up(B); moe884::down(B); }
+            for (int part = 0; part < 2; ++part) {
+                CK(cudaEventRecord(e0));
+                for (int it = 0; it < 20; ++it) part == 0 ? moe884::gate_up(B) : moe884::down(B);
+                CK(cudaEventRecord(e1));
+                CK(cudaEventSynchronize(e1));
+                float t = 0;
+                CK(cudaEventElapsedTime(&t, e0, e1));
+                ms[mode][part] = t / 20.0;
+            }
+        }
+        std::printf("  [BENCH BM-V4b] 48 experts, %d rows: gate/up %.3f -> %.3f ms (%.2fx), down %.3f -> %.3f ms (%.2fx)  (mx_set_tc -> mx_set_tc70)\n",
+                    B.total, ms[0][0], ms[1][0], ms[0][0] / ms[1][0], ms[0][1], ms[1][1], ms[0][1] / ms[1][1]);
+        cudaEventDestroy(e0);
+        cudaEventDestroy(e1);
+        moe884::drop(B);
+    }
+    gg::moe884_force(-1);
+}
+
+// ---- BM-V4a: the sm_70 WMMA prompt attention (sparse_attn_wmma70_kernel, DS4_ATTN_WMMA70) against the scalar packed kernel.
+// The chunked prompt's shape (AttnRows gen: a 128-row window, compress ratio 4, kcap selected packed rows) at 4K and 32K positions;
+// the tensor cores' sums are another order and the K / V operands F16, so the check is a tolerance: the largest error within
+// 5e-3 of the largest output (the FP16 path's ~1e-3), every output finite.  --bench times both.
+void test_attn70(bool bench) {
+    namespace sd = strata::ds4;
+    if (!sd::attn_wmma70_force(1)) {
+        sd::attn_wmma70_force(-1);
+        std::printf("  [SKIP] BM-V4a sparse_attn_wmma70 parity: not a compute capability 7.0 device with sm_70 code\n");
+        return;
+    }
+    test_sparse_attn_partial_tile_finite();   // (#11671's partial tiles, now through the WMMA kernel)
+    struct Shape {
+        long long p0;
+        int kcap;
+    };
+    const Shape shapes[] = {{4096, 1024}, {16384, 2048}, {32768, 4096}};
+    constexpr int H = 64, D = 512, T = 64, WIN = 128, R = 4;
+    std::mt19937 rng(5);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    for (const Shape& sh : shapes) {
+        const int n_rows = (int) (sh.p0 / R) + T;   // the compressed rows the selections index
+        const size_t crow = sd::kv_row_bytes(sd::kKvFp4, D);
+        std::vector<float> q((size_t) T * H * D), sink(H);
+        for (float& v : q) v = 0.08f * nd(rng);
+        for (float& v : sink) v = nd(rng);
+        std::vector<uint16_t> win((size_t) (WIN + T) * D);
+        for (uint16_t& v : win) {
+            const float f = 0.5f * nd(rng);
+            uint32_t u;
+            std::memcpy(&u, &f, 4);
+            v = (uint16_t) (u >> 16);
+        }
+        std::vector<uint8_t> ckv((size_t) n_rows * crow);
+        for (size_t r = 0; r < (size_t) n_rows; ++r) {
+            uint8_t* row = ckv.data() + r * crow;
+            for (int i = 0; i < 256; ++i) row[i] = (uint8_t) rng();
+            for (int i = 256; i < 288; ++i) row[i] = (uint8_t) (0x28 + rng() % 24);   // (E4M3 scales ~ 2^-4 .. 2^1)
+        }
+        std::vector<int> sel((size_t) T * sh.kcap);
+        for (int& v : sel) v = (int) (rng() % (unsigned) n_rows);
+        float *d_q, *d_sink, *d_out;
+        uint16_t* d_win;
+        uint8_t* d_ckv;
+        int* d_sel;
+        CK(cudaMalloc(&d_q, q.size() * 4));
+        CK(cudaMalloc(&d_sink, sink.size() * 4));
+        CK(cudaMalloc(&d_out, q.size() * 4));
+        CK(cudaMalloc(&d_win, win.size() * 2));
+        CK(cudaMalloc(&d_ckv, ckv.size()));
+        CK(cudaMalloc(&d_sel, sel.size() * 4));
+        CK(cudaMemcpy(d_q, q.data(), q.size() * 4, cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(d_sink, sink.data(), sink.size() * 4, cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(d_win, win.data(), win.size() * 2, cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(d_ckv, ckv.data(), ckv.size(), cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(d_sel, sel.data(), sel.size() * 4, cudaMemcpyHostToDevice));
+        sd::AttnRows ar{};
+        ar.gen = 1;
+        ar.p0 = sh.p0;
+        ar.t0 = 0;
+        ar.win = WIN;
+        ar.R = R;
+        ar.kcap = sh.kcap;
+        const float scale = 1.0f / std::sqrt((float) D);
+        std::vector<float> o_ref(q.size()), o_new(q.size());
+        auto run = [&](int mode) {
+            sd::attn_wmma70_force(mode);
+            sd::sparse_attn(d_q, d_win, d_ckv, d_sel, sh.kcap, ar, d_sink, H, D, T, scale, d_out, 0, sd::kKvFp4, 0, nullptr);
+        };
+        CK(cudaMemset(d_out, 0x7f, q.size() * 4));
+        run(0);
+        CK(cudaDeviceSynchronize());
+        CK(cudaMemcpy(o_ref.data(), d_out, q.size() * 4, cudaMemcpyDeviceToHost));
+        CK(cudaMemset(d_out, 0x7f, q.size() * 4));
+        run(1);
+        CK(cudaDeviceSynchronize());
+        CK(cudaMemcpy(o_new.data(), d_out, q.size() * 4, cudaMemcpyDeviceToHost));
+        double amax = 0, emax = 0, esum = 0;
+        size_t bad = 0;
+        for (size_t i = 0; i < q.size(); ++i) {
+            if (!std::isfinite(o_new[i])) { ++bad; continue; }
+            amax = std::max(amax, (double) std::fabs(o_ref[i]));
+            const double e = std::fabs((double) o_new[i] - (double) o_ref[i]);
+            emax = std::max(emax, e);
+            esum += e;
+        }
+        CHECK(bad == 0, "BM-V4a attn70 p0=%lld: %zu outputs not finite", sh.p0, bad);
+        CHECK(emax <= 5e-3 * amax, "BM-V4a attn70 p0=%lld: max error %.3e against max |out| %.3e", sh.p0, emax, amax);
+        std::printf("  [%s] BM-V4a sparse_attn_wmma70 vs packed (p0 %lld, %d selected + window): max err %.2e (%.2e of max |out|), mean %.2e\n",
+                    bad == 0 && emax <= 5e-3 * amax ? "PASS" : "FAIL", sh.p0, sh.kcap, emax, emax / std::max(1e-30, amax),
+                    esum / (double) q.size());
+        if (bench) {
+            cudaEvent_t e0, e1;
+            CK(cudaEventCreate(&e0));
+            CK(cudaEventCreate(&e1));
+            double ms[2];
+            for (int mode = 0; mode < 2; ++mode) {
+                for (int w = 0; w < 2; ++w) run(mode);
+                CK(cudaEventRecord(e0));
+                for (int it = 0; it < 10; ++it) run(mode);
+                CK(cudaEventRecord(e1));
+                CK(cudaEventSynchronize(e1));
+                float t = 0;
+                CK(cudaEventElapsedTime(&t, e0, e1));
+                ms[mode] = t / 10.0;
+            }
+            std::printf("  [BENCH BM-V4a] p0 %lld, %d queries x %d heads, %d keys each: packed %.3f ms -> wmma70 %.3f ms (%.2fx)\n", sh.p0, T, H,
+                        sh.kcap + WIN, ms[0], ms[1], ms[0] / ms[1]);
+            cudaEventDestroy(e0);
+            cudaEventDestroy(e1);
+        }
+        cudaFree(d_q); cudaFree(d_sink); cudaFree(d_out); cudaFree(d_win); cudaFree(d_ckv); cudaFree(d_sel);
+    }
+    sd::attn_wmma70_force(-1);
+}
+
+// ---- BM-R23: route / route_publish with the picks by one warp (DS4_ROUTE_WARP) against the block version, byte for byte: 10000
+// tokens of random logits at n = 256, 384 and 1024 with ties (values on a coarse grid), +-inf, NaNs and all-NaN rows (the fallback).
+void test_route_warp() {
+    namespace sd = strata::ds4;
+    const int ns[3] = {256, 384, 1024};
+    std::mt19937 rng(11);
+    std::normal_distribution<float> nd(0.0f, 2.0f);
+    bool all_ok = true;
+    for (int n : ns) {
+        constexpr int T = 10000, K = 6;
+        std::vector<float> lg((size_t) T * 1024), bias(1024);
+        for (float& b : bias) b = 0.25f * std::round(4.0f * nd(rng)) * 0.1f;
+        for (int t = 0; t < T; ++t) {
+            float* r = lg.data() + (size_t) t * 1024;
+            const int kind = t % 50;
+            for (int i = 0; i < 1024; ++i) {
+                float v = std::round(nd(rng) * 4.0f) / 4.0f;   // (a coarse grid: many ties)
+                if (kind == 1 && i % 7 == 0) v = std::numeric_limits<float>::quiet_NaN();
+                if (kind == 2 && i % 11 == 0) v = std::numeric_limits<float>::infinity();
+                if (kind == 3 && i % 13 == 0) v = -std::numeric_limits<float>::infinity();
+                if (kind == 4) v = std::numeric_limits<float>::quiet_NaN();   // (every gate input non-finite: the fallback picks)
+                if (kind == 5 && i < n - 3) v = std::numeric_limits<float>::quiet_NaN();   // (fewer finite than k)
+                r[i] = v;
+            }
+        }
+        std::vector<unsigned long long> vram(1024);
+        for (auto& v : vram) v = (rng() & 1) ? 0ull : 0x1000ull + (rng() & 0xffff);
+        float *d_lg, *d_bias, *d_w, *d_x;
+        int* d_idx;
+        unsigned long long *d_vram, *d_plan;
+        CK(cudaMalloc(&d_lg, lg.size() * 4));
+        CK(cudaMalloc(&d_bias, 1024 * 4));
+        CK(cudaMalloc(&d_w, (size_t) T * sd::kPicks * 4));
+        CK(cudaMalloc(&d_idx, (size_t) T * sd::kPicks * 4));
+        CK(cudaMalloc(&d_vram, 1024 * 8));
+        CK(cudaMalloc(&d_plan, (size_t) T * sd::kPicks * 8));
+        CK(cudaMalloc(&d_x, 64 * 4));
+        CK(cudaMemcpy(d_lg, lg.data(), lg.size() * 4, cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(d_bias, bias.data(), 1024 * 4, cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(d_vram, vram.data(), 1024 * 8, cudaMemcpyHostToDevice));
+        const size_t np = (size_t) T * sd::kPicks;
+        std::vector<int> i0(np), i1(np);
+        std::vector<float> w0(np), w1(np);
+        std::vector<unsigned long long> p0(np), p1(np);
+        for (int which = 0; which < 2; ++which) {   // route, then route_publish
+            for (int mode = 0; mode < 2; ++mode) {
+                sd::route_warp_force(mode);
+                CK(cudaMemset(d_idx, 0xff, np * 4));
+                CK(cudaMemset(d_w, 0xff, np * 4));
+                CK(cudaMemset(d_plan, 0xff, np * 8));
+                if (which == 0) sd::route(d_lg, d_bias, n, K, T, 2.5f, d_idx, d_w, 0);
+                else sd::route_publish(d_lg, d_bias, n, K, T, 2.5f, d_vram, d_x, 64, d_idx, d_w, d_plan, nullptr, 0, 0);
+                CK(cudaDeviceSynchronize());
+                CK(cudaMemcpy(mode ? i1.data() : i0.data(), d_idx, np * 4, cudaMemcpyDeviceToHost));
+                CK(cudaMemcpy(mode ? w1.data() : w0.data(), d_w, np * 4, cudaMemcpyDeviceToHost));
+                CK(cudaMemcpy(mode ? p1.data() : p0.data(), d_plan, np * 8, cudaMemcpyDeviceToHost));
+            }
+            const bool same = std::memcmp(i0.data(), i1.data(), np * 4) == 0 && std::memcmp(w0.data(), w1.data(), np * 4) == 0 &&
+                              (which == 0 || std::memcmp(p0.data(), p1.data(), np * 8) == 0);
+            CHECK(same, "BM-R23 %s n=%d: the warp picks differ from the block picks", which ? "route_publish" : "route", n);
+            all_ok = all_ok && same;
+        }
+        cudaFree(d_lg); cudaFree(d_bias); cudaFree(d_w); cudaFree(d_idx); cudaFree(d_vram); cudaFree(d_plan); cudaFree(d_x);
+    }
+    sd::route_warp_force(-1);
+    if (all_ok) std::printf("  [PASS] BM-R23 route / route_publish warp picks = block picks byte for byte (3 x 10000 tokens, ties, inf, NaN)\n");
+}
+
+// ---- BM-R20: the decode's attention kernel (sparse_attn_kernel<true, 8> at one query, <true, 0> at a few) with the lean variant
+// (DS4_ATTN_LEAN) against the original, byte for byte, at 4K and 32K positions (the selected rows 512 / 2048 / 8192 deep), and timed.
+void test_attn_lean(bool bench) {
+    namespace sd = strata::ds4;
+    constexpr int H = 64, D = 512, WIN = 128;
+    std::mt19937 rng(21);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    const int kcaps[3] = {512, 2048, 8192};
+    bool all_ok = true;
+    for (int kcap : kcaps) {
+        for (int T : {1, 4}) {
+            const int n_rows = kcap * 4;
+            const size_t crow = sd::kv_row_bytes(sd::kKvFp4, D);
+            std::vector<float> q((size_t) T * H * D), sink(H);
+            for (float& v : q) v = 0.08f * nd(rng);
+            for (float& v : sink) v = nd(rng);
+            std::vector<uint16_t> win((size_t) (WIN + T) * D);
+            for (uint16_t& v : win) {
+                const float f = 0.5f * nd(rng);
+                uint32_t u;
+                std::memcpy(&u, &f, 4);
+                v = (uint16_t) (u >> 16);
+            }
+            std::vector<uint8_t> ckv((size_t) n_rows * crow);
+            for (size_t r = 0; r < (size_t) n_rows; ++r) {
+                uint8_t* row = ckv.data() + r * crow;
+                for (int i = 0; i < 256; ++i) row[i] = (uint8_t) rng();
+                for (int i = 256; i < 288; ++i) row[i] = (uint8_t) (0x28 + rng() % 24);
+            }
+            std::vector<int> sel((size_t) T * kcap);
+            for (int& v : sel) v = (int) (rng() % (unsigned) n_rows);
+            sd::AttnRows ar{};
+            for (int t = 0; t < T; ++t) {
+                ar.win0[t] = t + 1;
+                ar.nwin[t] = WIN;
+                ar.nsel[t] = kcap - 37 * t;   // (a partial last tile, different per query)
+            }
+            float *d_q, *d_sink, *d_out;
+            uint16_t *d_win, *d_rows;
+            uint8_t* d_ckv;
+            int* d_sel;
+            CK(cudaMalloc(&d_q, q.size() * 4));
+            CK(cudaMalloc(&d_sink, H * 4));
+            CK(cudaMalloc(&d_out, q.size() * 4));
+            CK(cudaMalloc(&d_win, win.size() * 2));
+            CK(cudaMalloc(&d_ckv, ckv.size()));
+            CK(cudaMalloc(&d_sel, sel.size() * 4));
+            CK(cudaMalloc(&d_rows, (size_t) T * kcap * D * 2));
+            CK(cudaMemcpy(d_q, q.data(), q.size() * 4, cudaMemcpyHostToDevice));
+            CK(cudaMemcpy(d_sink, sink.data(), H * 4, cudaMemcpyHostToDevice));
+            CK(cudaMemcpy(d_win, win.data(), win.size() * 2, cudaMemcpyHostToDevice));
+            CK(cudaMemcpy(d_ckv, ckv.data(), ckv.size(), cudaMemcpyHostToDevice));
+            CK(cudaMemcpy(d_sel, sel.data(), sel.size() * 4, cudaMemcpyHostToDevice));
+            sd::AttnScratch scr;
+            scr.rows = d_rows;
+            scr.max_t = T;
+            scr.cap = kcap;
+            const float scale = 1.0f / std::sqrt((float) D);
+            auto run = [&](int mode) {
+                sd::attn_lean_force(mode);
+                sd::sparse_attn(d_q, d_win, d_ckv, d_sel, kcap, ar, d_sink, H, D, T, scale, d_out, 0, sd::kKvFp4, -1, &scr);
+            };
+            std::vector<float> o0(q.size()), o1(q.size());
+            for (int mode = 0; mode < 2; ++mode) {
+                CK(cudaMemset(d_out, 0x7f, q.size() * 4));
+                run(mode);
+                CK(cudaDeviceSynchronize());
+                CK(cudaMemcpy(mode ? o1.data() : o0.data(), d_out, q.size() * 4, cudaMemcpyDeviceToHost));
+            }
+            const bool same = std::memcmp(o0.data(), o1.data(), q.size() * 4) == 0;
+            CHECK(same, "BM-R20 sparse_attn lean T=%d kcap=%d: outputs differ from sparse_attn_kernel's", T, kcap);
+            all_ok = all_ok && same;
+            if (bench) {
+                cudaEvent_t e0, e1;
+                CK(cudaEventCreate(&e0));
+                CK(cudaEventCreate(&e1));
+                double ms[2];
+                for (int mode = 0; mode < 2; ++mode) {
+                    for (int w = 0; w < 3; ++w) run(mode);
+                    CK(cudaEventRecord(e0));
+                    for (int it = 0; it < 50; ++it) run(mode);
+                    CK(cudaEventRecord(e1));
+                    CK(cudaEventSynchronize(e1));
+                    float tm = 0;
+                    CK(cudaEventElapsedTime(&tm, e0, e1));
+                    ms[mode] = tm / 50.0;
+                }
+                std::printf("  [BENCH BM-R20] T=%d, %d selected + %d window rows, %d heads: %.4f -> %.4f ms (%.2fx) (unpack + attention)\n", T, kcap,
+                            WIN, H, ms[0], ms[1], ms[0] / ms[1]);
+                cudaEventDestroy(e0);
+                cudaEventDestroy(e1);
+            }
+            cudaFree(d_q); cudaFree(d_sink); cudaFree(d_out); cudaFree(d_win); cudaFree(d_ckv); cudaFree(d_sel); cudaFree(d_rows);
+        }
+    }
+    sd::attn_lean_force(-1);
+    if (all_ok) std::printf("  [PASS] BM-R20 lean decode attention = sparse_attn_kernel byte for byte (T 1 / 4, 512 .. 8192 rows)\n");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    bool do_bench = false;
-    for (int i = 1; i < argc; ++i)
+    bool do_bench = false, only_moe = false, only_attn = false, only_route = false, only_lean = false;
+    for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--bench") == 0) do_bench = true;
+        if (std::strcmp(argv[i], "--moe884") == 0) only_moe = true;
+        if (std::strcmp(argv[i], "--attn70") == 0) only_attn = true;
+        if (std::strcmp(argv[i], "--route") == 0) only_route = true;
+        if (std::strcmp(argv[i], "--attn-lean") == 0) only_lean = true;
+    }
     int ndev = 0;
     if (cudaGetDeviceCount(&ndev) != cudaSuccess || ndev <= 0) {
         std::printf("SKIPPED: no CUDA device found\n");
         return 77;
+    }
+    if (only_moe || only_attn || only_route || only_lean) {   // (BM-V4a / V4b / R20 / R23: parity, --bench their timings)
+        if (only_moe) test_moe884(do_bench);
+        if (only_attn) test_attn70(do_bench);
+        if (only_route) test_route_warp();
+        if (only_lean) test_attn_lean(do_bench);
+        if (g_failures > 0) {
+            std::fprintf(stderr, "FAILED: %d failure(s)\n", g_failures);
+            return 1;
+        }
+        std::printf("ALL ds4_q10_cuda_test sm_70 CHECKS PASSED!\n");
+        return 0;
     }
     std::printf("Running strata-dsv41 GPU Q1_0 + Q5_K + WMMA + 3-format Engram tests...\n");
     test_cuda_q10();
     test_cuda_engram_3formats();
     test_cuda_q5k_and_wmma();
     test_sparse_attn_partial_tile_finite();
+    test_moe884(false);   // (BM-V4b / BM-V4a: SKIP off a V100)
+    test_attn70(false);
+    test_route_warp();
+    test_attn_lean(false);
     if (g_failures > 0) {
         std::fprintf(stderr, "FAILED: %d failure(s)\n", g_failures);
         return 1;
