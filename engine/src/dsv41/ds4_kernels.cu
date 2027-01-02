@@ -607,6 +607,44 @@ __device__ __forceinline__ int route_fallback_pick(const int* pick, int r, int n
     }
     return ix < n ? ix : 0;
 }
+// BM-R23 (DS4_ROUTE_WARP=1, off by default): the k picks by warp 0 alone - its lanes hold bs[lane + 32 j] (j < 32, n <= 1024) in
+// registers and each pick is a register scan then one butterfly, no block barrier and no serial scan by thread 0 (the 512-thread
+// kernel: 2 barriers and a 16-warp scan a pick).  The same picks, bit for bit: every level compares (value, index) as route_kernel
+// does - a greater value, or an equal one at a lower index - which is a lexicographic max over the non-NaN values whatever the
+// tree (a NaN never wins a compare, as in the block version; lanes past n hold a NaN); a taken pick is set to -FLT_MAX in the lane's
+// register exactly as bs[ix] = -FLT_MAX was (so the all-NaN case re-picks and falls back the same way); pick[] is written by lane 0.
+__device__ __forceinline__ void route_pick_warp(const float* bs, int n, int k, int* pick) {
+    const int lane = threadIdx.x & 31;
+    float v[32];
+#pragma unroll
+    for (int j = 0; j < 32; ++j) {
+        const int i = lane + 32 * j;
+        v[j] = i < n ? bs[i] : __int_as_float(0x7fc00000);
+    }
+    for (int r = 0; r < k; ++r) {
+        float best = -FLT_MAX;
+        int bix = 0x7fffffff;
+#pragma unroll
+        for (int j = 0; j < 32; ++j) {
+            const int i = lane + 32 * j;
+            if (v[j] > best || (v[j] == best && i < bix)) best = v[j], bix = i;
+        }
+        for (int o = 16; o > 0; o >>= 1) {
+            const float ov = __shfl_xor_sync(0xffffffffu, best, o);
+            const int oi = __shfl_xor_sync(0xffffffffu, bix, o);
+            if (ov > best || (ov == best && oi < bix)) best = ov, bix = oi;
+        }
+        int ix = bix;
+        if (ix >= n) ix = route_fallback_pick(pick, r, n);   // (lane 0 writes pick[]: every lane reads the same pick[0 .. r) here)
+        __syncwarp();
+        if (lane == 0) pick[r] = ix;
+#pragma unroll
+        for (int j = 0; j < 32; ++j)
+            if (lane + 32 * j == ix) v[j] = -FLT_MAX;
+        __syncwarp();
+    }
+}
+template <bool kWarp>
 __global__ void __launch_bounds__(512) route_kernel(const float* __restrict__ logits, const float* __restrict__ bias,
                                                     int n, int k, float route_scale, int* idx, float* w,
                                                     const float* __restrict__ bias_vl, const VlBits vl) {
@@ -625,6 +663,9 @@ __global__ void __launch_bounds__(512) route_kernel(const float* __restrict__ lo
     }
     __syncthreads();
     const int lane = threadIdx.x & 31, wp = threadIdx.x >> 5;
+    if (kWarp) {   // (BM-R23: thread 0 below is lane 0 of warp 0, the writer of pick[])
+        if (wp == 0) route_pick_warp(bs, n, k, pick);
+    } else
     for (int r = 0; r < k; ++r) {
         float best = -FLT_MAX;
         int bix = 0x7fffffff;
@@ -920,7 +961,13 @@ constexpr int kAttTile = 64;
 // kContig: query t's selected rows are ckv's rows t * sel_stride .. (the scratch of rows decoded once a query) - read
 // without sel, a warp's rows of a tile loaded kPre at a time before their dots (0: as the BF16 kernel); the
 // arithmetic the same
-template <bool kContig, int kPre = 0>
+// kLean (BM-R20, DS4_ATTN_LEAN=1; kContig only): the same arithmetic with less waiting - the lane's 16 query values held in registers
+// for the whole block instead of read from shared memory for every row (16 floats at a 64-byte stride a lane: bank conflicts on each
+// load, for values that never change), each row's address worked out where it is read (no pointer table, so no barrier for it), and
+// the scores double-buffered by tile parity so the tile's closing barrier goes: the next tile's dots write the other buffer while a
+// slower warp may still read this one's weighted sums (they meet again at the next tile's first barrier, after the dots).  Two
+// barriers a tile instead of four; every value is computed by the same thread, the same operations in the same order: the same bits.
+template <bool kContig, int kPre = 0, bool kLean = false>
 __global__ void __launch_bounds__(kThreads) sparse_attn_kernel(const float* __restrict__ q,
                                                                const uint16_t* __restrict__ win,
                                                                const uint16_t* __restrict__ ckv,
@@ -941,9 +988,10 @@ __global__ void __launch_bounds__(kThreads) sparse_attn_kernel(const float* __re
     }
     const uint16_t* wbase = win + (size_t) w0 * d;
     const int* sl = sel + (size_t) t * sel_stride;
+    static_assert(!kLean || kContig, "kLean: the contiguous rows only");
     __shared__ float qs[512];
-    __shared__ float sc[kAttTile];
-    __shared__ const uint16_t* rows[kAttTile];
+    __shared__ float sc_buf[kLean ? 2 * kAttTile : kAttTile];
+    __shared__ const uint16_t* rows_tab[kLean ? 1 : kAttTile];
     __shared__ float m_run_s, tile_scale_s, den_s;
     for (int i = threadIdx.x; i < d; i += blockDim.x) qs[i] = q[((size_t) t * heads + h) * d + i];
     if (threadIdx.x == 0) {
@@ -952,16 +1000,33 @@ __global__ void __launch_bounds__(kThreads) sparse_attn_kernel(const float* __re
     }
     __syncthreads();
     const int lane = threadIdx.x & 31, wp = threadIdx.x >> 5;
+    float qr[kLean ? 16 : 1];   // (kLean: the lane's 16 query values, the same floats qs holds)
+    if constexpr (kLean) {
+#pragma unroll
+        for (int x = 0; x < 16; ++x) qr[x] = qs[lane * 16 + x];
+    }
     float o0 = 0.0f, o1 = 0.0f;
     const int total = n_win + n_sel;
     for (int t0 = 0; t0 < total; t0 += kAttTile) {
         const int nt = min(kAttTile, total - t0);
-        if (threadIdx.x < nt) {
-            const int j = t0 + threadIdx.x;
-            rows[threadIdx.x] = j < n_win ? wbase + (size_t) j * d
-                                          : ckv + (kContig ? (size_t) t * sel_stride + (j - n_win) : (size_t) sl[j - n_win]) * d;
+        float* sc = kLean ? sc_buf + ((t0 / kAttTile) & 1) * kAttTile : sc_buf;
+        // row jj of the tile (kLean: its address from the row number; else the table the block fills below)
+        const auto rows = [&](int jj) -> const uint16_t* {
+            if constexpr (kLean) {
+                const int j = t0 + jj;
+                return j < n_win ? wbase + (size_t) j * d : ckv + ((size_t) t * sel_stride + (j - n_win)) * d;
+            } else {
+                return rows_tab[jj];
+            }
+        };
+        if constexpr (!kLean) {
+            if (threadIdx.x < nt) {
+                const int j = t0 + threadIdx.x;
+                rows_tab[threadIdx.x] = j < n_win ? wbase + (size_t) j * d
+                                                  : ckv + (kContig ? (size_t) t * sel_stride + (j - n_win) : (size_t) sl[j - n_win]) * d;
+            }
+            __syncthreads();
         }
-        __syncthreads();
         if (kContig && kPre > 0) {   // the warp's rows of the tile (wp, wp + 8, ..), kPre loads at a time, then dots
 #pragma unroll
             for (int k0 = 0; k0 < kAttTile / 8; k0 += (kPre > 0 ? kPre : 1)) {
@@ -970,8 +1035,8 @@ __global__ void __launch_bounds__(kThreads) sparse_attn_kernel(const float* __re
                 for (int k = 0; k < kPre; ++k) {
                     const int jj = wp + 8 * (k0 + k);
                     if (jj < nt) {
-                        ra[k] = *(const uint4*) (rows[jj] + lane * 16);
-                        rb[k] = *(const uint4*) (rows[jj] + lane * 16 + 8);
+                        ra[k] = *(const uint4*) (rows(jj) + lane * 16);
+                        rb[k] = *(const uint4*) (rows(jj) + lane * 16 + 8);
                     }
                 }
 #pragma unroll
@@ -982,9 +1047,9 @@ __global__ void __launch_bounds__(kThreads) sparse_attn_kernel(const float* __re
                         const uint16_t* pb = (const uint16_t*) &rb[k];
                         float s = 0.0f;
 #pragma unroll
-                        for (int x = 0; x < 8; ++x) s += qs[lane * 16 + x] * bf16f(pa[x]);
+                        for (int x = 0; x < 8; ++x) s += (kLean ? qr[x] : qs[lane * 16 + x]) * bf16f(pa[x]);
 #pragma unroll
-                        for (int x = 0; x < 8; ++x) s += qs[lane * 16 + 8 + x] * bf16f(pb[x]);
+                        for (int x = 0; x < 8; ++x) s += (kLean ? qr[8 + x] : qs[lane * 16 + 8 + x]) * bf16f(pb[x]);
                         s = warp_sum(s);
                         if (lane == 0) sc[jj] = s * scale;
                     }
@@ -992,16 +1057,16 @@ __global__ void __launch_bounds__(kThreads) sparse_attn_kernel(const float* __re
             }
         } else
             for (int jj = wp; jj < nt; jj += kThreads / 32) {
-                const uint16_t* rr = rows[jj];
+                const uint16_t* rr = rows(jj);
                 const uint4 a = *(const uint4*) (rr + lane * 16);
                 const uint4 b = *(const uint4*) (rr + lane * 16 + 8);
                 const uint16_t* pa = (const uint16_t*) &a;
                 const uint16_t* pb = (const uint16_t*) &b;
                 float s = 0.0f;
 #pragma unroll
-                for (int x = 0; x < 8; ++x) s += qs[lane * 16 + x] * bf16f(pa[x]);
+                for (int x = 0; x < 8; ++x) s += (kLean ? qr[x] : qs[lane * 16 + x]) * bf16f(pa[x]);
 #pragma unroll
-                for (int x = 0; x < 8; ++x) s += qs[lane * 16 + 8 + x] * bf16f(pb[x]);
+                for (int x = 0; x < 8; ++x) s += (kLean ? qr[8 + x] : qs[lane * 16 + 8 + x]) * bf16f(pb[x]);
                 s = warp_sum(s);
                 if (lane == 0) sc[jj] = s * scale;
             }
@@ -1034,17 +1099,17 @@ __global__ void __launch_bounds__(kThreads) sparse_attn_kernel(const float* __re
         if (kContig && kPre > 0) {   // (eight rows' loads at once)
 #pragma unroll 8
             for (int j = 0; j < nt; ++j) {
-                const uint32_t pr = *(const uint32_t*) (rows[j] + c);
+                const uint32_t pr = *(const uint32_t*) (rows(j) + c);
                 o0 += sc[j] * bf16f((uint16_t) (pr & 0xffffu));
                 o1 += sc[j] * bf16f((uint16_t) (pr >> 16));
             }
         } else
             for (int j = 0; j < nt; ++j) {
-                const uint32_t pr = *(const uint32_t*) (rows[j] + c);
+                const uint32_t pr = *(const uint32_t*) (rows(j) + c);
                 o0 += sc[j] * bf16f((uint16_t) (pr & 0xffffu));
                 o1 += sc[j] * bf16f((uint16_t) (pr >> 16));
             }
-        __syncthreads();
+        if constexpr (!kLean) __syncthreads();   // (kLean: the next tile's scores go to the other buffer)
     }
     const float den = den_s + expf(sink[h] - m_run_s);
     const int c = threadIdx.x * 2;
@@ -2010,6 +2075,7 @@ __global__ void combine_kernel(const float* __restrict__ ed, const float* __rest
     out[(size_t) t * dim + e] = a;
 }
 
+template <bool kWarp>
 __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restrict__ logits,
                                                             const float* __restrict__ bias, int n, int k,
                                                             float route_scale, const unsigned long long* __restrict__ vram,
@@ -2032,6 +2098,9 @@ __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restr
     }
     __syncthreads();
     const int lane = threadIdx.x & 31, wp = threadIdx.x >> 5;
+    if (kWarp) {   // (BM-R23: thread 0 below is lane 0 of warp 0, the writer of pick[])
+        if (wp == 0) route_pick_warp(bs, n, k, pick);
+    } else
     for (int r = 0; r < k; ++r) {
         float best = -FLT_MAX;
         int bix = 0x7fffffff;
@@ -2642,6 +2711,17 @@ bool attn_wmma70_enabled() {
     return c == 2;
 }
 #endif
+// BM-R23 DS4_ROUTE_WARP=1 / BM-R20 DS4_ATTN_LEAN=1 (both off by default; both the same bits as the kernels they replace - the owner
+// flips them after the box's byte comparisons): g_*_force is the test programs' override (-1 the variable, 0 off, 1 on)
+int g_route_warp_force = -1, g_attn_lean_force = -1;
+bool route_warp_on(int n) {
+    static const bool env = std::getenv("DS4_ROUTE_WARP") != nullptr && std::atoi(std::getenv("DS4_ROUTE_WARP")) != 0;
+    return n <= 1024 && (g_route_warp_force < 0 ? env : g_route_warp_force != 0);
+}
+bool attn_lean_on() {
+    static const bool env = std::getenv("DS4_ATTN_LEAN") != nullptr && std::atoi(std::getenv("DS4_ATTN_LEAN")) != 0;
+    return g_attn_lean_force < 0 ? env : g_attn_lean_force != 0;
+}
 attnsplit::AttnSplitScratch split_scratch(cudaStream_t s, int heads) {
     static std::mutex mu;
     static std::map<std::pair<int, cudaStream_t>, attnsplit::AttnSplitScratch> m;
@@ -2678,8 +2758,12 @@ void route_publish(const float* logits, const float* bias, int n, int k, int T, 
         return;
     }
 #endif
-    strata_ds4_launch(route_publish_kernel, T, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
-                                           vl != 0 ? bias_vl : nullptr, vl);
+    if (route_warp_on(n))
+        strata_ds4_launch(route_publish_kernel<true>, T, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
+                          vl != 0 ? bias_vl : nullptr, vl);
+    else
+        strata_ds4_launch(route_publish_kernel<false>, T, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
+                          vl != 0 ? bias_vl : nullptr, vl);
     if (req != nullptr) strata_ds4_launch(publish_kernel, 1, 1, 0, s, req, T, seq, na0, na1);
 }
 void route_ahead(const float* logits, const float* bias, int n, int m, int T, Req* req, int off, cudaStream_t s) {
@@ -2925,8 +3009,12 @@ void route(const float* logits, const float* bias, int n, int k, int T, float ro
     // route_kernel on the Metal dispatch; the launch below is the fallback
     if (strata::dsv41::metal_host::route(logits, bias, n, k, T, route_scale, idx, w, bias_vl, vl)) return;
 #endif
-    strata_ds4_launch(route_kernel, T, 512, 0, s, logits, bias, n, k, route_scale, idx, w, vl != nullptr ? bias_vl : nullptr,
-                                   vl != nullptr ? *vl : none);
+    if (route_warp_on(n))
+        strata_ds4_launch(route_kernel<true>, T, 512, 0, s, logits, bias, n, k, route_scale, idx, w, vl != nullptr ? bias_vl : nullptr,
+                          vl != nullptr ? *vl : none);
+    else
+        strata_ds4_launch(route_kernel<false>, T, 512, 0, s, logits, bias, n, k, route_scale, idx, w, vl != nullptr ? bias_vl : nullptr,
+                          vl != nullptr ? *vl : none);
 }
 
 void swiglu(const float* g, const float* u, int n, float lim, float* h, cudaStream_t s) {
@@ -3063,9 +3151,15 @@ void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int
         strata_ds4_launch(unpack_sel_kernel, dim3(cdiv(sel_stride, kStage), T), kThreads, 0, s, (const uint8_t*) ckv, sel, sel_stride, a,
                                                                                scr->cap, scr->rows);
 #if !defined(STRATA_USE_HIP)
-        if (T == 1)   // (V100: the loads ahead pay for the decode's kernel at one query, not at more)
+        if (T == 1 && attn_lean_on())   // (BM-R20: the same bits, fewer barriers)
+            strata_ds4_launch(sparse_attn_kernel<true, 8, true>, dim3(heads, T), kThreads, 0, s, q, win, scr->rows, nullptr, scr->cap, a,
+                              sink, heads, d, scale, out);
+        else if (T == 1)   // (V100: the loads ahead pay for the decode's kernel at one query, not at more)
             strata_ds4_launch(sparse_attn_kernel<true, 8>, dim3(heads, T), kThreads, 0, s, q, win, scr->rows, nullptr, scr->cap, a, sink,
                                                                              heads, d, scale, out);
+        else if (attn_lean_on())
+            strata_ds4_launch(sparse_attn_kernel<true, 0, true>, dim3(heads, T), kThreads, 0, s, q, win, scr->rows, nullptr, scr->cap, a,
+                              sink, heads, d, scale, out);
         else
 #endif
             strata_ds4_launch(sparse_attn_kernel<true, 0>, dim3(heads, T), kThreads, 0, s, q, win, scr->rows, nullptr, scr->cap, a, sink,
@@ -3106,6 +3200,8 @@ void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int
     else strata_ds4_launch(sparse_attn_packed_kernel<1>, grid, kThreads, 0, s, q, win, c, sel, sel_stride, a, sink, heads, scale, out);
 }
 
+void route_warp_force(int mode) { g_route_warp_force = mode; }
+void attn_lean_force(int mode) { g_attn_lean_force = mode; }
 bool attn_wmma70_force(int mode) {
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
     g_attn70_force = mode;

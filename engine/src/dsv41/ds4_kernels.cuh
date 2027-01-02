@@ -168,6 +168,10 @@ void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int
 /// (tests, BM-V4a) the sm_70 WMMA prompt attention: -1 the DS4_ATTN_WMMA70 rule, 0 off, 1 on where the device and build have it;
 /// returns whether that mode can run here (mode 1 on anything but a 7.0 device with sm_70 code: false)
 bool attn_wmma70_force(int mode);
+/// (tests) BM-R23 the routing's picks by one warp (DS4_ROUTE_WARP), BM-R20 the lean decode attention (DS4_ATTN_LEAN): -1 the variable,
+/// 0 off, 1 on (both give the original kernels' bits)
+void route_warp_force(int mode);
+void attn_lean_force(int mode);
 /// The window buffer: ext[r] = ring[(p0 - n + r) % n] for the n rows before p0 (zeros before position 0); afterwards
 /// ring[(p0 + t) % n] = ext[n + t] for t < T.  The ring's rows kKvFp8 (each group of 32 at the smallest power-of-two
 /// scale its BF16 values fit under: exact for values on the FP8 grid, the window's), the window buffer's BF16 (p0 = n:
