@@ -14,13 +14,15 @@
   -DryRun prints the launch command and runs run_bm.ps1 -DryRun -Unattended in this window (nothing is launched).
 
 .EXAMPLE
-  powershell -NoProfile -File tools\fork\v100_bm\start_bm.ps1 -Run A,B,C
+  powershell -NoProfile -File tools\fork\v100_bm\start_bm.ps1 -Run A,B,C,D
+.EXAMPLE
+  powershell -NoProfile -File tools\fork\v100_bm\start_bm.ps1 -Run D          # batch 2 only
 .EXAMPLE
   powershell -NoProfile -File tools\fork\v100_bm\start_bm.ps1 -Run A,C -Phase all -DryRun -Models tools\fork\v100_bm\models.example.psd1
 #>
 [CmdletBinding()]
 param(
-    [string[]]$Run = @('A', 'B', 'C'),
+    [string[]]$Run = @('A', 'B', 'C', 'D'),
     [string[]]$Phase = @('all'),
     [string]$Models = '',
     [string]$Out = '',

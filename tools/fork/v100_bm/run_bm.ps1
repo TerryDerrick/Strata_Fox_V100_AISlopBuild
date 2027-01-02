@@ -1,9 +1,10 @@
 ﻿<#
 .SYNOPSIS
-  Unattended test runner for the V100 BigModels runs A, B and C (docs/v100-bigmodels/*.md).
+  Unattended test runner for the V100 BigModels runs A, B, C and D (docs/v100-bigmodels/*.md).
 
 .DESCRIPTION
-  Every command comes from the six area guides and README.md in docs/v100-bigmodels. The step table below is data:
+  Every command comes from the six area guides, the three batch-2 guides (Run D: batch2-core.md, batch2-ling32.md,
+  batch2-dsv41-ncx.md, plus EXTERNAL_COMPARISON.md "Start here" item 10) and README.md in docs/v100-bigmodels. The step table below is data:
   one entry per step, with its run, area, phase, needs, env, commands, output file, pass rule and memory needs.
 
   Flow (every mode):
@@ -21,7 +22,9 @@
   -LockClocks takes on/off (a [switch] cannot be turned off through powershell -File on 5.1).
 
 .EXAMPLE
-  powershell -NoProfile -File tools\fork\v100_bm\run_bm.ps1 -Run A,B,C -Phase all -DryRun -Models tools\fork\v100_bm\models.example.psd1
+  powershell -NoProfile -File tools\fork\v100_bm\run_bm.ps1 -Run A,B,C,D -Phase all -DryRun -Models tools\fork\v100_bm\models.example.psd1
+.EXAMPLE
+  powershell -NoProfile -File tools\fork\v100_bm\run_bm.ps1 -Run D -Phase all -DryRun -Models tools\fork\v100_bm\models.example.psd1   # batch 2 only
 .EXAMPLE
   powershell -NoProfile -File tools\fork\v100_bm\run_bm.ps1 -SharedOnly
 .EXAMPLE
@@ -29,7 +32,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string[]]$Run = @('A', 'B', 'C'),
+    [string[]]$Run = @('A', 'B', 'C', 'D'),
     [string[]]$Phase = @('all'),
     [string]$Models = '',
     [string]$Out = '',
@@ -71,7 +74,7 @@ $Only = @(Split-List $Only)
 $Skip = @(Split-List $Skip)
 if ($Phase -contains 'all') { $Phase = @('build', 'correct', 'bench', 'model') }
 foreach ($p in $Phase) { if (@('build', 'correct', 'bench', 'model') -notcontains $p) { throw "unknown phase '$p' (build, correct, bench, model, all)" } }
-foreach ($r in $Run) { if (@('A', 'B', 'C') -notcontains $r) { throw "unknown run '$r' (A, B, C)" } }
+foreach ($r in $Run) { if (@('A', 'B', 'C', 'D') -notcontains $r) { throw "unknown run '$r' (A, B, C, D)" } }
 
 if (-not $PSBoundParameters.ContainsKey('IdleWaitMin')) { if ($Unattended) { $IdleWaitMin = 60 } }
 if (-not $PSBoundParameters.ContainsKey('Jobs')) { if ($SharedOnly -or $Unattended) { $Jobs = 8 } }
@@ -247,24 +250,27 @@ $common = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DSTRATA_ENABLE_CUDA=O
     "-DCMAKE_CUDA_COMPILER=$cu/bin/nvcc.exe", "-DCUDAToolkit_ROOT=$cu")
 function BL([string]$id) { return (PathJoin $BuildLogDir "$id.log") }
 
-Add-Step @{ Id = 'build.core-flash'; Runs = @('A', 'C'); Area = 'build'; Phase = 'build'; Guide = 'core.md "Building on the box"; README.md gdn_parity'
+Add-Step @{ Id = 'build.core-flash'; Runs = @('A', 'C', 'D'); Area = 'build'; Phase = 'build'; Guide = 'core.md "Building on the box"; README.md gdn_parity; batch2-core.md "Building on the box"'
     MinFreeRamGiB = 8; Out = (BL 'build.core-flash')
+    Note = 'the last five targets are batch 2 (Run D, batch2-core.md)'
     Cmds = @(
         (New-Cmd 'cmake' (@('-S', 'engine', '-B', 'build-bm-flash') + $common) (BL 'build.core-flash')),
-        (New-Cmd 'cmake' @('--build', 'build-bm-flash', '-j', $J, '--target', 'strata', 'qsa_prompt_attn_parity', 'qsa_select_bench', 'fused_gr_bench', 'gr_multi_parity', 'sm70_ungate_test', 'nv_defaults_test', 'gdn_parity') (BL 'build.core-flash'))) }
-Add-Step @{ Id = 'build.core-q4'; Runs = @('A', 'C'); Area = 'build'; Phase = 'build'; Guide = 'core.md "Building on the box"'
+        (New-Cmd 'cmake' @('--build', 'build-bm-flash', '-j', $J, '--target', 'strata', 'qsa_prompt_attn_parity', 'qsa_select_bench', 'fused_gr_bench', 'gr_multi_parity', 'sm70_ungate_test', 'nv_defaults_test', 'gdn_parity',
+                'native_i8_parity', 'b6_mmvq_bench', 'mmvq_multi_parity', 'prefill_expert_paths_bench', 'file_expert_source_test') (BL 'build.core-flash'))) }
+Add-Step @{ Id = 'build.core-q4'; Runs = @('A', 'C', 'D'); Area = 'build'; Phase = 'build'; Guide = 'core.md "Building on the box"; batch2-core.md "Building on the box"'
     MinFreeRamGiB = 8; Out = (BL 'build.core-q4')
+    Note = 'file_expert_source_test is batch 2 (batch2-core.md builds it in both dirs; Run D runs the build-bm-flash one)'
     Cmds = @(
         (New-Cmd 'cmake' (@('-S', 'engine', '-B', 'build-bm-q4') + $common + @('-DSTRATA_GEOMETRY=q4_lite', '-DSTRATA_WINDOW_MAX_T=128')) (BL 'build.core-q4')),
-        (New-Cmd 'cmake' @('--build', 'build-bm-q4', '-j', $J, '--target', 'strata', 'q4s_parity', 'qsa_prompt_attn_parity', 'qsa_select_bench', 'sparse_check', 'qsa_index_check') (BL 'build.core-q4'))) }
+        (New-Cmd 'cmake' @('--build', 'build-bm-q4', '-j', $J, '--target', 'strata', 'q4s_parity', 'qsa_prompt_attn_parity', 'qsa_select_bench', 'sparse_check', 'qsa_index_check', 'file_expert_source_test') (BL 'build.core-q4'))) }
 Add-Step @{ Id = 'build.core-q4-avx512'; Runs = @('A'); Area = 'build'; Phase = 'build'; Guide = 'core.md BM-V1a'
     MinFreeRamGiB = 8; Out = (BL 'build.core-q4-avx512')
     Note = 'targets = the executables of the tests ctest -R "q4s|rdna23" selects (the guide names no targets)'
     Cmds = @(
         (New-Cmd 'cmake' (@('-S', 'engine', '-B', 'build-bm-q4-avx512') + $common + @('-DSTRATA_GEOMETRY=q4_lite', '-DSTRATA_WINDOW_MAX_T=128', '-DSTRATA_MSVC_Q4LITE_AVX512=ON')) (BL 'build.core-q4-avx512')),
         (New-Cmd 'cmake' @('--build', 'build-bm-q4-avx512', '-j', $J, '--target', 'q4s_layout_cpu_test', 'rdna23_match_test', 'q4s_parity', 'native_i8_parity') (BL 'build.core-q4-avx512'))) }
-Add-Step @{ Id = 'build.l32'; Runs = @('A'); Area = 'build'; Phase = 'build'; Guide = 'ling32-glimmer.md "Builds"'
-    MinFreeRamGiB = 8; Out = (BL 'build.l32')
+Add-Step @{ Id = 'build.l32'; Runs = @('A', 'D'); Area = 'build'; Phase = 'build'; Guide = 'ling32-glimmer.md "Builds"; batch2-ling32.md'
+    MinFreeRamGiB = 8; Out = (BL 'build.l32'); Note = 'builds every target, ling32_bm2_test (batch 2) included'
     Cmds = @(
         (New-Cmd 'cmake' @('-G', 'Ninja', '-S', 'engine/src/ling32', '-B', 'build-bm-l32', '-DCMAKE_BUILD_TYPE=Release', '-DLING32_VENDORED_ZSTD=ON', '-DLING32_CUDA=ON', '-DLING32_CUDA_ARCH=70') (BL 'build.l32')),
         (New-Cmd 'cmake' @('--build', 'build-bm-l32', '-j', $J) (BL 'build.l32'))) }
@@ -273,7 +279,7 @@ Add-Step @{ Id = 'build.gl'; Runs = @('A'); Area = 'build'; Phase = 'build'; Gui
     Cmds = @(
         (New-Cmd 'cmake' @('-G', 'Ninja', '-S', 'engine/src/glimmer', '-B', 'build-bm-gl', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_CUDA_ARCHITECTURES=70', '-DSTRATA_BUILD_TESTS=ON') (BL 'build.gl')),
         (New-Cmd 'cmake' @('--build', 'build-bm-gl', '-j', $J) (BL 'build.gl'))) }
-Add-Step @{ Id = 'build.nc'; Runs = @('A', 'C'); Area = 'build'; Phase = 'build'; Guide = 'nemochonk.md §1 (plain CMake form)'
+Add-Step @{ Id = 'build.nc'; Runs = @('A', 'C', 'D'); Area = 'build'; Phase = 'build'; Guide = 'nemochonk.md §1 (plain CMake form)'
     MinFreeRamGiB = 8; Out = (BL 'build.nc')
     Cmds = @(
         (New-Cmd 'cmake' @('-G', 'Ninja', '-S', 'engine/src/nemochonk', '-B', 'build-nc70', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_CUDA_ARCHITECTURES=70') (BL 'build.nc')),
@@ -306,8 +312,8 @@ Add-Step @{ Id = 'build.dsv41-v100'; Runs = @('B'); Area = 'build'; Phase = 'bui
     Cmds = @(
         (New-Cmd 'cmake' @('-G', 'Ninja', '-S', 'engine\src\dsv41', '-B', 'build\dsv41-v100', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_CUDA_ARCHITECTURES=70', '-DSTRATA_ENABLE_CUDA=ON', '-DSTRATA_BUILD_TESTS=ON') (BL 'build.dsv41-v100')),
         (New-Cmd 'cmake' @('--build', 'build\dsv41-v100', '-j', $J, '--target', 'strata-dsv41', 'ds4_fp8_test', 'ds4_q10_cuda_test', 'ds4_q10_test', 'ds4_rules_test', 'ds4_sched_test') (BL 'build.dsv41-v100'))) }
-Add-Step @{ Id = 'build.dsv41-bm'; Runs = @('A', 'B', 'C'); Area = 'build'; Phase = 'build'; Guide = 'ds-perf.md "Build (all runs)"'
-    MinFreeRamGiB = 8; Out = (BL 'build.dsv41-bm')
+Add-Step @{ Id = 'build.dsv41-bm'; Runs = @('A', 'B', 'C', 'D'); Area = 'build'; Phase = 'build'; Guide = 'ds-perf.md "Build (all runs)"; batch2-dsv41-ncx.md'
+    MinFreeRamGiB = 8; Out = (BL 'build.dsv41-bm'); Note = 'builds every target, ds4_q10_cuda_test (batch 2 modes --q8pack, probe gate) included'
     Cmds = @(
         (New-Cmd 'cmake' @('-G', 'Ninja', '-S', 'engine/src/dsv41', '-B', 'build/dsv41-bm', '-DCMAKE_BUILD_TYPE=Release', '-DSTRATA_ENABLE_CUDA=ON', '-DSTRATA_BUILD_TESTS=ON', '-DCMAKE_CUDA_ARCHITECTURES=70') (BL 'build.dsv41-bm')),
         (New-Cmd 'cmake' @('--build', 'build/dsv41-bm', '-j', $J) (BL 'build.dsv41-bm'))) }
@@ -319,16 +325,16 @@ $idsCmds = @((New-PsCmd -Desc 'mkdir bm' -Data @{ d = $BmDir } -Script { param($
 foreach ($n in 4096, 16384, 32768) {
     $idsCmds += (New-Cmd 'python' @('-c', "import random;r=random.Random($n);print(','.join(str(r.randrange(1000,120000)) for _ in range($n)))") (PathJoin $BmDir "ids$($n/1024)k.txt") (PathJoin $BuildLogDir 'prep.dsperf-ids.err.log'))
 }
-Add-Step @{ Id = 'prep.dsperf-ids'; Runs = @('A', 'B', 'C'); Area = 'build'; Phase = 'build'; Guide = 'ds-perf.md "Model files and prompts"'; Out = $ids32k
+Add-Step @{ Id = 'prep.dsperf-ids'; Runs = @('A', 'B', 'C', 'D'); Area = 'build'; Phase = 'build'; Guide = 'ds-perf.md "Model files and prompts"'; Out = $ids32k
     Pass = { param($t, $x) $e = Test-Exits $x; if ($e -ne '') { return "FAIL: $e" }; return 'PASS' }; Cmds = $idsCmds }
 $NcIn = PathJoin $InputsDir 'nemochonk'; $AbPrompts = PathJoin $NcIn 'ab_prompts.json'
-Add-Step @{ Id = 'prep.nc-prompts'; Runs = @('A', 'C'); Area = 'build'; Phase = 'build'; Guide = 'nemochonk.md §2 (ncx_golden_cmp.py --make-prompts)'
+Add-Step @{ Id = 'prep.nc-prompts'; Runs = @('A', 'C', 'D'); Area = 'build'; Phase = 'build'; Guide = 'nemochonk.md §2 (ncx_golden_cmp.py --make-prompts)'
     Out = (PathJoin $BuildLogDir 'prep.nc-prompts.log')
     Cmds = @(
         (New-PsCmd -Desc 'mkdir' -Data @{ d = $NcIn } -Script { param($d) New-Item -ItemType Directory -Force $d.d | Out-Null; 'ok' }),
         (New-Cmd 'python' @('-I', 'engine\tests\nemochonk\ncx_golden_cmp.py', '--make-prompts', $AbPrompts) (PathJoin $BuildLogDir 'prep.nc-prompts.log'))) }
 $L32In = PathJoin $InputsDir 'ling32-glimmer'; $tok4k = PathJoin $L32In 'tok4k.txt'; $tok16k = PathJoin $L32In 'tok16k.txt'
-Add-Step @{ Id = 'prep.l32-tokens'; Runs = @('A'); Area = 'build'; Phase = 'build'; Guide = 'ling32-glimmer.md step 4 (deterministic token files)'
+Add-Step @{ Id = 'prep.l32-tokens'; Runs = @('A', 'D'); Area = 'build'; Phase = 'build'; Guide = 'ling32-glimmer.md step 4 (deterministic token files)'
     Out = (PathJoin $BuildLogDir 'prep.l32-tokens.log')
     Cmds = @((New-PsCmd -Desc 'tok4k.txt / tok16k.txt' -Out (PathJoin $BuildLogDir 'prep.l32-tokens.log') -Data @{ d = $L32In; a = $tok4k; b = $tok16k } -Script {
                 param($d) New-Item -ItemType Directory -Force $d.d | Out-Null
@@ -367,7 +373,7 @@ Add-Step @{ Id = 'A.core.R2.cmp'; Run = 'A'; Area = 'core'; Phase = 'correct'; N
     Pass = { param($t, $x) P-Cmp $t $x }
     Cmds = @((New-PsCmd -Desc 'compare the [4b] max_rel_l2 values' -Out (PathJoin $RcA 'R2-4b-compare.txt') -Data @{ a = (PathJoin $RcA 'R2-default.txt'); b = (PathJoin $RcA 'R2-scale.txt') } -Script {
                 param($d)
-                $re = 'PASS \[4b\].*?max_rel_l2=(\S+)'
+                $re = 'PASS \[4b[^\]]*\].*?max_rel_l2=(\S+)'   # q4s_parity prints "PASS [4b/4] ..."
                 $va = @(Select-String -Path $d.a -Pattern $re | ForEach-Object { $_.Matches[0].Groups[1].Value })
                 $vb = @(Select-String -Path $d.b -Pattern $re | ForEach-Object { $_.Matches[0].Groups[1].Value })
                 if ($va.Count -eq 0) { return "MISSING [4b] lines in R2-default.txt" }
@@ -620,13 +626,14 @@ Add-Step @{ Id = 'A.dsperf.ids-cmp'; Run = 'A'; Area = 'ds-perf'; Phase = 'model
     Cmds = @((New-PsCmd -Desc 'byte-compare every runA-<p>-<arm>.ids with base (fc.exe /b equivalent)' -Out (PathJoin $RpA 'runA-ids-compare.txt') -Data @{ d = $RpA } -Script {
                 param($d) foreach ($p in '4k', '32k') { foreach ($arm in 'lean', 'route', 'both') { Compare-Bytes (PathJoin $d.d "runA-$p-base.ids") (PathJoin $d.d "runA-$p-$arm.ids") } } })) }
 Add-Manual 'A.dsperf.download' 'A' 'ds-perf' 'model' 'ds-perf.md "Model files and prompts"' 'IQ2_XXS (129 GiB) if the box lacks it: hf download ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF --include "*IQ2_XXS*" --local-dir D:\models\dsv41-iq2xxs; set DsPerfM / DsPerfE'
-# Run B
+# Run B (d = $true: also Run D, EXTERNAL_COMPARISON.md "Start here" item 10: DS4_STORE_POLICY=1 vs the default, DS4_READ_SPLIT 2/4,
+# DS4_STORE_THREADS 8/16; 8 is the engine default (ds4_model.cu), so base is the 8 arm)
 $runB = @(
-    @{ n = 'base0'; e = @{ DS4_STORE_DRIVE_STATS = '0' } }, @{ n = 'base'; e = @{} }, @{ n = 'thr4'; e = @{ DS4_STORE_THREADS = '4' } },
-    @{ n = 'thr16'; e = @{ DS4_STORE_THREADS = '16' } }, @{ n = 'thr32'; e = @{ DS4_STORE_THREADS = '32' } }, @{ n = 'split2'; e = @{ DS4_READ_SPLIT = '2' } },
-    @{ n = 'split4'; e = @{ DS4_READ_SPLIT = '4' } }, @{ n = 't16s4'; e = @{ DS4_STORE_THREADS = '16'; DS4_READ_SPLIT = '4' } }, @{ n = 'ahead'; e = @{ DS4_AHEAD = '1' } },
+    @{ n = 'base0'; e = @{ DS4_STORE_DRIVE_STATS = '0' } }, @{ n = 'base'; e = @{}; d = $true }, @{ n = 'thr4'; e = @{ DS4_STORE_THREADS = '4' } },
+    @{ n = 'thr16'; e = @{ DS4_STORE_THREADS = '16' }; d = $true }, @{ n = 'thr32'; e = @{ DS4_STORE_THREADS = '32' } }, @{ n = 'split2'; e = @{ DS4_READ_SPLIT = '2' }; d = $true },
+    @{ n = 'split4'; e = @{ DS4_READ_SPLIT = '4' }; d = $true }, @{ n = 't16s4'; e = @{ DS4_STORE_THREADS = '16'; DS4_READ_SPLIT = '4' } }, @{ n = 'ahead'; e = @{ DS4_AHEAD = '1' } },
     @{ n = 'warmst'; e = @{ DS4_WARM_STORE = '1' } }, @{ n = 'nowarm'; e = @{ DS4_WARM_GB = '0' } }, @{ n = 'prio'; e = @{ DS4_IO_PRIO = '1' } },
-    @{ n = 'lfu'; e = @{ DS4_STORE_POLICY = '1' } }, @{ n = 'iostat'; e = @{ DS4_IO_STATS = '1' } },
+    @{ n = 'lfu'; e = @{ DS4_STORE_POLICY = '1' }; d = $true }, @{ n = 'iostat'; e = @{ DS4_IO_STATS = '1' } },
     @{ n = 'mirror'; e = @{ DS4_STORE_MIRROR = (KS 'DsPerfMirror') }; k = 'DsPerfMirror' },
     @{ n = 'mir-t16'; e = @{ DS4_STORE_MIRROR = (KS 'DsPerfMirror'); DS4_STORE_THREADS = '16' }; k = 'DsPerfMirror' },
     @{ n = 'pcache'; e = @{}; cache = '0' })
@@ -637,11 +644,13 @@ foreach ($b in $runB) {
     if ($b.ContainsKey('k')) { $needsB = $needsB + @("file:$($b.k)") }
     $cache = '40'; if ($b.ContainsKey('cache')) { $cache = $b.cache }
     $ram = 60; if ($cache -eq '0') { $ram = 120 }
-    Add-Step @{ Id = "B.dsperf.$($b.n)"; Run = 'B'; Area = 'ds-perf'; Phase = 'model'; Needs = $needsB; Guide = 'ds-perf.md "Run B"'
+    $runsB = @('B'); $noteB = ''
+    if ($b.ContainsKey('d')) { $runsB = @('B', 'D'); $noteB = 'also Run D (EXTERNAL_COMPARISON.md "Start here" item 10 env sweep); output stays in runB\ds-perf' }
+    Add-Step @{ Id = "B.dsperf.$($b.n)"; Runs = $runsB; Area = 'ds-perf'; Phase = 'model'; Needs = $needsB; Guide = 'ds-perf.md "Run B"'; Note = $noteB
         MinFreeMiB = 28000; MinFreeRamGiB = $ram; TimeoutMin = 120; ClearEnv = @('DS4_'); Env = $envB; Pass = { param($t, $x) P-Info $t $x '^.*expert reads:.*$' }
         Cmds = @((New-Cmd $EXEp @('--model', $Mp, '--engram', $Ep, '--ids', "@$ids4k", '--n', '256', '--ssd-cache', $cache, '-v') (PathJoin $RpB "runB-$($b.n).ids") (PathJoin $RpB "runB-$($b.n).log"))) }
 }
-Add-Step @{ Id = 'B.dsperf.ids-cmp'; Run = 'B'; Area = 'ds-perf'; Phase = 'model'; NeedIdle = $false; Needs = @('step:B.dsperf.base'); Guide = 'ds-perf.md "Run B" "Pass / decide" (every arm = base)'
+Add-Step @{ Id = 'B.dsperf.ids-cmp'; Runs = @('B', 'D'); Area = 'ds-perf'; Phase = 'model'; NeedIdle = $false; Needs = @('step:B.dsperf.base'); Guide = 'ds-perf.md "Run B" "Pass / decide" (every arm = base)'
     Pass = { param($t, $x) P-Cmp $t $x }
     Cmds = @((New-PsCmd -Desc 'byte-compare every runB-*.ids with runB-base.ids' -Out (PathJoin $RpB 'runB-ids-compare.txt') -Data @{ d = $RpB } -Script {
                 param($d) $base = PathJoin $d.d 'runB-base.ids'
@@ -707,8 +716,9 @@ Add-Step @{ Id = 'A.l32.V3.parity'; Run = 'A'; Area = 'ling32-glimmer'; Phase = 
 Add-Step @{ Id = 'A.l32.V3.ctest-default'; Run = 'A'; Area = 'ling32-glimmer'; Phase = 'correct'; Needs = @('build.l32'); Guide = 'ling32-glimmer.md step 2'
     MinFreeMiB = 1024; MinFreeRamGiB = 4; Pass = $passCtest
     Cmds = @((New-Cmd 'ctest' @('--test-dir', 'build-bm-l32', '-R', 'ling32_kernel_test|ling32_model_test|ling32_forward_test', '--output-on-failure') (PathJoin $Rl 'v3-ctest-default.txt'))) }
-Add-Step @{ Id = 'A.l32.V3.ctest-v3chain'; Run = 'A'; Area = 'ling32-glimmer'; Phase = 'correct'; Needs = @('build.l32'); Guide = 'ling32-glimmer.md step 2'
+Add-Step @{ Id = 'A.l32.V3.ctest-v3chain'; Runs = @('A', 'D'); Area = 'ling32-glimmer'; Phase = 'correct'; Needs = @('build.l32'); Guide = 'ling32-glimmer.md step 2; batch2-ling32.md l32.BM2-5l.ctest-v3'
     MinFreeMiB = 1024; MinFreeRamGiB = 4; Env = @{ STRATA_L32_V3 = '2' }; Pass = $passCtest
+    Note = 'also Run D: batch2-ling32.md l32.BM2-5l.ctest-v3 is this exact command and env (V3 now decodes S4 with LOP3); output stays in runA\ling32-glimmer'
     Cmds = @((New-Cmd 'ctest' @('--test-dir', 'build-bm-l32', '-R', 'ling32_forward_test|ling32_model_test', '--output-on-failure') (PathJoin $Rl 'v3-ctest-v3chain.txt'))) }
 Add-Step @{ Id = 'A.l32.V3.ctest-v3model'; Run = 'A'; Area = 'ling32-glimmer'; Phase = 'correct'; Needs = @('build.l32'); Guide = 'ling32-glimmer.md step 2'
     MinFreeMiB = 1024; MinFreeRamGiB = 4; Env = @{ STRATA_L32_V3 = '1' }; Pass = $passCtest
@@ -758,11 +768,12 @@ Add-Step @{ Id = 'A.l32.S5d.gen-cmp'; Run = 'A'; Area = 'ling32-glimmer'; Phase 
     Pass = { param($t, $x) P-Cmp $t $x }
     Cmds = @((New-PsCmd -Desc 'GEN: ids tail vs tier C' -Script $genCmp -Out (PathJoin $Rl 's5d-gen-compare.txt') -Data @{ pairs = @(, @((PathJoin $Rl 's5d-run-tierC.txt'), (PathJoin $Rl 's5d-run-tail.txt'))) })) }
 foreach ($n in '1', '2', '4') {
-    Add-Step @{ Id = "A.l32.R47.nr$n"; Run = 'A'; Area = 'ling32-glimmer'; Phase = 'model'; Needs = $l32Needs; Guide = 'ling32-glimmer.md step 6 (BM-R47)'
+    Add-Step @{ Id = "A.l32.R47.nr$n"; Runs = @('A', 'D'); Area = 'ling32-glimmer'; Phase = 'model'; Needs = $l32Needs; Guide = 'ling32-glimmer.md step 6 (BM-R47)'
         MinFreeMiB = 28000; MinFreeRamGiB = 100; TimeoutMin = 60; Env = @{ STRATA_L32_S8P1_NR = $n }; Pass = $passGen
+        Note = 'also Run D (EXTERNAL_COMPARISON.md "Start here" item 10: STRATA_L32_S8P1_NR 1/2/4); output stays in runA\ling32-glimmer'
         Cmds = @((New-Cmd $L32EXE @('--model', $L32, '--tokens', $tok4k, '--gen', '256', '--temp', '0') (PathJoin $Rl "r47-decode-nr$n.txt"))) }
 }
-Add-Step @{ Id = 'A.l32.R47.gen-cmp'; Run = 'A'; Area = 'ling32-glimmer'; Phase = 'model'; NeedIdle = $false; Needs = @('step:A.l32.R47.nr1'); Guide = 'ling32-glimmer.md step 6 "Pass" (identical ids for nr 1, 2, 4)'
+Add-Step @{ Id = 'A.l32.R47.gen-cmp'; Runs = @('A', 'D'); Area = 'ling32-glimmer'; Phase = 'model'; NeedIdle = $false; Needs = @('step:A.l32.R47.nr1'); Guide = 'ling32-glimmer.md step 6 "Pass" (identical ids for nr 1, 2, 4)'
     Pass = { param($t, $x) P-Cmp $t $x }
     Cmds = @((New-PsCmd -Desc 'GEN: ids nr2, nr4 vs nr1' -Script $genCmp -Out (PathJoin $Rl 'r47-gen-compare.txt') -Data @{ pairs = @(, @((PathJoin $Rl 'r47-decode-nr1.txt'), (PathJoin $Rl 'r47-decode-nr2.txt'))) + @(, @((PathJoin $Rl 'r47-decode-nr1.txt'), (PathJoin $Rl 'r47-decode-nr4.txt'))) })) }
 Add-Step @{ Id = 'A.l32.V1b.coexec-scalar'; Run = 'A'; Area = 'ling32-glimmer'; Phase = 'model'; Needs = $l32Needs; Guide = 'ling32-glimmer.md step 6 (BM-V1b end to end)'
@@ -999,6 +1010,190 @@ foreach ($n in '4', '8', '16') {
         Env = @{ STRATA_HY4_FLASH_SSD_STORE = '1'; STRATA_HY4_FLASH_SSD_RAM_GIB = '24'; STRATA_HY4_FLASH_SSD_GBPS = 'auto'; STRATA_HY4_FLASH_SSD_THREADS = $n }
         Cmds = @((New-Cmd (RepoPath 'build-hy4-70\strata-hy4-gguf.exe') ($h1Base + $benchArgs) (PathJoin $RhB "h1-threads-$n.log"))) }
 }
+
+# ============ Run D: batch 2 (batch2-core.md, batch2-ling32.md, batch2-dsv41-ncx.md, EXTERNAL_COMPARISON.md "Start here") ============
+# Each guide's "Runner steps" table, one step per row, output under runD\<area>\. Steps that an A/B/C step already runs with the same
+# command and env are not repeated: those steps list 'D' in Runs (their output stays in their own run folder; see each Note):
+#   A.l32.V3.ctest-v3chain (= l32.BM2-5l.ctest-v3), A.l32.R47.nr1/2/4 + gen-cmp (item 10: STRATA_L32_S8P1_NR),
+#   B.dsperf.base / lfu / split2 / split4 / thr16 + ids-cmp (item 10: DS4_STORE_POLICY, DS4_READ_SPLIT, DS4_STORE_THREADS 8 = default / 16).
+function P-HasAll([string]$t, $x, [string[]]$res) {
+    $e = Test-Exits $x; if ($e -ne '') { return "FAIL: $e" }
+    foreach ($re in $res) { if ($t -notmatch $re) { return "FAIL: no line matching '$re'" } }
+    return "PASS: every expected line ($($res.Count)) found"
+}
+$RcD = AD 'D' 'core'; $RlD = AD 'D' 'ling32-batch2'; $RnD = AD 'D' 'nemochonk'; $RpD = AD 'D' 'ds-perf'; $RsD = AD 'D' 'sweeps'
+
+# ---- batch2-core.md ----
+$passI8h = { param($t, $x)
+    if ($x.Count -gt 0 -and $x[-1] -eq 77) { return 'INFO: exit 77: tile 5 was not taken (not a V100, or STRATA_I8_SM70=0): skipped' }
+    $e = Test-Exits $x; if ($e -ne '') { return "FAIL: $e" }
+    $f = First-Match $t '^.*\bFAIL\b.*$'; if ($f -ne '') { return "FAIL: $f" }
+    $bad = @(($t -split "`r?`n") | Where-Object { $_ -match '^\s*i8h ' -and $_ -notmatch 'tile 5 vs tile 2 same' }); if ($bad.Count -gt 0) { return "FAIL: $($bad[0].Trim())" }
+    $m = [regex]::Match($t, 'native_i8_parity --i8h: all ok \((\d+) format/shape rows')
+    if (-not $m.Success) { return 'FAIL: no "native_i8_parity --i8h: all ok (N format/shape rows" line' }
+    if ([int]$m.Groups[1].Value -le 0) { return "FAIL: $($m.Value) (N must be > 0)" }
+    return "PASS: $(First-Match $t '^native_i8_parity --i8h: all ok.*$')" }
+Add-Step @{ Id = 'D.core.BM2-1.i8h'; Run = 'D'; Area = 'core'; Phase = 'correct'; Needs = @('build.core-flash'); Guide = 'batch2-core.md BM2-1 (I8H_LDH 136 -> 140, default on)'
+    MinFreeMiB = 1024; MinFreeRamGiB = 2; Pass = $passI8h
+    Cmds = @((New-Cmd (RepoPath 'build-bm-flash\native_i8_parity.exe') @('--i8h') (PathJoin $RcD 'BM2-1-i8h.txt'))) }
+$passI8hBench = { param($t, $x)
+    $e = Test-Exits $x; if ($e -ne '') { return "FAIL: $e" }
+    if ($t -notmatch '(?m)^RESULT ') { return 'FAIL: no RESULT line' }
+    $tables = [regex]::Split($t, '(?m)^\s+path\s+ms median.*$'); $n = 0
+    for ($i = 1; $i -lt $tables.Count; $i++) {
+        $h3 = [regex]::Match($tables[$i], '(?m)^\s+I8t3\s.*?\b([0-9a-f]{16})\s+-?\d+\s*$'); $h5 = [regex]::Match($tables[$i], '(?m)^\s+I8t5\s.*?\b([0-9a-f]{16})\s+-?\d+\s*$')
+        if ($h3.Success -and $h5.Success) { $n++; if ($h3.Groups[1].Value -ne $h5.Groups[1].Value) { return "FAIL: table $i I8t3 hash $($h3.Groups[1].Value) <> I8t5 hash $($h5.Groups[1].Value)" } }
+    }
+    if ($n -eq 0) { return 'FAIL: no table with both an I8t3 and an I8t5 row' }
+    return "PASS: I8t5 hash = I8t3 hash in $n tables (read the ms columns: I8t5 vs I8t3 at 8192 tokens)" }
+Add-Step @{ Id = 'D.core.BM2-1.bench'; Run = 'D'; Area = 'core'; Phase = 'bench'; Needs = @('build.core-flash'); Guide = 'batch2-core.md BM2-1 "Bench"'
+    MinFreeMiB = 6144; MinFreeRamGiB = 8; Pass = $passI8hBench
+    Cmds = @((New-Cmd (RepoPath 'build-bm-flash\prefill_expert_paths_bench.exe') @('--shape=flash', '--tokens=8192,20000', '--only=IQ3_S / IQ4_NL', '--only=IQ3_XXS / IQ4_NL', '--only=IQ2_S / Q2_0', '--i8-tm=3,5', '--no-mmq', '--no-fp16', '--no-fused', '--no-grp', '--no-ref') (PathJoin $RcD 'BM2-1-bench.txt'))) }
+$passB6 = { param($t, $x)
+    $e = Test-Exits $x; if ($e -ne '') { return "FAIL: $e" }
+    if ($t -cmatch 'NOT TAKEN') { return "FAIL: $(First-Match $t '^.*NOT TAKEN.*$')" }
+    $d = First-Match $t '^.*\b(DIFF|NONFINITE)\b.*$'; if ($d -ne '') { return "FAIL: $d" }
+    if ($t -cmatch 'b6_mmvq_bench: ok') { return 'PASS: b6_mmvq_bench: ok (flip rule: B ms < A ms at cols 1 for the K-quant rows)' }
+    return 'FAIL: no "b6_mmvq_bench: ok" line' }
+Add-Step @{ Id = 'D.core.BM2-4.b6'; Run = 'D'; Area = 'core'; Phase = 'bench'; Needs = @('build.core-flash'); Guide = 'batch2-core.md BM2-4'
+    MinFreeMiB = 2048; MinFreeRamGiB = 2; Pass = $passB6
+    Cmds = @((New-Cmd (RepoPath 'build-bm-flash\b6_mmvq_bench.exe') @('500', '0', 'nw2') (PathJoin $RcD 'BM2-4-b6-nw2.txt'))) }
+Add-Step @{ Id = 'D.core.BM2-4.multi'; Run = 'D'; Area = 'core'; Phase = 'correct'; Needs = @('build.core-flash'); Guide = 'batch2-core.md BM2-4'
+    MinFreeMiB = 1024; MinFreeRamGiB = 2; Env = @{ STRATA_SM70_MMVQ_NW_EXACT = '1' }; Pass = { param($t, $x) P-Has $t $x 'mmvq_multi_parity: ok\.' 'mmvq_multi_parity: ok.' }
+    Cmds = @((New-Cmd (RepoPath 'build-bm-flash\mmvq_multi_parity.exe') @() (PathJoin $RcD 'BM2-4-multi-parity.txt'))) }
+Add-Manual 'D.core.BM2-4.decode' 'D' 'core' 'model' 'batch2-core.md BM2-4 "Decode"' 'serve setup: Flash-Next IQ2_XS or IQ3_XXS greedy, with and without STRATA_SM70_MMVQ_NW_EXACT=1; decode tok/s median of 6 x 512 tokens, identical greedy text; save BM2-4-decode-<arm>.log'
+$passQ4sPar = { param($t, $x)
+    $r = P-Default $t $x; if ($r -ne 'PASS') { return $r }
+    if ($t -notmatch 'PASS \[5\] .*vs decode8_int_h 0 of .*nibble vs default 0 of .*eff 0 of') { return 'FAIL: no "PASS [5] ... decode8_int_h 0 of ... nibble vs default 0 of ... eff 0 of" line' }
+    if ($t -notmatch 'PASS \[4b') { return 'FAIL: no "PASS [4b" line' }
+    return 'PASS: [5] three times 0 differ (incl. the b0fe964c5 zero-point fix: "(q - 7.5) * eff 0 of"), [4b] PASS' }
+Add-Step @{ Id = 'D.core.BM2-5c.off'; Run = 'D'; Area = 'core'; Phase = 'correct'; Needs = @('build.core-q4'); Guide = 'batch2-core.md BM2-5c fix + BM2-5c (LOP3 off)'
+    MinFreeMiB = 1024; MinFreeRamGiB = 4; Env = @{ STRATA_Q4S_LOP3 = $null }; Pass = $passQ4sPar
+    Note = 'this run is also the BM2-5c fix test (the guide saves it twice: BM2-5c-q4s-parity.txt and BM2-5c-lop3-off.txt are the same command); the q4s zero-point fix b0fe964c5 changes q4_lite prompt output on Volta/Turing'
+    Cmds = @((New-Cmd (RepoPath 'build-bm-q4\q4s_parity.exe') @() (PathJoin $RcD 'BM2-5c-lop3-off.txt'))) }
+Add-Step @{ Id = 'D.core.BM2-5c.on'; Run = 'D'; Area = 'core'; Phase = 'correct'; Needs = @('build.core-q4'); Guide = 'batch2-core.md BM2-5c (STRATA_Q4S_LOP3=1)'
+    MinFreeMiB = 1024; MinFreeRamGiB = 4; Env = @{ STRATA_Q4S_LOP3 = '1' }; Pass = $passQ4sPar
+    Cmds = @((New-Cmd (RepoPath 'build-bm-q4\q4s_parity.exe') @() (PathJoin $RcD 'BM2-5c-lop3-on.txt'))) }
+Add-Step @{ Id = 'D.core.BM2-5c.cmp'; Run = 'D'; Area = 'core'; Phase = 'correct'; Needs = @('step:D.core.BM2-5c.off', 'step:D.core.BM2-5c.on'); Guide = 'batch2-core.md BM2-5c "Pass" ([4b] max_rel_l2 / max_abs equal in both files)'
+    Pass = { param($t, $x) P-Cmp $t $x }
+    Cmds = @((New-PsCmd -Desc 'compare the [4b] max_rel_l2 / max_abs values (off vs on)' -Out (PathJoin $RcD 'BM2-5c-4b-compare.txt') -Data @{ a = (PathJoin $RcD 'BM2-5c-lop3-off.txt'); b = (PathJoin $RcD 'BM2-5c-lop3-on.txt') } -Script {
+                param($d)
+                $re = 'PASS \[4b[^\]]*\].*?max_rel_l2=(\S+)\s+max_abs=(\S+)'
+                $va = @(Select-String -Path $d.a -Pattern $re | ForEach-Object { "$($_.Matches[0].Groups[1].Value)/$($_.Matches[0].Groups[2].Value)" })
+                $vb = @(Select-String -Path $d.b -Pattern $re | ForEach-Object { "$($_.Matches[0].Groups[1].Value)/$($_.Matches[0].Groups[2].Value)" })
+                if ($va.Count -eq 0) { return 'MISSING [4b] lines in BM2-5c-lop3-off.txt' }
+                if (($va -join ',') -eq ($vb -join ',')) { "SAME [4b] max_rel_l2/max_abs: $($va -join ', ')" } else { "DIFFERENT [4b] max_rel_l2/max_abs: off $($va -join ', ') / on $($vb -join ', ')" } })) }
+Add-Manual 'D.core.BM2-5c.prompt' 'D' 'core' 'model' 'batch2-core.md BM2-5c fix "End-to-end" + BM2-5c "Bench"' 'serve setup: q4_lite 8K prompt, arms base / STRATA_Q4S_LOP3=1 / STRATA_HMMA_GROUPED=0 / both; prompt tok/s (--stats), greedy text identical within each pair; 32K needles 3/3 on base (the b0fe964c5 fix changes the prompt output vs the previous build); save BM2-5c-prompt-<arm>.log'
+$passFes = { param($t, $x)
+    $e = Test-Exits $x; if ($e -ne '') { return "FAIL: $e" }
+    if ($t -notmatch 'file_expert_source_test: PASS') { return 'FAIL: no "file_expert_source_test: PASS" line' }
+    $m = [regex]::Match($t, 'stage-direct reads (\d+)')
+    if (-not $m.Success) { return "FAIL: no 'stage-direct reads N' line $(First-Match $t '^.*stage-direct reads.*$')" }
+    if ([int]$m.Groups[1].Value -lt 14) { return "FAIL: $($m.Value) (need >= 14)" }
+    return "PASS: file_expert_source_test: PASS, $($m.Value)" }
+Add-Step @{ Id = 'D.core.BM2-8.host'; Run = 'D'; Area = 'core'; Phase = 'correct'; Needs = @('build.core-flash'); Guide = 'batch2-core.md "BM2-8 tests" 1 (host test)'
+    MinFreeMiB = 0; MinFreeRamGiB = 2; Pass = $passFes
+    Cmds = @((New-Cmd (RepoPath 'build-bm-flash\file_expert_source_test.exe') @() (PathJoin $RcD 'BM2-8-fes-test.txt'))) }
+Add-Manual 'D.core.BM2-8.gate' 'D' 'core' 'model' 'batch2-core.md "BM2-8 tests" 2 (model gate)' 'serve setup: Flash-Next IQ3_S (or IQ3_XXS), --ssd-experts or --resident-budget-gib 16, 4096-token prompt + 512 greedy; arms base / STRATA_STAGE_PIN=1 / STRATA_STAGE_DIRECT=1 / both; answers SHA-256 equal to base; save BM2-8-<arm>.log'
+Add-Manual 'D.core.BM2-9.mapped' 'D' 'core' 'model' 'batch2-core.md BM2-9' 'serve setup (core.md BM-S5a test 2, mapped tier): STRATA_IO_PREFETCH=1 with nothing / STRATA_IO_PF_RANDOM=0 / STRATA_IO_PF_PVM=1, each cold (reboot or RAMMap -Et) and warm; identical text, decode tok/s, pf_used / pf_unused, standby size; save BM2-9-<arm>-<cold|warm>.log'
+
+# ---- batch2-ling32.md (area ling32-batch2) ----
+Add-Step @{ Id = 'D.l32.BM2.test'; Run = 'D'; Area = 'ling32-batch2'; Phase = 'correct'; Needs = @('build.l32'); Guide = 'batch2-ling32.md BM2-5l / BM2-7l (ling32_bm2_test)'
+    MinFreeMiB = 1024; MinFreeRamGiB = 4; Pass = { param($t, $x) P-Has $t $x 'ling32_bm2_test: all passed' 'ling32_bm2_test: all passed' }
+    Cmds = @((New-Cmd (RepoPath 'build-bm-l32\ling32_bm2_test.exe') @() (PathJoin $RlD 'bm2-test.txt'))) }
+Add-Step @{ Id = 'D.l32.BM2.v3-test'; Run = 'D'; Area = 'ling32-batch2'; Phase = 'correct'; Needs = @('build.l32'); Guide = 'batch2-ling32.md BM2-5l / BM2-6l (ling32_v3_test: LOP3 inside V3, the probe gate)'
+    MinFreeMiB = 2048; MinFreeRamGiB = 4; Pass = { param($t, $x) P-Has $t $x 'BM2-6l WMMA fragment-map probe: ok[\s\S]*ling32_v3_test: all passed' 'BM2-6l probe: ok ... ling32_v3_test: all passed' }
+    Cmds = @((New-Cmd (RepoPath 'build-bm-l32\ling32_v3_test.exe') @() (PathJoin $RlD 'bm2-v3-test.txt'))) }
+Add-Step @{ Id = 'D.l32.BM2-7l.ctest-pack'; Run = 'D'; Area = 'ling32-batch2'; Phase = 'correct'; Needs = @('build.l32'); Guide = 'batch2-ling32.md BM2-7l'
+    MinFreeMiB = 2048; MinFreeRamGiB = 4; Env = @{ STRATA_L32_ROWDOT_PACK = '1' }; Pass = $passCtest
+    Cmds = @((New-Cmd 'ctest' @('--test-dir', 'build-bm-l32', '-R', 'ling32_kernel_test|ling32_model_test|ling32_forward_test|ling32_mtp_tier_regress', '--output-on-failure') (PathJoin $RlD 'bm2-7l-ctest-pack.txt'))) }
+Add-Step @{ Id = 'D.l32.BM2-7l.bench'; Run = 'D'; Area = 'ling32-batch2'; Phase = 'bench'; Needs = @('build.l32'); Guide = 'batch2-ling32.md BM2-7l'
+    MinFreeMiB = 4096; MinFreeRamGiB = 4
+    Pass = { param($t, $x) if ($t -cmatch 'DIFFERENT') { return "FAIL: $(First-Match $t '^.*DIFFERENT.*$')" }; P-Has $t $x ': 0 of \d+\s+bit-identical' ': 0 of N bit-identical' }
+    Cmds = @((New-Cmd (RepoPath 'build-bm-l32\ling32_bench.exe') @('rowdotpack') (PathJoin $RlD 'bm2-7l-bench.txt'))) }
+foreach ($l in '1', '0') {
+    $re = 'generated \d+ tokens'; $what = 'generated N tokens'
+    if ($l -eq '1') { $re = 'probe ok[\s\S]*generated \d+ tokens'; $what = 'probe ok ... generated N tokens' }
+    Add-Step @{ Id = "D.l32.BM2-5l.e2e-lop3-$l"; Run = 'D'; Area = 'ling32-batch2'; Phase = 'model'; Needs = $l32Needs; Guide = 'batch2-ling32.md BM2-5l (model)'
+        MinFreeMiB = 30000; MinFreeRamGiB = 100; TimeoutMin = 60; Env = @{ STRATA_L32_V3 = '2'; STRATA_L32_S4_LOP3 = $l }; PassRe = $re; PassWhat = $what
+        Pass = { param($t, $x, $s) P-Has $t $x $s.PassRe $s.PassWhat }
+        Cmds = @((New-Cmd $L32EXE @('--model', $L32, '--tokens', $tok4k, '--gen', '64', '--temp', '0', '--profile') (PathJoin $RlD "bm2-5l-e2e-4k-lop3$l.txt"))) }
+}
+Add-Step @{ Id = 'D.l32.BM2-5l.gen-cmp'; Run = 'D'; Area = 'ling32-batch2'; Phase = 'model'; NeedIdle = $false; Needs = @('step:D.l32.BM2-5l.e2e-lop3-1', 'step:D.l32.BM2-5l.e2e-lop3-0'); Guide = 'batch2-ling32.md "Runner steps" compare (GEN: lop3 1 = lop3 0)'
+    Pass = { param($t, $x) P-Cmp $t $x }
+    Cmds = @((New-PsCmd -Desc 'GEN: ids lop3 0 vs lop3 1' -Script $genCmp -Out (PathJoin $RlD 'bm2-5l-gen-compare.txt') -Data @{ pairs = @(, @((PathJoin $RlD 'bm2-5l-e2e-4k-lop31.txt'), (PathJoin $RlD 'bm2-5l-e2e-4k-lop30.txt'))) })) }
+foreach ($p in '0', '1') {
+    $re = 'generated \d+ tokens'; $what = 'generated N tokens'
+    if ($p -eq '1') { $re = 'BM2-7l: \d+ S4/S5/S6[\s\S]*generated \d+ tokens'; $what = 'BM2-7l: N S4/S5/S6 ... generated N tokens' }
+    Add-Step @{ Id = "D.l32.BM2-7l.decode-pack$p"; Run = 'D'; Area = 'ling32-batch2'; Phase = 'model'; Needs = $l32Needs; Guide = 'batch2-ling32.md BM2-7l (model)'
+        MinFreeMiB = 30000; MinFreeRamGiB = 100; TimeoutMin = 60; Env = @{ STRATA_L32_ROWDOT_PACK = $p }; PassRe = $re; PassWhat = $what
+        Pass = { param($t, $x, $s) P-Has $t $x $s.PassRe $s.PassWhat }
+        Cmds = @((New-Cmd $L32EXE @('--model', $L32, '--tokens', $tok4k, '--gen', '256', '--temp', '0') (PathJoin $RlD "bm2-7l-decode-pack$p.txt"))) }
+}
+Add-Step @{ Id = 'D.l32.BM2-7l.gen-cmp'; Run = 'D'; Area = 'ling32-batch2'; Phase = 'model'; NeedIdle = $false; Needs = @('step:D.l32.BM2-7l.decode-pack0', 'step:D.l32.BM2-7l.decode-pack1'); Guide = 'batch2-ling32.md "Runner steps" compare (GEN: pack0 = pack1; flip at >= 1 % decode)'
+    Pass = { param($t, $x) P-Cmp $t $x }
+    Cmds = @((New-PsCmd -Desc 'GEN: ids pack1 vs pack0' -Script $genCmp -Out (PathJoin $RlD 'bm2-7l-gen-compare.txt') -Data @{ pairs = @(, @((PathJoin $RlD 'bm2-7l-decode-pack0.txt'), (PathJoin $RlD 'bm2-7l-decode-pack1.txt'))) })) }
+
+# ---- batch2-dsv41-ncx.md: BM2-2 (ncx, area nemochonk) ----
+$passExit0 = { param($t, $x) $e = Test-Exits $x; if ($e -ne '') { return "FAIL: $e" }; return 'PASS: exit 0' }
+foreach ($g in @(@{ n = 'old'; e = @{ NCX_OLDTC2 = '0'; NCX_OLDTC_SKIP16 = '0' } }, @{ n = 'new'; e = @{ NCX_OLDTC2 = '0'; NCX_OLDTC_SKIP16 = $null } })) {
+    Add-Step @{ Id = "D.nc.BM2-2.$($g.n)-golden"; Run = 'D'; Area = 'nemochonk'; Phase = 'model'; Needs = $ncNeeds; Guide = 'batch2-dsv41-ncx.md BM2-2 (v1 kernels forced: NCX_OLDTC2=0)'
+        MinFreeMiB = 24000; MinFreeRamGiB = 60; TimeoutMin = 120; Env = $g.e; Pass = $passExit0
+        Cmds = @((New-Cmd $NCX @('golden', '--model', $U, '--prompts', $AbPrompts, '--out', (PathJoin $RnD "bm2_2_$($g.n)"), '--ctx', '8192', '--tmax', '1024') (PathJoin $RnD "bm2_2_$($g.n).stdout.txt") (PathJoin $RnD "bm2_2_$($g.n).log"))) }
+    $eb = @{ NCX_PROF = '1' }; foreach ($k in $g.e.Keys) { $eb[$k] = $g.e[$k] }
+    Add-Step @{ Id = "D.nc.BM2-2.bench-$($g.n)"; Run = 'D'; Area = 'nemochonk'; Phase = 'bench'; Needs = $ncNeeds; Guide = 'batch2-dsv41-ncx.md BM2-2 (x_w1 / x_w2 of NCX_PROF in the log: new not slower)'
+        MinFreeMiB = 24000; MinFreeRamGiB = 60; TimeoutMin = 60; Env = $eb; Out = (PathJoin $RnD "bm2_2_$($g.n)_bench.json")
+        Pass = { param($t, $x) P-Has $t $x '"prefill_tok_s"' '"prefill_tok_s"' }
+        Cmds = @((New-Cmd $NCX @('bench', '--model', $U, '--prompts', $AbPrompts, '--ids', '4096', '--gen', '16', '--ctx', '8192') (PathJoin $RnD "bm2_2_$($g.n)_bench.json") (PathJoin $RnD "bm2_2_$($g.n)_bench.log"))) }
+}
+NcCmp 'D.nc.BM2-2.cmp' 'D' $RnD 'bm2_2_old' 'bm2_2_new' 'bm2_2.cmp.json' 'identity' @('step:D.nc.BM2-2.old-golden', 'step:D.nc.BM2-2.new-golden') 'batch2-dsv41-ncx.md BM2-2 "Pass" (byte-identical; the guide lists it as correct, it runs after the goldens)'
+
+# ---- batch2-dsv41-ncx.md: BM2-3 / BM2-6d / BM2-7d (dsv41, area ds-perf) ----
+$dsAllOk = 'ALL ds4_q10_cuda_test sm_70 CHECKS PASSED'
+Add-Step @{ Id = 'D.ds.BM2-3.attn70'; Run = 'D'; Area = 'ds-perf'; Phase = 'correct'; Needs = @('build.dsv41-bm'); Guide = 'batch2-dsv41-ncx.md BM2-3 (kA7Ld 528, swizzled score store)'
+    MinFreeMiB = 4000; MinFreeRamGiB = 4; ClearEnv = @('DS4_')
+    Note = 'max err / mean should equal runC\ds-perf\runC-attn70.txt digit for digit (same test source): read by hand'
+    Pass = { param($t, $x) if ($t -cmatch '\[FAIL\]') { return "FAIL: $(First-Match $t '^.*\[FAIL\].*$')" }; P-HasAll $t $x @('\[PASS\] BM2-6d WMMA fragment probe \(sparse_attn_wmma70\)', '\[PASS\] BM-V4a sparse_attn_wmma70', $dsAllOk) }
+    Cmds = @((New-Cmd (RepoPath 'build\dsv41-bm\ds4_q10_cuda_test.exe') @('--attn70', '--bench') (PathJoin $RpD 'runC-bm2-attn70.txt'))) }
+Add-Step @{ Id = 'D.ds.BM2-6d.moe884'; Run = 'D'; Area = 'ds-perf'; Phase = 'correct'; Needs = @('build.dsv41-bm'); Guide = 'batch2-dsv41-ncx.md BM2-6d (probe gate)'
+    MinFreeMiB = 4000; MinFreeRamGiB = 4; ClearEnv = @('DS4_')
+    Pass = { param($t, $x) if ($t -cmatch '\[FAIL\]') { return "FAIL: $(First-Match $t '^.*\[FAIL\].*$')" }; P-HasAll $t $x @('\[PASS\] BM2-6d WMMA fragment probe \(mx_set_tc70\)', '\[PASS\] BM-V4b', $dsAllOk) }
+    Cmds = @((New-Cmd (RepoPath 'build\dsv41-bm\ds4_q10_cuda_test.exe') @('--moe884', '--bench') (PathJoin $RpD 'runC-bm2-moe884.txt'))) }
+Add-Step @{ Id = 'D.ds.BM2-6d.probe-fail'; Run = 'D'; Area = 'ds-perf'; Phase = 'correct'; Needs = @('build.dsv41-bm'); Guide = 'batch2-dsv41-ncx.md BM2-6d (forced probe failure: the fallback)'
+    MinFreeMiB = 2000; MinFreeRamGiB = 4; ClearEnv = @('DS4_'); Env = @{ DS4_WMMA70_PROBE_FAIL = '1' }
+    Pass = { param($t, $x) P-HasAll $t $x @('\[PASS\] BM2-6d mx_set_tc70 fallback', '\[PASS\] BM2-6d sparse_attn_wmma70 fallback', $dsAllOk) }
+    Cmds = @((New-Cmd (RepoPath 'build\dsv41-bm\ds4_q10_cuda_test.exe') @('--moe884', '--attn70') (PathJoin $RpD 'runC-bm2-probe-fail.txt'))) }
+Add-Step @{ Id = 'D.ds.BM2-7d.q8pack'; Run = 'D'; Area = 'ds-perf'; Phase = 'correct'; Needs = @('build.dsv41-bm'); Guide = 'batch2-dsv41-ncx.md BM2-7d (DS4_Q8_PACK36, off)'
+    MinFreeMiB = 2000; MinFreeRamGiB = 4; ClearEnv = @('DS4_')
+    Pass = { param($t, $x) P-HasAll $t $x @('\[PASS\] BM2-7d Q8_0 in 36-byte blocks') }
+    Cmds = @((New-Cmd (RepoPath 'build\dsv41-bm\ds4_q10_cuda_test.exe') @('--q8pack') (PathJoin $RpD 'runA-bm2-q8pack.txt'))) }
+Add-Step @{ Id = 'D.ds.BM2-7d.q8pack-bench'; Run = 'D'; Area = 'ds-perf'; Phase = 'bench'; Needs = @('build.dsv41-bm'); Guide = 'batch2-dsv41-ncx.md BM2-7d (flip: NC 1 >= 3 % faster on the large shapes)'
+    MinFreeMiB = 2000; MinFreeRamGiB = 4; ClearEnv = @('DS4_')
+    Pass = { param($t, $x) P-HasAll $t $x @('\[BENCH BM2-7d\] Q8_0 mv NC 1, 7168 x 2048') }
+    Cmds = @((New-Cmd (RepoPath 'build\dsv41-bm\ds4_q10_cuda_test.exe') @('--q8pack', '--bench') (PathJoin $RpD 'runA-bm2-q8pack-bench.txt'))) }
+foreach ($arm in 'base', 'q8p') {
+    $envQ = @{ DS4_NO_EOS = '1' }; if ($arm -eq 'q8p') { $envQ.DS4_Q8_PACK36 = '1' }
+    Add-Step @{ Id = "D.ds.BM2-7d.model-$arm"; Run = 'D'; Area = 'ds-perf'; Phase = 'model'; Needs = $dsPerfNeeds; Guide = 'batch2-dsv41-ncx.md BM2-7d (model A/B; check the log for the dense format)'
+        MinFreeMiB = 30000; MinFreeRamGiB = 120; TimeoutMin = 90; ClearEnv = @('DS4_'); Env = $envQ; Pass = { param($t, $x) P-Has $t $x 'decode: .* tok/s' 'decode: ... tok/s' }
+        Cmds = @((New-Cmd $EXEp @('--model', $Mp, '--engram', $Ep, '--ids', "@$ids4k", '--n', '128', '--max-context', '40960', '-v') (PathJoin $RpD "runA-bm2-q8p-$arm.ids") (PathJoin $RpD "runA-bm2-q8p-$arm.log"))) }
+}
+Add-Step @{ Id = 'D.ds.BM2-7d.ids-cmp'; Run = 'D'; Area = 'ds-perf'; Phase = 'model'; NeedIdle = $false; Needs = @('step:D.ds.BM2-7d.model-base', 'step:D.ds.BM2-7d.model-q8p'); Guide = 'batch2-dsv41-ncx.md BM2-7d "Pass / flip" (fc.exe /b: ids identical)'
+    Pass = { param($t, $x) P-Cmp $t $x }
+    Cmds = @((New-PsCmd -Desc 'byte-compare runA-bm2-q8p-q8p.ids with runA-bm2-q8p-base.ids (fc.exe /b equivalent)' -Out (PathJoin $RpD 'runA-bm2-q8p-ids-compare.txt') -Data @{ a = (PathJoin $RpD 'runA-bm2-q8p-base.ids'); b = (PathJoin $RpD 'runA-bm2-q8p-q8p.ids') } -Script {
+                param($d) Compare-Bytes $d.a $d.b })) }
+
+# ---- EXTERNAL_COMPARISON.md "Start here" item 10: env-only sweeps (area sweeps) ----
+# DS4_STORE_POLICY / DS4_READ_SPLIT / DS4_STORE_THREADS and STRATA_L32_S8P1_NR: the Run B ds-perf and Run A R47 steps (Runs include D).
+# ling32 pf_lead: STRATA_L32_PF_LEAD (ling32_tier_store.cu, default 2; read by the tier store only), same decode as R47.
+foreach ($pl in '2', '3') {
+    Add-Step @{ Id = "D.sweeps.l32.pf-lead$pl"; Run = 'D'; Area = 'sweeps'; Phase = 'model'; Needs = $l32Needs; Guide = 'EXTERNAL_COMPARISON.md "Start here" item 10 (ling32 pf_lead)'
+        MinFreeMiB = 28000; MinFreeRamGiB = 100; TimeoutMin = 60; Env = @{ STRATA_L32_PF_LEAD = $pl }; Pass = $passGen
+        Note = 'STRATA_L32_PF_LEAD: 2 is the default; the knob only acts when the tier store runs (check the log for "tier store")'
+        Cmds = @((New-Cmd $L32EXE @('--model', $L32, '--tokens', $tok4k, '--gen', '256', '--temp', '0') (PathJoin $RsD "l32-pf-lead$pl.txt"))) }
+}
+Add-Step @{ Id = 'D.sweeps.l32.pf-lead-cmp'; Run = 'D'; Area = 'sweeps'; Phase = 'model'; NeedIdle = $false; Needs = @('step:D.sweeps.l32.pf-lead2', 'step:D.sweeps.l32.pf-lead3'); Guide = 'EXTERNAL_COMPARISON.md item 10 (a prefetch-timing knob: GEN ids must not change; compare decode tok/s)'
+    Pass = { param($t, $x) P-Cmp $t $x }
+    Cmds = @((New-PsCmd -Desc 'GEN: ids pf_lead 3 vs 2' -Script $genCmp -Out (PathJoin $RsD 'l32-pf-lead-gen-compare.txt') -Data @{ pairs = @(, @((PathJoin $RsD 'l32-pf-lead2.txt'), (PathJoin $RsD 'l32-pf-lead3.txt'))) })) }
 
 # ------------------------------------------------------------------------------------------------------------------
 # Selection

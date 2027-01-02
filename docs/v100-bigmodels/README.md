@@ -1,4 +1,4 @@
-# V100 BigModels: runs A, B and C
+# V100 BigModels: runs A, B, C and D
 
 This branch (`Claude-BigModels`) does two things:
 1. Runs models that are bigger than VRAM + RAM by streaming from the SSD. The flagship is DeepSeek-V4.1-Flash at its
@@ -25,6 +25,9 @@ correctness fix. Each item's section gives its switch, its test, what passing me
 | Ling32 + Glimmer | [ling32-glimmer.md](ling32-glimmer.md) | A, C |
 | NemoChonk (Mistral 5) | [nemochonk.md](nemochonk.md) | A, C |
 | Hy4 (both programs) + Inkling | [hy4-inkling.md](hy4-inkling.md) | A, B |
+| Batch 2, core engine | [batch2-core.md](batch2-core.md) | D |
+| Batch 2, Ling32 | [batch2-ling32.md](batch2-ling32.md) | D |
+| Batch 2, DeepSeek-V4.1 + NemoChonk | [batch2-dsv41-ncx.md](batch2-dsv41-ncx.md) | D |
 
 ## Before the runs
 
@@ -122,9 +125,24 @@ Kernel tests that need no model come first in every guide. Run them before the m
   - V5a: GDP scan on WMMA
   - V5b: quantised-KV MQA on WMMA
 
+## Run D: batch 2 (start-here list)
+
+The "Start here" items of [EXTERNAL_COMPARISON.md](EXTERNAL_COMPARISON.md), in three guides:
+[batch2-core.md](batch2-core.md), [batch2-ling32.md](batch2-ling32.md) and [batch2-dsv41-ncx.md](batch2-dsv41-ncx.md), plus
+item 10's env-only sweeps (`DS4_STORE_POLICY`, `DS4_READ_SPLIT`, `DS4_STORE_THREADS`, `STRATA_L32_S8P1_NR`,
+`STRATA_L32_PF_LEAD`). These items are **on by default**, so the box must confirm them:
+- **BM2-1:** the `I8H_LDH` 136 -> 140 pitch (bit-identical): `native_i8_parity --i8h`.
+- **The q4s zero-point fix** (commit `b0fe964c5`, BM2-5c fix): a correctness fix that changes q4_lite prompt output on
+  Volta/Turing. `q4s_parity` `[5]` must say `(q - 7.5) * eff 0 of ...`, and needles must stay 3/3.
+- **BM2-2:** ncx `NCX_OLDTC_SKIP16=1` (skip the empty second tile): golden byte-identical with the v1 kernels forced.
+- **The ling32 V3 LOP3 decode** (BM2-5l, on inside the opt-in `STRATA_L32_V3`): `ling32_bm2_test`, `ling32_v3_test`, and
+  identical `GEN:` ids with LOP3 on and off.
+- **The probe gates** (BM2-6l ling32 V3, BM2-6d dsv41 `DS4_MOE884` / `DS4_ATTN_WMMA70`): probe `ok` on the box, and the
+  forced-failure fallback works.
+
 ## Results
 
-Save each run under `docs/bench-results/2027-01-XX-v100-bigmodels-run<A|B|C>/<area>/`. The file names are listed in each
+Save each run under `docs/bench-results/2027-01-XX-v100-bigmodels-run<A|B|C|D>/<area>/`. The file names are listed in each
 guide. Keep every engine run's stderr, because it says which path each switch took. Commit the folders, push, and tell me
 "results are up". I'll read them, decide which defaults can flip, and fix what failed.
 
@@ -138,9 +156,19 @@ build of a parent commit or a human judgement are listed as MANUAL, with the gui
 paths (one key per placeholder in the guides: `$L32`, `$U`, `$HY4SQ`, ...) and `ReloadCommand`, the command that starts the
 driving model. A step whose key is empty is SKIPPED with "set <key> in the models file".
 
+**Run D: batch 2 (start-here list).** Ids `D.*`, from the "Runner steps" tables of [batch2-core.md](batch2-core.md),
+[batch2-ling32.md](batch2-ling32.md) and [batch2-dsv41-ncx.md](batch2-dsv41-ncx.md), plus EXTERNAL_COMPARISON.md item 10's
+sweeps. It needs no new models-file keys (it uses `$L32`, `$U`, `DsPerfM` / `DsPerfE`), and `-Run D` alone builds what it
+runs. Steps that an A/B/C step already runs with the same command are not repeated: those steps also list run D and keep
+their output in their own run folder (`A.l32.V3.ctest-v3chain`, `A.l32.R47.*`, and `B.dsperf.base`, `lfu`, `split2`,
+`split4`, `thr16`, `ids-cmp`). Confirm the default-on items first: BM2-1 i8h pitch, the q4s zero-point fix `b0fe964c5`
+(changes q4_lite output on Volta/Turing), BM2-2 ncx skip16, the ling32 V3 LOP3, and the probe gates (see
+[Run D](#run-d-batch-2-start-here-list)).
+
 **The driver's flow** (the LLM agent on this V100 holds about 30 of 32 GB VRAM and 150 of 192 GB RAM, can unload itself, and
 cannot reload itself):
-1. Run `powershell -NoProfile -File tools\fork\v100_bm\start_bm.ps1 -Run A,B,C` (add any `run_bm.ps1` parameter). It starts
+1. Run `powershell -NoProfile -File tools\fork\v100_bm\start_bm.ps1 -Run A,B,C,D` (the default; add any `run_bm.ps1`
+   parameter, e.g. `-Run D` for batch 2 alone). It starts
    `run_bm.ps1 -Unattended` detached (through WMI, so it is not a child of the driver), writes
    `docs\bench-results\<date>-v100-bigmodels-runner\runner.json` (launcher and runner PID, start time, log paths) and returns.
 2. Unload.
@@ -165,7 +193,7 @@ processes held how much, and the free RAM). Steps that do not need the card stil
 downloads, the repack, and the comparison steps. The summaries, `runner-done.json` and the reload still happen. The same holds
 after `-MaxHours` (12), a crash, or a failed step: the end of the run is a `finally` block.
 
-**Outputs.** Per run: `docs\bench-results\<date>-v100-bigmodels-run<A|B|C>\<area>\` with the file names the guides give (a few
+**Outputs.** Per run: `docs\bench-results\<date>-v100-bigmodels-run<A|B|C|D>\<area>\` with the file names the guides give (a few
 extra, named in the step table: compare files, `.prompt-ids.txt` inputs, stdout of runs whose stderr is the guide's log), plus
 `SUMMARY.md` and `summary.json` (every step: result PASS / FAIL / INFO / SKIPPED / MANUAL, time, output file, reason or guide
 section), rewritten after every step. The runner folder `...-runner\` holds `runner.json`, `runner.log`,
