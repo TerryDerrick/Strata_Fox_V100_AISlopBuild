@@ -1794,7 +1794,7 @@ void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const u
         }
     }
     static const bool splitx = [] { const char* e = std::getenv("STRATA_L32_MLA_SPLITX"); return e != nullptr && e[0] == '1'; }();   // E9b: separate cross-term chains (fragment kernel only)
-    static const bool splitd = [] { const char* e = std::getenv("STRATA_L32_MLA_SPLITD"); return e != nullptr && e[0] == '1'; }();   // U22: Split-D 8-warp kernel (2 groups x half-D, Q in fragments); wins the dispatch when on
+    static const bool splitd = [] { const char* e = std::getenv("STRATA_L32_MLA_SPLITD"); return e == nullptr || e[0] != '0'; }();   // U22: Split-D 8-warp kernel (2 groups x half-D, Q in fragments) is the DEFAULT frag path (-19%); STRATA_L32_MLA_SPLITD=0 restores the chain kernel
 #endif
 #if defined(L32_MLA_NATIVE)
     const size_t attn_smem_n = static_cast<size_t>(kEWarps) * 16 * kQK * 2 * sizeof(__half) + kStageBytes;   // the from-scratch native kernel: Q (full stride) 49.2 KB + one stage [Ks|Kl -> P -> Tcw] + [Vs|Vl -> c1/cx] 43 KB = 92.2 KB
