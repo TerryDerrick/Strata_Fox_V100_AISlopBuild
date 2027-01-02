@@ -2730,20 +2730,54 @@ __device__ __forceinline__ void bf8_to_h8(const uint4& raw, float scale, __half*
     for (int i = 0; i < 8; ++i) hv[i] = __float2half_rn(fminf(fmaxf(__bfloat162float(b[i]) * scale, -65504.f), 65504.f));
     *reinterpret_cast<uint4*>(dst) = *reinterpret_cast<const uint4*>(hv);
 }
+// BM-V5b: 8 consecutive elements [c, c + 8) of KV row p of a Q8_0 (KVF 1: 8 blocks x {fp16 d, 32 x int8} = 272 B) or Q4_0 (KVF 2: 8 blocks x
+// {fp16 d, 16 B: byte e = element e (low nibble) and e + 16 (high nibble)} = 144 B) cache, as 8 FP16 values: d * q rounded once with the
+// saturating clamp, the arithmetic of the sm_75 kernel's stage_kv (mqa_f2(sc * q)). c is a multiple of 8, so the 8 never straddle a block.
+template <int KVF>
+__device__ __forceinline__ uint4 kvq_to_h8(const uint8_t* __restrict__ cache, int p, int c) {
+    __align__(16) __half hv[8];
+    if constexpr (KVF == 1) {
+        const uint8_t* bp = cache + (size_t)p * 272u + (size_t)(c >> 5) * 34u;
+        const float d = __half2float(__ushort_as_half(*reinterpret_cast<const uint16_t*>(bp)));
+        const uint16_t* qs = reinterpret_cast<const uint16_t*>(bp + 2 + (c & 31));   // 2-byte aligned (34-byte blocks)
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const uint16_t w = qs[i];
+            hv[2 * i + 0] = __float2half_rn(fminf(fmaxf(d * (float)(int8_t)(w & 0xFFu), -65504.f), 65504.f));
+            hv[2 * i + 1] = __float2half_rn(fminf(fmaxf(d * (float)(int8_t)(w >> 8), -65504.f), 65504.f));
+        }
+    } else {
+        const uint8_t* bp = cache + (size_t)p * 144u + (size_t)(c >> 5) * 18u;
+        const float d = __half2float(__ushort_as_half(*reinterpret_cast<const uint16_t*>(bp)));
+        const int j0 = c & 31;
+        const uint16_t* qs = reinterpret_cast<const uint16_t*>(bp + 2 + (j0 & 15));
+        const int sh = (j0 >> 4) * 4;   // elements 0..15 are the low nibbles, 16..31 the high ones
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const uint16_t w = qs[i];
+            hv[2 * i + 0] = __float2half_rn(fminf(fmaxf(d * (float)((int)((w >> sh) & 0xFu) - 8), -65504.f), 65504.f));
+            hv[2 * i + 1] = __float2half_rn(fminf(fmaxf(d * (float)((int)((w >> (8 + sh)) & 0xFu) - 8), -65504.f), 65504.f));
+        }
+    }
+    return *reinterpret_cast<const uint4*>(hv);
+}
 }  // namespace mqa70
 
-template <bool SPARSE>
+// KVF (BM-V5b): 0 = BF16 KV (the kernel as it was), 1 = Q8_0, 2 = Q4_0 (NCX_MQA_V70Q=1; before, a quantised KV took nc_mqa_attention's scalar path)
+template <bool SPARSE, int KVF = 0>
 __global__ void __launch_bounds__(128, 2) k_mqa_prefill_wmma_v70(
     const __nv_bfloat16* __restrict__ q,
-    const __nv_bfloat16* __restrict__ k_cache,
-    const __nv_bfloat16* __restrict__ v_cache,
+    const void* __restrict__ k_cache_v,
+    const void* __restrict__ v_cache_v,
     const int32_t* __restrict__ sparse_idx,
     int topk, __nv_bfloat16* __restrict__ out, int pos_start) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 700
-    (void)q; (void)k_cache; (void)v_cache; (void)sparse_idx; (void)topk; (void)out; (void)pos_start;
+    (void)q; (void)k_cache_v; (void)v_cache_v; (void)sparse_idx; (void)topk; (void)out; (void)pos_start;
 #else
     using namespace nvcuda;
     using namespace mqa70;
+    const __nv_bfloat16* __restrict__ k_cache = static_cast<const __nv_bfloat16*>(k_cache_v);
+    const __nv_bfloat16* __restrict__ v_cache = static_cast<const __nv_bfloat16*>(v_cache_v);
     extern __shared__ __align__(128) uint8_t smem_raw[];
     __half* sQ = reinterpret_cast<__half*>(smem_raw);
     __half* sK = reinterpret_cast<__half*>(smem_raw + SM_Q);
@@ -2783,8 +2817,13 @@ __global__ void __launch_bounds__(128, 2) k_mqa_prefill_wmma_v70(
             kraw[k] = make_uint4(0u, 0u, 0u, 0u);
             vraw[k] = make_uint4(0u, 0u, 0u, 0u);
             if (p >= 0) {
-                kraw[k] = *reinterpret_cast<const uint4*>(k_cache + (size_t)p * 256 + c);
-                vraw[k] = *reinterpret_cast<const uint4*>(v_cache + (size_t)p * 256 + c);
+                if constexpr (KVF == 0) {
+                    kraw[k] = *reinterpret_cast<const uint4*>(k_cache + (size_t)p * 256 + c);
+                    vraw[k] = *reinterpret_cast<const uint4*>(v_cache + (size_t)p * 256 + c);
+                } else {   // quantised KV: dequantised to FP16 in registers while the previous tile computes
+                    kraw[k] = kvq_to_h8<KVF>(static_cast<const uint8_t*>(k_cache_v), p, c);
+                    vraw[k] = kvq_to_h8<KVF>(static_cast<const uint8_t*>(v_cache_v), p, c);
+                }
             }
         }
     };
@@ -2794,8 +2833,13 @@ __global__ void __launch_bounds__(128, 2) k_mqa_prefill_wmma_v70(
         for (int k = 0; k < 4; ++k) {
             const int i = tid + 128 * k;
             const int kr = i >> 5, c = (i & 31) * 8;
-            bf8_to_h8(kraw[k], 1.0f, sK + kr * LDH + c);
-            bf8_to_h8(vraw[k], 1.0f, sV + kr * LDH + c);
+            if constexpr (KVF == 0) {
+                bf8_to_h8(kraw[k], 1.0f, sK + kr * LDH + c);
+                bf8_to_h8(vraw[k], 1.0f, sV + kr * LDH + c);
+            } else {
+                *reinterpret_cast<uint4*>(sK + kr * LDH + c) = kraw[k];
+                *reinterpret_cast<uint4*>(sV + kr * LDH + c) = vraw[k];
+            }
             if (c == 0) s_ok[kr] = okr[k];
         }
         __syncthreads();
@@ -3220,12 +3264,16 @@ static bool launch_mqa_prefill_whole_row_impl(const __nv_bfloat16* q, const void
         }
     }
     static const bool v70_env = !std::getenv("NCX_MQA_V70") || std::atoi(std::getenv("NCX_MQA_V70")) != 0;
-    if (sm_ver == 70 && kv_fmt == 0 && v70_env) {
-        if (sparse_idx != nullptr) {
-            k_mqa_prefill_wmma_v70<true><<<T, 128, mqa70::SMEM, st>>>(q, (const __nv_bfloat16*)k_cache, (const __nv_bfloat16*)v_cache, sparse_idx, topk, out, pos_start);
-        } else {
-            k_mqa_prefill_wmma_v70<false><<<T, 128, mqa70::SMEM, st>>>(q, (const __nv_bfloat16*)k_cache, (const __nv_bfloat16*)v_cache, nullptr, 0, out, pos_start);
-        }
+    // BM-V5b: NCX_MQA_V70Q=1 (default 0) also takes a Q8_0 / Q4_0 KV cache onto the sm_70 WMMA kernel (otherwise: nc_mqa_attention, scalar split-KV)
+    static const bool v70q_env = std::getenv("NCX_MQA_V70Q") && std::atoi(std::getenv("NCX_MQA_V70Q")) != 0;
+    if (sm_ver == 70 && v70_env && (kv_fmt == 0 || (v70q_env && (kv_fmt == 1 || kv_fmt == 2)))) {
+        const int32_t* sp = sparse_idx;
+        const int tk = sparse_idx ? topk : 0;
+#define NCX_MQA70_LAUNCH(S, F) k_mqa_prefill_wmma_v70<S, F><<<T, 128, mqa70::SMEM, st>>>(q, k_cache, v_cache, sp, tk, out, pos_start)
+        if (kv_fmt == 0) { if (sp) NCX_MQA70_LAUNCH(true, 0); else NCX_MQA70_LAUNCH(false, 0); }
+        else if (kv_fmt == 1) { if (sp) NCX_MQA70_LAUNCH(true, 1); else NCX_MQA70_LAUNCH(false, 1); }
+        else { if (sp) NCX_MQA70_LAUNCH(true, 2); else NCX_MQA70_LAUNCH(false, 2); }
+#undef NCX_MQA70_LAUNCH
         return true;
     }
 #else

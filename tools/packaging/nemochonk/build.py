@@ -693,7 +693,10 @@ def main(argv=None) -> int:
     ap.add_argument("--platform", default=None, help="default: this machine (a dry run may name another)")
     ap.add_argument("--variant", default=None, choices=("cuda13", "cuda12", *HIP_VARIANTS), help="CUDA: cuda13 (default) or cuda12; HIP on Linux: the card family (rx9070, rx7900, rx6000, halo, gfx1151)")
     ap.add_argument("--version", default="", help="not needed: the shared engine version; if given it must equal it")
-    ap.add_argument("--cuda-archs", default="", help='CMake list; default "75;86;89;90a;120a" (cuda13), "60;61;70;75" (cuda12), "121a" (Spark)')
+    ap.add_argument("--cuda-archs", default="",
+                    help=f'CMake list (one arch, e.g. "70", builds much faster on a single-card box); default for the ncx tree (dialect pr, the shipped program): '
+                         f'"{PR_CUDA_ARCHS["cuda13"]}" (cuda13), "{PR_CUDA_ARCHS["cuda12"]}" (cuda12; 120a needs CUDA >= 12.8), "{PR_CUDA_ARCHS["spark"]}" (Spark); '
+                         f'pack tree: "{CUDA_ARCHS["cuda13"]}" (cuda13), "{CUDA_ARCHS["cuda12"]}" (cuda12)')
     ap.add_argument("--hip-archs", default="", help=f'default "{HIP_ARCHS}"')
     ap.add_argument("--sycl-targets", default="", help=f'default "{SYCL_TARGETS}"')
     ap.add_argument("--ptx-mxf4", action="store_true", help="compile the Blackwell block-scaled MXFP4 PTX path (-DNEMOCHONK_ENABLE_PTX_MXF4=1); off until the CUDA lane has proved it")

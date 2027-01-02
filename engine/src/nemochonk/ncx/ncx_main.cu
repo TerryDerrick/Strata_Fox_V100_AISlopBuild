@@ -712,6 +712,11 @@ struct Engine {
         if (d_hip_colw2_ptrs) { (void)cudaFree(d_hip_colw2_ptrs); d_hip_colw2_ptrs = nullptr; }
 #else
         if (prefill_lt) (void)cublasLtDestroy(prefill_lt);
+        if (arch_ready) { (void)cudaDeviceSynchronize(); f16_trunk_report(); }  // BM-N1 NCX_F16_AUDIT=2
+        for (auto& kv : f16_flagged) if (kv.second) (void)cudaFree(kv.second);
+        f16_flagged.clear();
+        if (d_f16_rs) { (void)cudaFree(d_f16_rs); d_f16_rs = nullptr; }
+        if (d_f16_cache) { (void)cudaFree(d_f16_cache); d_f16_cache = nullptr; f16_cache.clear(); }
 #endif
         if (arch_ready) (void)cudaDeviceSynchronize();
         // Issue #11745 / #12882: explicitly unregister pinned host vectors and release pinned host allocations before destruction.
@@ -2301,6 +2306,7 @@ struct Engine {
 #else
         (void)ld_y; (void)y_off; (void)a16_ready;
         if (prefill_lt && M > 8) return prefill_projection(x, w, y, CUDA_R_16BF, M, N, K);
+        if (f16_audit >= 2 && d_f16_cnt && M > 8) ncx::launch_f16_range_bf16(x, (size_t)M * K, d_f16_cnt + 3, st);  // BM-N1: sm_70/75 WMMA GEMM inputs
 #endif
         bf16* sc = bf16_f32_scratch(w, M, N, K, true);
         nc_bf16_linear(cb, x, w, y, M, N, K, st, sc ? sc : trunk_f32_scratch(N, K, M));
@@ -2315,6 +2321,7 @@ struct Engine {
         }
 #if !defined(STRATA_USE_HIP)
         if (prefill_lt && M > 8) return prefill_projection(x, w, y, CUDA_R_32F, M, N, K);
+        if (f16_audit >= 2 && d_f16_cnt && M > 8) ncx::launch_f16_range_bf16(x, (size_t)M * K, d_f16_cnt + 3, st);  // BM-N1: sm_70/75 WMMA GEMM inputs
 #endif
         nc_bf16_linear_f32(cb, x, w, y, M, N, K, st, bf16_f32_scratch(w, M, N, K, false));
     }
@@ -2359,24 +2366,223 @@ struct Engine {
         const size_t c32_cap = (xs.h ? (size_t)Tcap * TOPK * IDIM : c32_elems);
         if (!f16tc || !a16 || !c32 || !wscr || M > Tcap || w.K > 12288 || (w.K & 7)) return false;
         __half* w16 = reinterpret_cast<__half*>(wscr);
-        if (w.is_iq()) ncx::launch_decode_iq_h(w.code, w.raw, w.N, w.K, w16, st);
+        const __half* wg = w16;            // the FP16 weight the GEMM reads
+        float* wcs = nullptr;              // BM-N1: per-row scales of a flagged weight (nullptr = none flagged, the normal case)
+        if (f16_rowscale && !f16_flagged.empty()) {
+            auto it = f16_flagged.find(qkey(w));
+            if (it != f16_flagged.end()) wcs = it->second;
+        }
+        const __half* cached = (wcs || f16_cache.empty()) ? nullptr : f16_cache_get(w);
+        if (cached) wg = cached;           // BM-N2: dequantised once at load by the same kernel below, so the same bytes
+        else if (wcs) ncx::launch_dequant_q8_h_rowscale(w.q, w.sc, w.N, w.K, w.fwht, w16, wcs, st);
+        else if (w.is_iq()) ncx::launch_decode_iq_h(w.code, w.raw, w.N, w.K, w16, st);
         else if (w.is_qsub()) ncx::launch_dequant_qsub_h(w.code, w.raw, w.hi, w.sd, w.su, w.N, w.K, w.fwht, w16, st);
         else ncx::launch_dequant_q8_h(w.q, w.sc, w.N, w.K, w.fwht, w16, st);
-        ncx::launch_bf16_to_h(x, a16, (size_t)M * w.K, st);
+        if (f16_audit >= 2 && d_f16_cnt) ncx::launch_f16_range_bf16(x, (size_t)M * w.K, d_f16_cnt, st);  // BM-N1 activation counts
+        float* rs = nullptr;
+        if (f16_rowscale && d_f16_rs) { rs = d_f16_rs; ncx::launch_bf16_to_h_rowscale(x, M, w.K, a16, rs, st); }
+        else ncx::launch_bf16_to_h(x, a16, (size_t)M * w.K, st);
         cublasSetStream(cb, st);
         const float one = 1.0f, zero = 0.0f;
         const int nsl = (int)std::min<size_t>((size_t)w.N, (c32_cap / (size_t)M) & ~(size_t)7);
         for (int n0 = 0; n0 < w.N; n0 += nsl) {
             const int nn = std::min(nsl, w.N - n0);
-            const cublasStatus_t s = cublasGemmEx(cb, CUBLAS_OP_T, CUBLAS_OP_N, nn, M, w.K, &one, w16 + (size_t)n0 * w.K, CUDA_R_16F, w.K, a16, CUDA_R_16F, w.K, &zero,
+            const cublasStatus_t s = cublasGemmEx(cb, CUBLAS_OP_T, CUBLAS_OP_N, nn, M, w.K, &one, wg + (size_t)n0 * w.K, CUDA_R_16F, w.K, a16, CUDA_R_16F, w.K, &zero,
                                                   c32, CUDA_R_32F, nn, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP);
             if (s != CUBLAS_STATUS_SUCCESS) { std::fprintf(stderr, "[ncx] fp16 trunk GEMM failed (%d)\n", (int)s); std::exit(2); }
-            if (yb) ncx::launch_slice_out_bf16(c32, M, nn, w.N, n0, yb, st);
+            if (rs || wcs) {
+                if (yb) ncx::launch_slice_out_scaled_bf16(c32, M, nn, w.N, n0, rs, wcs, yb, st);
+                else ncx::launch_slice_out_scaled_f32(c32, M, nn, w.N, n0, rs, wcs, yf, st);
+            } else if (yb) ncx::launch_slice_out_bf16(c32, M, nn, w.N, n0, yb, st);
             else ncx::launch_slice_out_f32(c32, M, nn, w.N, n0, yf, st);
         }
         return true;
 #endif
     }
+#if !defined(STRATA_USE_HIP)
+    // ---- BM-N1 / BM-N2: the FP16 trunk prefill of sm_70 / sm_75 (f16tc) ----
+    // BM-N1 NCX_F16_AUDIT (default 1 where f16tc is on, 0 = off): at load every trunk matrix the FP16 path converts is scanned for values FP16
+    //   cannot hold (|v| > 65504 saturates to 65504; nonzero |v| < 2^-14 become subnormals, error <= 2^-25), one log line with the counts and
+    //   one per flagged matrix. 2 = also count the activations each FP16 trunk GEMM converts, reported when the engine exits. Read-only: the
+    //   scan runs on its own temporary buffers, which are freed before the expert pool is sized, so nothing else changes.
+    //   Measured on the real NemoChonk Ultra pack (HTTP range fetch of 156 BF16 + 12 S8_K trunk tensors, 531 M values): 0 values above 65504,
+    //   largest |w| = 2.39; the relu^2 activations are clamped at CLAMP^2 = 256 and the other GEMM inputs are RMS-normed, so the old path is
+    //   not known to saturate anything (details: docs/v100-bigmodels/nemochonk.md, BM-N1).
+    // BM-N1 NCX_F16_ROWSCALE=1 (default 0): the exact route. Activation rows are scaled by a power of two into range and the output rows scaled
+    //   back (k_bf16_to_h_rowscale / k_slice_out_scaled), and S8_K matrices the audit flagged get per-row power-of-two weight scales. Rows
+    //   inside the range get the scale 1.0f: bit-identical to the old path wherever the old path did not saturate.
+    // BM-N2 NCX_F16_CACHE=1 (default 0): the S8_K / S4_K / S3_K / MXFP4 / IQ layer weights are dequantised to FP16 ONCE at load (by the same
+    //   kernels trunk_f16 runs per GEMM) into one VRAM arena, and trunk_f16 reads them instead of re-dequantising every weight on every
+    //   prefill GEMM. Same FP16 bytes into the same cuBLAS call with the same leading dimensions: bit-identical tokens. It costs VRAM that
+    //   the expert pool would otherwise get (Ultra: about 6 GiB for all layer weights), taken before the pool is sized; NCX_F16_CACHE_GIB
+    //   caps it (matrices are taken in layer order until the cap). The decode path still reads the int8 weights.
+    int f16_audit = 0;
+    bool f16_rowscale = false;
+    unsigned long long* d_f16_cnt = nullptr;   // NCX_F16_AUDIT=2: [0..2] FP16 trunk GEMM activations, [3..5] sm_70 BF16 WMMA GEMM activations
+    float* d_f16_rs = nullptr;                 // NCX_F16_ROWSCALE: [Tcap] activation row scales
+    std::map<const void*, float*> f16_flagged; // weight -> per-row scale buffer [N] (only matrices with values above 65504)
+    struct F16Cached { const __half* w16; int N, K; };
+    std::map<const void*, F16Cached> f16_cache;        // keyed by the int8 / raw weight pointer, checked against N and K (row-slice views share pointers)
+    __half* d_f16_cache = nullptr;
+    size_t f16_cache_bytes = 0;
+    static const void* qkey(const QLin& w) { return w.q ? static_cast<const void*>(w.q) : static_cast<const void*>(w.raw); }
+    const __half* f16_cache_get(const QLin& w) const {
+        auto it = f16_cache.find(qkey(w));
+        return (it == f16_cache.end() || it->second.N != w.N || it->second.K != w.K) ? nullptr : it->second.w16;
+    }
+    // every trunk matrix of the layers, with a label for the log (the same set as the L2 warm-up ranges)
+    template <class F>
+    void for_each_trunk_qlin(F&& f) {
+        for (size_t li = 0; li < L.size(); ++li) {
+            Layer& l = L[li];
+            const int id = l.lid;
+            if (l.mixer == 1) {
+                if (l.gdp.split_in) { for (int k = 0; k < 6; ++k) f(l.gdp.w_in_parts[k], id, "gdp.w_in_part"); }
+                else f(l.gdp.w_in, id, "gdp.w_in");
+                f(l.gdp.wo, id, "gdp.wo");
+            }
+            if (l.mixer == 2) { f(l.dsa.wq, id, "dsa.wq"); f(l.dsa.wo, id, "dsa.wo"); }
+            if (l.ffn == 1) { f(l.d_w1, id, "ffn.w1"); f(l.d_w2, id, "ffn.w2"); }
+            if (l.ffn == 2) {
+                f(l.sh_w1, id, "shared.w1"); f(l.sh_w2, id, "shared.w2");
+                if (l.down_q.is_iq()) f(l.down_q, id, "latent.down");
+                if (l.up_q.is_iq()) f(l.up_q, id, "latent.up");
+            }
+        }
+    }
+    void f16_trunk_setup() {
+        auto env_i = [](const char* k, int dflt) { const char* e = std::getenv(k); return e ? std::atoi(e) : dflt; };
+        f16_audit = env_i("NCX_F16_AUDIT", 1);
+        f16_rowscale = env_i("NCX_F16_ROWSCALE", 0) != 0;
+        const bool want_cache = env_i("NCX_F16_CACHE", 0) != 0;
+        if (!f16tc) return;
+        if (f16_rowscale) f16_audit = std::max(f16_audit, 1);   // the weight route needs the flags
+        if (f16_audit >= 1) f16_audit_weights();
+        if (f16_audit >= 2) {
+            if (cudaMalloc(&d_f16_cnt, 6 * sizeof(unsigned long long)) != cudaSuccess) { d_f16_cnt = nullptr; (void)cudaGetLastError(); }
+            else CK(cudaMemset(d_f16_cnt, 0, 6 * sizeof(unsigned long long)));
+        }
+        if (f16_rowscale) {
+            if (cudaMalloc(&d_f16_rs, (size_t)std::max(Tcap, 1) * sizeof(float)) != cudaSuccess) {
+                d_f16_rs = nullptr;
+                (void)cudaGetLastError();
+                std::fprintf(stderr, "[ncx] NCX_F16_ROWSCALE: no VRAM for the row scales, exact route off\n");
+            }
+        }
+        if (want_cache) f16_cache_build();
+    }
+    void f16_audit_weights() {
+        struct Item { const QLin* w; int lid; const char* role; const bf16* bf; size_t n; };
+        std::vector<Item> items;
+        for_each_trunk_qlin([&](const QLin& w, int lid, const char* role) {
+            if (w.N > 0 && w.K > 0 && (w.q || w.raw || w.bf)) items.push_back({&w, lid, role, w.bf, (size_t)w.N * w.K});
+        });
+        for (Layer& l : L) {   // the BF16 matrices of the MoE layers run on the sm_70 / sm_75 FP16 WMMA GEMM of nc_bf16_linear (audit only)
+            if (l.ffn != 2) continue;
+            if (l.gate) items.push_back({nullptr, l.lid, "gate(bf16)", l.gate, (size_t)NEXP * H});
+            if (l.down && !l.down_q.is_iq()) items.push_back({nullptr, l.lid, "latent.down(bf16)", l.down, (size_t)LAT * H});
+            if (l.up && !l.up_q.is_iq()) items.push_back({nullptr, l.lid, "latent.up(bf16)", l.up, (size_t)H * LAT});
+        }
+        if (items.empty()) return;
+        const double t0 = now_s();
+        unsigned long long* d_cnt = nullptr;
+        if (cudaMalloc(&d_cnt, items.size() * 3 * sizeof(unsigned long long)) != cudaSuccess) { (void)cudaGetLastError(); return; }
+        CK(cudaMemsetAsync(d_cnt, 0, items.size() * 3 * sizeof(unsigned long long), st));
+        size_t tmp_elems = 0;
+        for (const Item& it : items) if (!it.bf && !it.w->q) tmp_elems = std::max(tmp_elems, it.n);
+        bf16* tmp = nullptr;
+        if (tmp_elems && cudaMalloc(&tmp, tmp_elems * sizeof(bf16)) != cudaSuccess) { tmp = nullptr; (void)cudaGetLastError(); }
+        size_t skipped = 0, elems = 0;
+        for (size_t i = 0; i < items.size(); ++i) {
+            const Item& it = items[i];
+            unsigned long long* c = d_cnt + 3 * i;
+            if (it.bf) ncx::launch_f16_range_bf16(it.bf, it.n, c, st);
+            else if (it.w->q) ncx::launch_f16_range_q8(it.w->q, it.w->sc, it.w->N, it.w->K, it.w->fwht, c, st);
+            else if (tmp) {   // S4_K / S3_K / MXFP4 / IQ: the BF16 dequantisation keeps the range (FP32 -> BF16 rounds the mantissa only)
+                if (it.w->is_iq()) ncx::launch_decode_bf16(it.w->code, it.w->raw, it.w->N, it.w->K, false, nullptr, tmp, st);
+                else ncx::launch_dequant_qsub(it.w->code, it.w->raw, it.w->hi, it.w->sd, it.w->su, it.w->N, it.w->K, it.w->fwht, tmp, st);
+                ncx::launch_f16_range_bf16(tmp, it.n, c, st);
+            } else { ++skipped; continue; }
+            elems += it.n;
+        }
+        std::vector<unsigned long long> h(items.size() * 3);
+        CK(cudaMemcpyAsync(h.data(), d_cnt, h.size() * sizeof(unsigned long long), cudaMemcpyDeviceToHost, st));
+        CK(cudaStreamSynchronize(st));
+        if (tmp) cudaFree(tmp);
+        cudaFree(d_cnt);
+        unsigned long long sat = 0, sub = 0, nf = 0;
+        size_t flagged = 0;
+        for (size_t i = 0; i < items.size(); ++i) {
+            sat += h[3 * i]; sub += h[3 * i + 1]; nf += h[3 * i + 2];
+            if (h[3 * i] || h[3 * i + 2]) {
+                ++flagged;
+                const Item& it = items[i];
+                std::fprintf(stderr, "[ncx] f16-audit: layer %d %s [%d x %d]: %llu values above 65504, %llu non-finite%s\n", it.lid, it.role,
+                             it.w ? it.w->N : 0, it.w ? it.w->K : 0, h[3 * i], h[3 * i + 2],
+                             (it.w && it.w->q && f16_rowscale) ? " -> exact row-scaled route" :
+                             (it.w && it.w->q) ? " (NCX_F16_ROWSCALE=1 routes it exactly)" : " (no exact route for this codec: report it)");
+                if (it.w && it.w->q && f16_rowscale && !f16_flagged.count(qkey(*it.w))) {
+                    float* cs = nullptr;
+                    if (cudaMalloc(&cs, (size_t)it.w->N * sizeof(float)) == cudaSuccess) f16_flagged[qkey(*it.w)] = cs;
+                    else (void)cudaGetLastError();
+                }
+            }
+        }
+        std::fprintf(stderr, "[ncx] f16-audit: %zu trunk matrices (%.1f M values) -> FP16: %llu saturating (>65504), %llu subnormal (<2^-14, nonzero), "
+                     "%llu non-finite; %zu flagged%s; %.0f ms (NCX_F16_AUDIT=0 skips)\n",
+                     items.size() - skipped, elems / 1e6, sat, sub, nf, flagged, skipped ? " (some IQ/qsub matrices skipped: no scratch)" : "",
+                     (now_s() - t0) * 1e3);
+    }
+    void f16_cache_build() {
+        // only the matrices trunk_f16 dequantises: S8_K when no INT8 / DP4A prefill GEMM takes it first, the qsub / IQ codecs always
+        struct Item { const QLin* w; size_t off; };
+        std::vector<Item> items;
+        const double cap_gib = std::getenv("NCX_F16_CACHE_GIB") ? std::atof(std::getenv("NCX_F16_CACHE_GIB")) : 1e9;
+        const size_t cap = (size_t)std::min(cap_gib * 1073741824.0, 1e18);
+        size_t total = 0;
+        for_each_trunk_qlin([&](const QLin& w, int, const char*) {
+            if (w.bf || w.N <= 0 || w.K > 12288 || (w.K & 7)) return;
+            if (w.q && (use_pp_dp4a || use_pp)) return;
+            if (f16_flagged.count(qkey(w)) || (!w.q && !w.raw)) return;
+            const size_t b = (((size_t)w.N * w.K * sizeof(__half)) + 255) & ~(size_t)255;   // 256-byte aligned like d_wscratch
+            if (total + b > cap) return;
+            items.push_back({&w, total});
+            total += b;
+        });
+        if (items.empty()) return;
+        size_t fb = 0, tb = 0;
+        ncx_mem_info(&fb, &tb);
+        const size_t keep = (size_t)2 << 30;   // leave room for the KV growth, the pool's minimum and the cuBLAS workspace
+        if (total + keep > fb) {
+            std::fprintf(stderr, "[ncx] NCX_F16_CACHE: needs %.2f GiB, %.2f GiB free: cache off (NCX_F16_CACHE_GIB caps it)\n", total / 1073741824.0, fb / 1073741824.0);
+            return;
+        }
+        void* p = nullptr;
+        if (cudaMalloc(&p, total) != cudaSuccess) { (void)cudaGetLastError(); std::fprintf(stderr, "[ncx] NCX_F16_CACHE: allocation failed, cache off\n"); return; }
+        d_f16_cache = static_cast<__half*>(p);
+        f16_cache_bytes = total;
+        for (const Item& it : items) {
+            const QLin& w = *it.w;
+            __half* dst = reinterpret_cast<__half*>(reinterpret_cast<uint8_t*>(p) + it.off);
+            if (w.is_iq()) ncx::launch_decode_iq_h(w.code, w.raw, w.N, w.K, dst, st);
+            else if (w.is_qsub()) ncx::launch_dequant_qsub_h(w.code, w.raw, w.hi, w.sd, w.su, w.N, w.K, w.fwht, dst, st);
+            else ncx::launch_dequant_q8_h(w.q, w.sc, w.N, w.K, w.fwht, dst, st);
+            f16_cache[qkey(w)] = F16Cached{dst, w.N, w.K};
+        }
+        CK(cudaStreamSynchronize(st));
+        std::fprintf(stderr, "[ncx] NCX_F16_CACHE: %zu trunk matrices held as FP16 (%.2f GiB of VRAM), dequantised once\n", items.size(), total / 1073741824.0);
+    }
+    void f16_trunk_report() {
+        if (!d_f16_cnt) return;
+        unsigned long long h[6] = {};
+        if (cudaMemcpy(h, d_f16_cnt, sizeof(h), cudaMemcpyDeviceToHost) != cudaSuccess) { (void)cudaGetLastError(); return; }
+        std::fprintf(stderr, "[ncx] f16-audit activations: FP16 trunk GEMMs %llu saturating / %llu subnormal / %llu non-finite; "
+                     "BF16 WMMA GEMMs %llu / %llu / %llu%s\n", h[0], h[1], h[2], h[3], h[4], h[5],
+                     (h[0] || h[3]) ? "  <- SATURATION: the FP16 path changed values (NCX_F16_ROWSCALE=1 fixes the trunk GEMMs)" : "");
+        cudaFree(d_f16_cnt);
+        d_f16_cnt = nullptr;
+    }
+#endif
     // RDNA2 prefill of a split GDP input projection (q, k, v, gate IQ + decay, beta BF16): x goes to FP16 once and each projection is written straight
     // into its columns of the [T, GDP_FUSED] row, so the six separate outputs and the pack launch are not needed.
     bool gdp_in_f16(const Gdp& g, bf16* dst, int T) {
@@ -3756,6 +3962,7 @@ bool Engine::load(const std::string& path, int ctx, int tmax) {
     }
     // On sm_75+ with use_pp && pp_tile active, every S8_K prefill GEMM (M >= 9) runs directly from int8 weights without dequant scratch (saves ~109 MiB VRAM).
     if (Tmax > 8 && (use_pp_dp4a || bf16_f32_stream != nullptr || !use_pp || !pp_tile || f16tc || pack.is_gguf)) d_wscratch = dalloc<bf16>(wscratch_elems);
+    f16_trunk_setup();  // BM-N1 audit / exact route, BM-N2 FP16 weight cache: before setup_experts() sizes the pool from the free VRAM
 #else
     {
         const char* iqppe = std::getenv("NCX_IQ_PP_INT8");
@@ -4876,7 +5083,7 @@ void Engine::setup_experts() {
             break;
         }
         // If PoolArena VMM failed while kv_elastic is ON, the static cudaMalloc/hipMalloc fallback cannot shrink or
-        // lend chunks at runtime — hold the full elastic KV growth budget + headroom so ensure_kv_for() never OOMs!
+        // lend chunks at runtime â€” hold the full elastic KV growth budget + headroom so ensure_kv_for() never OOMs!
         size_t static_bytes = pool_bytes;
         if (kv_elastic) {
             const size_t kv_hold = kv_reserved + (256ull << 20);
@@ -10756,6 +10963,7 @@ static int ncx_vmmtest() {
 #endif
 
 #include "ncx_pptest.inc"
+#include "ncx_v70test.inc"  // BM-V5a / BM-V5b: `ncx v70test`, sm_70 WMMA GDP scan + MQA parity and timing (no model)
 
 static int ncx_main_impl(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: ncx s5check|run|golden|dumptaps --model PACK ...\n"); return 1; }
@@ -10796,6 +11004,7 @@ static int ncx_main_impl(int argc, char** argv) {
         if (cmd.empty()) { std::fprintf(stderr, "ncx: no command (use serve / --serve, --info FILE, --version)\n"); return 1; }
     }
     if (cmd == "pptest") return cmd_pptest();  // sp-pp-trunk: INT8 MMA trunk prefill GEMM unit test (no model)
+    if (cmd == "v70test") return cmd_v70test(argc, argv);  // BM-V5a / BM-V5b (no model)
     if (cmd == "gbench") return ncx::gemv_bench_main();  // trunk GEMV microbench (no model)
 #if defined(STRATA_USE_HIP)
     if (cmd == "vmmtest") return ncx_vmmtest();  // elastic KV buffers: independence + kernel write / read-back

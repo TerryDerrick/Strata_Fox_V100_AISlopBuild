@@ -134,6 +134,13 @@ void launch_pp_gemm_qsub_f32(int code, const uint8_t* raw, const uint8_t* hi, co
 void launch_dequant_q8_h(const int8_t* q, const float* sc, int N, int K, bool fwht, __half* out, cudaStream_t st);
 void launch_dequant_qsub_h(int code, const uint8_t* raw, const uint8_t* hi, const uint16_t* sd, const uint32_t* su,
                            int N, int K, bool fwht, __half* out, cudaStream_t st);
+// BM-N1: FP16 range audit (cnt[3] += saturating, nonzero-subnormal, non-finite) and the exact power-of-two row-scaled FP16 route
+void launch_f16_range_q8(const int8_t* q, const float* sc, int N, int K, bool fwht, unsigned long long* cnt, cudaStream_t st);
+void launch_f16_range_bf16(const __nv_bfloat16* x, size_t n, unsigned long long* cnt, cudaStream_t st);
+void launch_bf16_to_h_rowscale(const __nv_bfloat16* x, int M, int K, __half* out, float* rs, cudaStream_t st);
+void launch_dequant_q8_h_rowscale(const int8_t* q, const float* sc, int N, int K, bool fwht, __half* out, float* cs, cudaStream_t st);
+void launch_slice_out_scaled_bf16(const float* c, int M, int nn, int N, int n0, const float* rs, const float* cs, __nv_bfloat16* y, cudaStream_t st);
+void launch_slice_out_scaled_f32(const float* c, int M, int nn, int N, int n0, const float* rs, const float* cs, float* y, cudaStream_t st);
 #endif
 void launch_bf16_to_h(const __nv_bfloat16* x, __half* out, size_t n, cudaStream_t st);
 void launch_slice_out_bf16(const float* c, int M, int nn, int N, int n0, __nv_bfloat16* y, cudaStream_t st);
@@ -174,6 +181,11 @@ void launch_gdp_prefill_fused(__nv_bfloat16* d_fused, __nv_bfloat16* q_conv, __n
                               float* ssm, const __nv_bfloat16* o_norm_w, __nv_bfloat16* d_o, __nv_bfloat16* d_onorm,
                               void* wy_ws, size_t wy_ws_bytes,
                               int T, int H, float decay_lower_bound, float eps, cudaStream_t st);
+#if !defined(STRATA_USE_HIP)
+// BM-V5a test hook (ncx v70test): the GDP scan stage alone with a forced variant (0 generic, 1 sm_70 scalar, 2 sm_70 WMMA WY, 3 sm_75+ WY)
+bool gdp_scan_variant(int variant, const __nv_bfloat16* fused, const float* A_log, const float* dt_bias, float* ssm, __nv_bfloat16* d_o,
+                      void* wy_ws, size_t wy_ws_bytes, int T, int H, float decay_lower_bound, cudaStream_t st);
+#endif
 // Milestone 4: zero-history speculative verify (read-only on live state) + single-launch 2D-grid multi-layer GDP commit
 struct GdpCommitDesc {
     const __nv_bfloat16* ver_fused;

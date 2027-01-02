@@ -270,9 +270,165 @@ bool Pack::pread_all(void* dst, uint64_t off, uint64_t n) const {
     WinHandleLease lease(this);
     return win_pread_handle(lease.hf, dst, off, n);
 }
+
+// BM-S5e (NCX_WIN_DIRECT=1, default off): unbuffered, overlapped expert reads on Windows, the counterpart of the O_DIRECT path of
+// pread_experts_batch on Linux. The buffered ReadFile above copies every slab through the system file cache: on a box whose experts
+// stream from the SSD (Ultra on a 32 GB card + RAM) the cache fills with slabs that are read once per eviction, competes with the
+// pinned expert pool for RAM, and adds a kernel-side copy per byte. FILE_FLAG_NO_BUFFERING reads go from the SSD straight into the
+// process's buffer.
+//
+// Unbuffered I/O wants the file offset, the length and the buffer address all multiples of the volume's sector size. Expert slabs
+// start anywhere, and the caller's buffer (a pinned staging slot, a RAM slab) has no such alignment, so each reader thread owns a
+// page-aligned bounce buffer: the aligned span [off & ~(A-1), roundup(off+n, A)) is read into it and the wanted bytes are copied
+// out (one memcpy at RAM speed, well above an NVMe's 3 GB/s). When offset, length and destination happen to be aligned the read
+// lands in the destination directly. The bytes delivered are the file's bytes either way, so everything downstream is bit-identical.
+//
+// One slab is split into up to kDirQd pieces issued together on an OVERLAPPED handle (queue depth kDirQd per reader thread, the
+// reader threads of pread_experts_batch multiply it), then all are awaited. A volume that refuses FILE_FLAG_NO_BUFFERING (a RAM
+// disk, a network share) or any failed read falls back to the buffered path above for that request.
+static bool win_direct_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("NCX_WIN_DIRECT");
+        return e && std::atoi(e) != 0;
+    }();
+    return on;
+}
+
+namespace {
+constexpr int kDirQd = 4;
+constexpr uint64_t kDirPieceMin = 256ull << 10;   // smaller pieces are not worth an extra request
+constexpr uint64_t kDirMaxSpan = 64ull << 20;     // one bounce buffer covers at most this; longer requests loop
+
+struct WinDirectHandle {
+    HANDLE hf = INVALID_HANDLE_VALUE;
+    HANDLE ev[kDirQd] = {};
+    uint32_t align = 4096;
+    uint8_t* buf = nullptr;
+    size_t cap = 0;
+    ~WinDirectHandle() {
+        for (HANDLE e : ev) if (e) ::CloseHandle(e);
+        if (hf != INVALID_HANDLE_VALUE) ::CloseHandle(hf);
+        if (buf) ::VirtualFree(buf, 0, MEM_RELEASE);
+    }
+    bool open(const std::string& path) {
+        hf = ::CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_NO_BUFFERING | FILE_FLAG_OVERLAPPED | FILE_FLAG_RANDOM_ACCESS, nullptr);
+        if (hf == INVALID_HANDLE_VALUE) return false;
+        FILE_STORAGE_INFO fsi{};
+        if (::GetFileInformationByHandleEx(hf, FileStorageInfo, &fsi, sizeof(fsi))) {
+            uint32_t need = 4096;
+            const uint32_t phys = fsi.PhysicalBytesPerSectorForPerformance ? (uint32_t)fsi.PhysicalBytesPerSectorForPerformance
+                                                                         : (uint32_t)fsi.LogicalBytesPerSector;
+            if (phys > need) need = phys;
+            if ((uint32_t)fsi.LogicalBytesPerSector > need) need = (uint32_t)fsi.LogicalBytesPerSector;
+            uint32_t p2 = 4096;
+            while (p2 < need && p2 < (1u << 20)) p2 <<= 1;
+            align = p2;
+        }
+        for (HANDLE& e : ev) {
+            e = ::CreateEventA(nullptr, TRUE, FALSE, nullptr);
+            if (!e) return false;
+        }
+        return true;
+    }
+    bool reserve(size_t n) {
+        if (n <= cap) return true;
+        if (buf) ::VirtualFree(buf, 0, MEM_RELEASE);
+        buf = (uint8_t*)::VirtualAlloc(nullptr, n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);  // page-aligned (4 KiB; 64 KiB granularity)
+        cap = buf ? n : 0;
+        return buf != nullptr;
+    }
+    // Read the aligned span [a0, a0 + len) into `to` (aligned address) with up to kDirQd overlapped pieces; returns bytes read
+    // (short only at the end of the file) or -1 on an error.
+    int64_t read_aligned(uint8_t* to, uint64_t a0, uint64_t len) {
+        OVERLAPPED ov[kDirQd] = {};
+        bool issued[kDirQd] = {};
+        uint64_t piece = (len + kDirQd - 1) / kDirQd;
+        if (piece < kDirPieceMin) piece = kDirPieceMin;
+        piece = (piece + align - 1) & ~(uint64_t)(align - 1);
+        int np = 0;
+        bool issue_err = false;
+        for (uint64_t o = 0; o < len && np < kDirQd; o += piece, ++np) {
+            const uint64_t want = std::min<uint64_t>(piece, len - o);
+            ov[np].Offset = (DWORD)((a0 + o) & 0xFFFFFFFFull);
+            ov[np].OffsetHigh = (DWORD)((a0 + o) >> 32);
+            ::ResetEvent(ev[np]);
+            ov[np].hEvent = ev[np];
+            if (::ReadFile(hf, to + o, (DWORD)want, nullptr, &ov[np])) { issued[np] = true; continue; }
+            const DWORD e = ::GetLastError();
+            if (e == ERROR_IO_PENDING) { issued[np] = true; continue; }
+            if (e != ERROR_HANDLE_EOF) issue_err = true;   // EOF: this piece delivers 0 bytes
+        }
+        int64_t total = 0;
+        bool ok = !issue_err, short_seen = false;
+        for (int k = 0; k < np; ++k) {   // every issued piece is awaited (also after an error) before the buffer can be reused
+            DWORD got = 0;
+            if (issued[k] && !::GetOverlappedResult(hf, &ov[k], &got, TRUE)) {
+                if (::GetLastError() != ERROR_HANDLE_EOF) ok = false;
+                got = 0;
+            }
+            const uint64_t want = std::min<uint64_t>(piece, len - (uint64_t)k * piece);
+            if (short_seen && got) ok = false;      // a hole before data: not the end of the file
+            if (got < want) short_seen = true;
+            total += got;
+        }
+        return ok ? total : -1;
+    }
+};
+
+struct WinDirectLease {
+    const Pack* p;
+    WinDirectHandle* h = nullptr;
+    explicit WinDirectLease(const Pack* pack) : p(pack) {
+        {
+            std::lock_guard<std::mutex> lk(p->win_pool_mu);
+            if (!p->win_dpool.empty()) { h = (WinDirectHandle*)p->win_dpool.back(); p->win_dpool.pop_back(); return; }
+        }
+        h = new WinDirectHandle();
+        if (!h->open(p->path)) { delete h; h = nullptr; }
+    }
+    ~WinDirectLease() {
+        if (!h) return;
+        std::lock_guard<std::mutex> lk(p->win_pool_mu);
+        p->win_dpool.push_back(h);
+    }
+};
+}  // namespace
+
+// [off, off + n) of the main file, unbuffered; false = the caller takes the buffered path (nothing partial is promised)
+bool Pack::pread_direct(void* dst, uint64_t off, uint64_t n) const {
+    if (!win_direct_on() || path.empty() || n == 0) return false;
+    if (win_direct_failed.load(std::memory_order_relaxed)) return false;
+    WinDirectLease lease(this);
+    WinDirectHandle* h = lease.h;
+    if (!h) { win_direct_failed.store(true, std::memory_order_relaxed); return false; }
+    const uint64_t A = h->align;
+    uint8_t* d = (uint8_t*)dst;
+    while (n > 0) {
+        const uint64_t a0 = off & ~(A - 1);
+        const uint64_t head = off - a0;
+        const uint64_t take = std::min<uint64_t>(n, kDirMaxSpan - head - A);   // bytes delivered by this span
+        const uint64_t a1 = (off + take + A - 1) & ~(A - 1);
+        const uint64_t span = a1 - a0;
+        const bool in_place = head == 0 && (take % A) == 0 && (((uintptr_t)d) & (A - 1)) == 0;
+        uint8_t* to = in_place ? d : nullptr;
+        if (!to) {
+            if (!h->reserve((size_t)kDirMaxSpan)) return false;
+            to = h->buf;
+        }
+        const int64_t got = h->read_aligned(to, a0, span);
+        if (got < 0 || (uint64_t)got < head + take) return false;
+        if (!in_place) std::memcpy(d, to + head, (size_t)take);
+        d += take;
+        off += take;
+        n -= take;
+    }
+    return true;
+}
 static void* anon_alloc(uint64_t n) { return ::VirtualAlloc(nullptr, (SIZE_T)n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); }
 static void anon_free(void* p, uint64_t) { if (p) ::VirtualFree(p, 0, MEM_RELEASE); }
 #else
+bool Pack::pread_direct(void*, uint64_t, uint64_t) const { return false; }  // BM-S5e: Windows only (Linux has O_DIRECT in pread_experts_batch)
 static void* anon_alloc(uint64_t n) {
     void* m = mmap(nullptr, (size_t)n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     return m == MAP_FAILED ? nullptr : m;
@@ -311,19 +467,22 @@ static void mxfp4_blocks_to_planes(const uint8_t* src, size_t n_blocks, uint8_t*
 bool Pack::pread_expert(const Expert& x, void* dst) const {
 #if defined(_WIN32)
     if (!is_gguf) {
+        if (pread_direct(dst, x.off, x.bytes)) return true;  // BM-S5e, NCX_WIN_DIRECT=1
         WinHandleLease lease(this);
         return win_pread_handle(lease.hf, dst, x.off, x.bytes);
     }
     uint8_t* d = (uint8_t*)dst;
+    // BM-S5e: a single-file .gguf reads its w1 / w2 slices unbuffered too (split files keep the buffered per-part handles)
+    auto rd = [&](void* to, uint64_t o, uint64_t len) { return (parts.empty() && pread_direct(to, o, len)) || pread_all(to, o, len); };
     if (mx_blocks || gguf_kind == GGUF_MTP) {  // MXFP4 as 17-byte GGUF blocks -> nibble plane + scale plane (lossless)
         std::vector<uint8_t> raw(std::max(x.w1_raw_bytes, x.w2_raw_bytes));
-        if (!pread_all(raw.data(), x.off, x.w1_raw_bytes)) return false;
+        if (!rd(raw.data(), x.off, x.w1_raw_bytes)) return false;
         mxfp4_blocks_to_planes(raw.data(), x.w1_raw_bytes / 17, d);
-        if (!pread_all(raw.data(), x.w2_file_off, x.w2_raw_bytes)) return false;
+        if (!rd(raw.data(), x.w2_file_off, x.w2_raw_bytes)) return false;
         mxfp4_blocks_to_planes(raw.data(), x.w2_raw_bytes / 17, d + x.w2off);
     } else {
-        if (!pread_all(d, x.off, x.w1_raw_bytes)) return false;
-        if (!pread_all(d + x.w2off, x.w2_file_off, x.w2_raw_bytes)) return false;
+        if (!rd(d, x.off, x.w1_raw_bytes)) return false;
+        if (!rd(d + x.w2off, x.w2_file_off, x.w2_raw_bytes)) return false;
     }
     if (x.w2off > x.w1_raw_bytes) std::memset(d + x.w1_raw_bytes, 0, x.w2off - x.w1_raw_bytes);
     const uint32_t tail = x.w2off + x.w2_raw_bytes;
@@ -473,7 +632,8 @@ bool Pack::pread_experts_batch(const std::vector<int>& ids, uint8_t* base, const
             while (ok.load(std::memory_order_relaxed)) {
                 const size_t i = next_sp.fetch_add(1, std::memory_order_relaxed);
                 if (i >= spans.size()) break;
-                if (!pread_all(spans[i].dst, spans[i].off, spans[i].len)) {
+                // BM-S5e: NCX_WIN_DIRECT=1 reads each span unbuffered on Windows (pread_direct is false elsewhere / when off)
+                if (!((parts.empty() && pread_direct(spans[i].dst, spans[i].off, spans[i].len)) || pread_all(spans[i].dst, spans[i].off, spans[i].len))) {
                     ok.store(false, std::memory_order_relaxed);
                     break;
                 }
@@ -538,6 +698,9 @@ void Pack::close() {
         std::lock_guard<std::mutex> lk(win_pool_mu);
         for (void* h : win_pool) if (h) ::CloseHandle((HANDLE)h);
         win_pool.clear();
+        for (void* h : win_dpool) delete (WinDirectHandle*)h;
+        win_dpool.clear();
+        win_direct_failed.store(false, std::memory_order_relaxed);
     }
     if (map) ::UnmapViewOfFile(map);
     map = nullptr;

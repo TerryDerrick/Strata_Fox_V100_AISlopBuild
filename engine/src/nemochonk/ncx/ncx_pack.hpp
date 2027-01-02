@@ -3,6 +3,7 @@
 // Written against the REAL packs (nc-cuda lane): tensor names, formats and the Section 5 layout come
 // from the shipped Compact pack, not from the docs.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -115,6 +116,8 @@ struct Pack {
     void* win_map = nullptr;
     mutable std::mutex win_pool_mu;         // P27: per-thread exclusive Windows read HANDLE pool
     mutable std::vector<void*> win_pool;    // eliminates NT synchronous file-object lock contention across reader threads
+    mutable std::vector<void*> win_dpool;   // BM-S5e: unbuffered overlapped handles + bounce buffers (NCX_WIN_DIRECT=1), one per reader thread in use
+    mutable std::atomic<bool> win_direct_failed{false};  // the volume refused FILE_FLAG_NO_BUFFERING: stay on the buffered path
     uint16_t profile = 0;
     uint64_t sec_off[6] = {}, sec_len[6] = {};
     std::string manifest_text;
@@ -163,6 +166,8 @@ struct Pack {
     void release_sec1();
     // read [off, off+n) of the file with pread (sequential/large requests, no page-fault storm)
     bool pread_all(void* dst, uint64_t off, uint64_t n) const;
+    // BM-S5e: [off, off+n) of the main file through unbuffered overlapped reads (Windows, NCX_WIN_DIRECT=1); false = not done, use pread_all
+    bool pread_direct(void* dst, uint64_t off, uint64_t n) const;
     // read one expert slab (contiguous for .strata; separate w1 + w2 slices packed into [0, w2off) + [w2off, bytes) for .gguf)
     bool pread_expert(const Expert& x, void* dst) const;
     // batch-read many experts into base + offsets[g] using file-offset sorted spans + O_DIRECT on Linux (zero page-cache thrash)
