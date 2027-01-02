@@ -1121,6 +1121,7 @@ __global__ void mla_exp_qsplit_kernel(const float* __restrict__ q, __half* __res
 
 constexpr size_t kSmem70F = kStageBytes + 4 * 16 * sizeof(float);   // [Ks | Kl | Vs | Vl] + corr[4 warps][16]: 43,264 B, two blocks per SM
 constexpr size_t kSmem70D = kStageBytes + (2 * 2 * 32 * 32 + 64) * sizeof(float);   // U22 SPLIT-D: stage + PART 16 KB + corr 64: 59,648 B, one 8-warp block per SM (Q lives in fragments, not smem)
+constexpr size_t kSmem70SO = kStageBytes + size_t(2 * 2 * 64 * 40) * sizeof(__half) + 2 * 64 * sizeof(float);   // U24 S/O: stage 43 KB + P planes x2 tiles 20 KB + corr x2 512 B = 64,000 B
 
 // grid (Npad / 64, H), 128 threads (4 warps of 16 query rows).  SPLITX = E9b, opt-in here via STRATA_L32_MLA_SPLITX (the staged kernels have no such switch).
 // U19 (split-KV, flash-decoding): with nsplit > 1 each block of grid.z covers slab keys [z * npz * 32, min((z + 1) * npz, ntiles) * 32), nsplit == ntiles_all / nsplit rounded up, and writes an independent partial
@@ -1637,6 +1638,242 @@ __global__ void __launch_bounds__(256, 1) mla_exp_attn70d_kernel(const __half* _
 
 #endif  // L32_MLA_FRAG
 #if L32_MLA_FRAG
+// U24 S/O (xormal/V100-SM_70-Flash-Attn-2-v1 pattern, notes-to-self translated): 8 warps split by PHASE, not by dim.  Warps 0..3 = S: full-D Q for their 16-row strip lives in fragments ONCE (96 regs -- fits because O warps carry no Q), run the chain's EXACT score + online softmax for strip w, publish P(t)+corr(t) to smem.  Warps 4..7 = O: hold the full-D accumulator oacc[8] (64 regs) and run PV of the PREVIOUS tile from P[(s-1)&1] while S is still on ALU/SFU softmax -- softmax never idles the tensor pipe anymore (their ceiling map: 18% softmax with HMMA idle, Q reads 10%).  K/V stay single-buffered (our two fp16 planes cannot double in 96 KB); every step: LDG next tiles -> S score(s) || O PV(s-1) -> barrier -> STS K(s+1)/V(s) -> barrier.  Numerics: identical products, identical per-output chain -- nothing moved but WHICH warp runs it and WHEN.
+__global__ void __launch_bounds__(256, 1) mla_exp_attn70so_kernel(const __half* __restrict__ Qhi, const __half* __restrict__ Qlo, int Npad, const __half* __restrict__ Khi,
+                                                                  const __half* __restrict__ Klo, const __half* __restrict__ Vhi, const __half* __restrict__ Vlo,
+                                                                  float* __restrict__ Oacc, float* __restrict__ ML, int N, int H, int pos0, int k0, int S, int nk_valid,
+                                                                  int first, float scale, int nsplit, size_t slot_o, size_t slot_m) {
+#if defined(L32_MLA_VOLTA)
+    constexpr int kPBs = 40;   // P plane row stride, as the chain kernel
+    extern __shared__ __align__(16) unsigned char smem_raw[];   // [Ks|Kl|Vs|Vl] as the chain kernel, then P planes x2 tiles, then corr x2 tiles
+    __half* Ks = reinterpret_cast<__half*>(smem_raw);
+    __half* Kl = Ks + kBK * kKS;
+    __half* Vs = Kl + kBK * kKS;
+    __half* Vl = Vs + kBK * kVS;
+    __half* PB = reinterpret_cast<__half*>(Vl + kBK * kVS);              // [2 buffers][Psh|Psl][64 rows][kPBs] halves
+    float* CSh = reinterpret_cast<float*>(PB + 2 * 2 * 64 * kPBs);       // [2][64] corr per tile buffer
+    const int tid = threadIdx.x, lane = tid & 31, w = tid >> 5;
+    const bool isS = w < 4;
+    const int u = w & 3;                                                 // strip: S warp w scores rows 16u..16u+15; O warp 4+u PVs the SAME rows one tile later
+    const int h = blockIdx.y, row0 = static_cast<int>(gridDim.x - 1 - blockIdx.x) * 64;
+    if (row0 >= N && nsplit == 1) return;
+    const int t_last = min(N - 1, row0 + 63);
+    const int nvis = min(nk_valid, pos0 + t_last + 1 - k0);
+    const int ntiles_all = nvis > 0 ? (nvis + kBK - 1) / kBK : 0;
+    const int z = static_cast<int>(blockIdx.z);
+    const int npz = (ntiles_all + nsplit - 1) / nsplit;
+    const int j0 = z * npz, j1 = min(ntiles_all, j0 + npz);
+    if (j1 == 0 && !first) return;
+    Oacc += static_cast<size_t>(z) * slot_o;
+    ML += static_cast<size_t>(z) * slot_m;
+    const int t_first = row0 + u * 16;
+    const int r0 = acc_r(lane, 0);
+    const int ta = t_first + r0, tb = ta + 2;
+    const int qa_pos = pos0 + ta, qb_pos = pos0 + tb;
+    const bool owner = (lane & 10) == 0;
+    const float neg_inf = __int_as_float(static_cast<int>(0xff800000u));
+
+    nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> oacc[8];
+    float m_a = neg_inf, m_b = neg_inf, l_a = 0.f, l_b = 0.f;
+    if (!isS) {
+#pragma unroll
+        for (int d = 0; d < 8; ++d) nvcuda::wmma::fill_fragment(oacc[d], 0.f);
+        if (!first) {
+#pragma unroll
+            for (int e = 0; e < 8; ++e) {
+                const int tok = t_first + acc_c(lane, e);
+                if (tok < N) {
+                    const float* src = Oacc + (static_cast<size_t>(tok) * H + h) * kVD + acc_r(lane, e);
+#pragma unroll
+                    for (int d = 0; d < 8; ++d) oacc[d].x[e] = src[16 * d];
+                }
+            }
+        }
+    }
+    // ---- S: continuation slabs resume the chain mid-flight -- the running m/l are the S warps' state, exactly the chain kernel's state-in
+    if (isS && !first) {
+        if (ta < N) { const size_t r = static_cast<size_t>(ta) * H + h; m_a = ML[r * 2]; l_a = owner ? ML[r * 2 + 1] : 0.f; }
+        if (tb < N) { const size_t r = static_cast<size_t>(tb) * H + h; m_b = ML[r * 2]; l_b = owner ? ML[r * 2 + 1] : 0.f; }
+    }
+    // ---- S: full-D Q in fragments ONCE (192 dims x 2 planes = 96 regs; O warps never touch it)
+    nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::row_major> fa[12], fl[12];
+    if (isS) {
+        const __half* qh = Qhi + (static_cast<size_t>(h) * Npad + row0 + u * 16) * kQK;
+        const __half* ql = Qlo + (static_cast<size_t>(h) * Npad + row0 + u * 16) * kQK;
+#pragma unroll
+        for (int ks = 0; ks < 12; ++ks) {
+            nvcuda::wmma::load_matrix_sync(fa[ks], qh + 16 * ks, kQK);
+            nvcuda::wmma::load_matrix_sync(fl[ks], ql + 16 * ks, kQK);
+        }
+    }
+    uint4 rv_[2], rw_[2];
+    auto stage_k = [&](int j) {                                        // load+store in one shot, temporaries dead at once (as the chain kernel's K path): a step-long live range for 6 uint4 is what spilled the S/O kernel
+        const size_t b = (static_cast<size_t>(h) * S + kBK * j) * kQK;
+#pragma unroll
+        for (int k = 0; k < 3; ++k) {
+            const int uu = tid + 256 * k, r = uu / 24, c = uu - 24 * (uu / 24);
+            const uint4 kh = *reinterpret_cast<const uint4*>(Khi + b + static_cast<size_t>(r) * kQK + c * 8);
+            const uint4 kl = *reinterpret_cast<const uint4*>(Klo + b + static_cast<size_t>(r) * kQK + c * 8);
+            *reinterpret_cast<uint4*>(Ks + static_cast<size_t>(r) * kKS + c * 8) = kh;
+            *reinterpret_cast<uint4*>(Kl + static_cast<size_t>(r) * kKS + c * 8) = kl;
+        }
+    };
+    auto ldg_v = [&](int j) {
+        const size_t b = (static_cast<size_t>(h) * S + kBK * j) * kVD;
+#pragma unroll
+        for (int k = 0; k < 2; ++k) {
+            const int uu = tid + 256 * k, r = uu >> 4, c = uu & 15;
+            rv_[k] = *reinterpret_cast<const uint4*>(Vhi + b + static_cast<size_t>(r) * kVD + c * 8);
+            rw_[k] = *reinterpret_cast<const uint4*>(Vlo + b + static_cast<size_t>(r) * kVD + c * 8);
+        }
+    };
+    auto sts_v = [&]() {
+#pragma unroll
+        for (int k = 0; k < 2; ++k) {
+            const int uu = tid + 256 * k, r = uu >> 4, c = uu & 15;
+            *reinterpret_cast<uint4*>(Vs + static_cast<size_t>(r) * kVS + c * 8) = rv_[k];
+            *reinterpret_cast<uint4*>(Vl + static_cast<size_t>(r) * kVS + c * 8) = rw_[k];
+        }
+    };
+    if (j1 > j0) stage_k(j0);
+    __syncthreads();                                                            // K(j0) live
+    for (int s = j0; s <= j1; ++s) {
+        const bool more = s < j1;
+        if (more) ldg_v(s);                                                   // V(s) rides the global pipeline in rv_/rw_ while both roles compute; K is single-shot (stage_k) -- its 6 live uint4s were half the spill
+        if (isS && s < j1) {
+            // ---- score the strip over ALL 192 dims, exactly the chain's folding (SPLITX-off); no PART -- one warp owns its rows end to end
+            nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wc1[2], wcx[2];
+            nvcuda::wmma::fill_fragment(wc1[0], 0.f); nvcuda::wmma::fill_fragment(wc1[1], 0.f);
+            nvcuda::wmma::fill_fragment(wcx[0], 0.f); nvcuda::wmma::fill_fragment(wcx[1], 0.f);
+#pragma unroll
+            for (int ks = 0; ks < 12; ++ks) {
+#pragma unroll
+                for (int q = 0; q < 2; ++q) {
+                    nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> bh, bl;
+                    nvcuda::wmma::load_matrix_sync(bh, Ks + static_cast<size_t>(16 * q) * kKS + 16 * ks, kKS);
+                    nvcuda::wmma::load_matrix_sync(bl, Kl + static_cast<size_t>(16 * q) * kKS + 16 * ks, kKS);
+                    nvcuda::wmma::mma_sync(wc1[q], fa[ks], bh, wc1[q]);
+                    nvcuda::wmma::mma_sync(wcx[q], fa[ks], bl, wcx[q]);
+                    nvcuda::wmma::mma_sync(wcx[q], fl[ks], bh, wcx[q]);
+                }
+            }
+            float s_[2][8];
+            float mx_a = neg_inf, mx_b = neg_inf;
+            const int key_last = kBK * s + kBK - 1;
+            const bool all_vis = key_last < nk_valid && k0 + key_last <= pos0 + t_first && t_first + 15 < N;
+#pragma unroll
+            for (int q = 0; q < 2; ++q)
+#pragma unroll
+                for (int t = 0; t < 8; ++t) {
+                    const bool rb = (t & 2) != 0;
+                    float v = (wc1[q].x[t] + kInv2048 * wcx[q].x[t]) * scale;
+                    if (!all_vis) {
+                        const int key_local = kBK * s + 16 * q + acc_c(lane, t);
+                        const bool vis = key_local < nk_valid && k0 + key_local <= (rb ? qb_pos : qa_pos) && (rb ? tb : ta) < N;
+                        if (!vis) v = neg_inf;
+                    }
+                    s_[q][t] = v;
+                    if (rb) mx_b = fmaxf(mx_b, v); else mx_a = fmaxf(mx_a, v);
+                }
+            mx_a = fmaxf(mx_a, __shfl_xor_sync(0xffffffffu, mx_a, 2));
+            mx_a = fmaxf(mx_a, __shfl_xor_sync(0xffffffffu, mx_a, 8));
+            mx_b = fmaxf(mx_b, __shfl_xor_sync(0xffffffffu, mx_b, 2));
+            mx_b = fmaxf(mx_b, __shfl_xor_sync(0xffffffffu, mx_b, 8));
+            const float mn_a = fmaxf(m_a, mx_a), mn_b = fmaxf(m_b, mx_b);
+            float corr_a, corr_b;
+            if (mn_a == neg_inf) corr_a = 1.0f; else corr_a = (m_a == neg_inf) ? 0.0f : __expf(m_a - mn_a);
+            if (mn_b == neg_inf) corr_b = 1.0f; else corr_b = (m_b == neg_inf) ? 0.0f : __expf(m_b - mn_b);
+            float ps_a = 0.f, ps_b = 0.f;
+#pragma unroll
+            for (int q = 0; q < 2; ++q)
+#pragma unroll
+                for (int t = 0; t < 8; ++t) {
+                    const float mn = (t & 2) ? mn_b : mn_a;
+                    const float p = (mn == neg_inf || s_[q][t] == neg_inf) ? 0.0f : __expf(s_[q][t] - mn);
+                    s_[q][t] = p;
+                    if (t & 2) ps_b += p; else ps_a += p;
+                }
+            l_a = l_a * corr_a + ps_a;
+            l_b = l_b * corr_b + ps_b;
+            m_a = mn_a;
+            m_b = mn_b;
+            if (owner) { CSh[(s & 1) * 64 + u * 16 + r0] = corr_a; CSh[(s & 1) * 64 + u * 16 + r0 + 2] = corr_b; }
+            __half* psh = PB + (s & 1) * 2 * 64 * kPBs;
+            __half* psl = psh + 64 * kPBs;
+#pragma unroll
+            for (int q = 0; q < 2; ++q)
+#pragma unroll
+                for (int t = 0; t < 8; t += 2) {
+                    uint32_t h2, l2;
+                    split2(s_[q][t], s_[q][t + 1], h2, l2);
+                    const int o = u * 16 + acc_r(lane, t);
+                    *reinterpret_cast<uint32_t*>(psh + size_t(o) * kPBs + 16 * q + acc_c(lane, t)) = h2;
+                    *reinterpret_cast<uint32_t*>(psl + size_t(o) * kPBs + 16 * q + acc_c(lane, t)) = l2;
+                }
+        }
+        if (!isS && s > j0) {
+            // ---- PV of tile s-1: rescale by that tile's corr, mma with the P the S warps published ONE STEP AGO -- this HMMA is what softmax used to starve
+            const int b = (s - 1) & 1;
+            __half* psh = PB + b * 2 * 64 * kPBs;
+            __half* psl = psh + 64 * kPBs;
+#pragma unroll
+            for (int e = 0; e < 8; ++e) {
+                const float c = CSh[b * 64 + u * 16 + acc_c(lane, e)];
+#pragma unroll
+                for (int d = 0; d < 8; ++d) oacc[d].x[e] *= c;
+            }
+            nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> bp[2], bq[2];
+#pragma unroll
+            for (int kk = 0; kk < 2; ++kk) {
+                nvcuda::wmma::load_matrix_sync(bp[kk], psh + size_t(u * 16) * kPBs + 16 * kk, kPBs);
+                nvcuda::wmma::load_matrix_sync(bq[kk], psl + size_t(u * 16) * kPBs + 16 * kk, kPBs);
+            }
+#pragma unroll
+            for (int kk = 0; kk < 2; ++kk) {
+#pragma unroll
+                for (int e2 = 0; e2 < 8; ++e2) {
+                    nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> wacc, wtmp;
+                    nvcuda::wmma::fill_fragment(wacc, 0.f); nvcuda::wmma::fill_fragment(wtmp, 0.f);
+                    nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::col_major> av, bv;
+                    nvcuda::wmma::load_matrix_sync(av, Vs + static_cast<size_t>(16 * kk) * kVS + 16 * e2, kVS);
+                    nvcuda::wmma::load_matrix_sync(bv, Vl + static_cast<size_t>(16 * kk) * kVS + 16 * e2, kVS);
+                    nvcuda::wmma::mma_sync(wacc, av, bp[kk], wacc);
+                    nvcuda::wmma::mma_sync(wtmp, av, bq[kk], wtmp);
+                    nvcuda::wmma::mma_sync(wtmp, bv, bp[kk], wtmp);
+#pragma unroll
+                    for (int t = 0; t < 8; ++t) oacc[e2].x[t] += wacc.x[t] + kInv2048 * wtmp.x[t];
+                }
+            }
+        }
+        __syncthreads();                                                        // old K/V reads done; new P/corr visible
+        if (more) { stage_k(s + 1); sts_v(); }                                  // K(s+1), V(s) in place
+        __syncthreads();                                                        // next tile live for both roles
+    }
+
+    // ---- state out (S warps) and O^T store (O warps)
+    l_a += __shfl_xor_sync(0xffffffffu, l_a, 2);
+    l_a += __shfl_xor_sync(0xffffffffu, l_a, 8);
+    l_b += __shfl_xor_sync(0xffffffffu, l_b, 2);
+    l_b += __shfl_xor_sync(0xffffffffu, l_b, 8);
+    if (isS && owner) {
+        if (ta < N) { const size_t r = static_cast<size_t>(ta) * H + h; ML[r * 2] = m_a; ML[r * 2 + 1] = l_a; }
+        if (tb < N) { const size_t r = static_cast<size_t>(tb) * H + h; ML[r * 2] = m_b; ML[r * 2 + 1] = l_b; }
+    }
+    if (!isS)
+#pragma unroll
+    for (int e = 0; e < 8; ++e) {
+        const int tok = t_first + acc_c(lane, e);
+        if (tok < N) {
+            float* dst = Oacc + (static_cast<size_t>(tok) * H + h) * kVD + acc_r(lane, e);
+#pragma unroll
+            for (int d = 0; d < 8; ++d) dst[16 * d] = oacc[d].x[e];
+        }
+    }
+#endif
+}
+
+#endif  // L32_MLA_FRAG
+#if L32_MLA_FRAG
 bool cur_dev_v70() {
     int dev = 0, ma = 0, mi = 0;
     cudaGetDevice(&dev);
@@ -1795,6 +2032,7 @@ void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const u
     }
     static const bool splitx = [] { const char* e = std::getenv("STRATA_L32_MLA_SPLITX"); return e != nullptr && e[0] == '1'; }();   // E9b: separate cross-term chains (fragment kernel only)
     static const bool splitd = [] { const char* e = std::getenv("STRATA_L32_MLA_SPLITD"); return e == nullptr || e[0] != '0'; }();   // U22: Split-D 8-warp kernel (2 groups x half-D, Q in fragments) is the DEFAULT frag path (-19%); STRATA_L32_MLA_SPLITD=0 restores the chain kernel
+    static const bool so = [] { const char* e = std::getenv("STRATA_L32_MLA_SO"); return e != nullptr && e[0] == '1'; }();   // U24: S/O phase-split prototype (xormal pattern); experimental, default OFF; wins dispatch when on
 #endif
 #if defined(L32_MLA_NATIVE)
     const size_t attn_smem_n = static_cast<size_t>(kEWarps) * 16 * kQK * 2 * sizeof(__half) + kStageBytes;   // the from-scratch native kernel: Q (full stride) 49.2 KB + one stage [Ks|Kl -> P -> Tcw] + [Vs|Vl -> c1/cx] 43 KB = 92.2 KB
@@ -1805,6 +2043,10 @@ void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const u
 #if L32_MLA_FRAG
     if (frag) {
         // 43 KB per block: ask for the largest shared-memory carveout so two blocks fit on an SM (L1 keeps the rest)
+        if (so) {
+            set_smem_attr(mla_exp_attn70so_kernel, kSmem70SO, "mla_exp_attn70so_kernel");
+            check_cuda(cudaFuncSetAttribute(mla_exp_attn70so_kernel, cudaFuncAttributePreferredSharedMemoryCarveout, cudaSharedmemCarveoutMaxShared), "mla_exp_attn70so_kernel carveout");
+        }
         if (splitd) {
             set_smem_attr(mla_exp_attn70d_kernel, kSmem70D, "mla_exp_attn70d_kernel");
             check_cuda(cudaFuncSetAttribute(mla_exp_attn70d_kernel, cudaFuncAttributePreferredSharedMemoryCarveout, cudaSharedmemCarveoutMaxShared), "mla_exp_attn70d_kernel carveout");
@@ -1832,7 +2074,9 @@ void mla_exp_prefill(const float* q, const float* cache, int lat_stride, const u
             const size_t so_n = static_cast<size_t>(N) * H * kVD, sm_n = static_cast<size_t>(N) * H * 2;
             const size_t slot0 = splitz > 1 ? static_cast<size_t>(k0 / slab) * splitz : 0;   // this slab's first partial region; z inside adds the rest
             const int first = (k0 == 0 || splitz > 1) ? 1 : 0;   // split mode never chains: every slot starts fresh and the merge folds
-            if (splitd)
+            if (so)
+                mla_exp_attn70so_kernel<<<dim3(Npad / 64, H, splitz), 256, kSmem70SO, s>>>(Qhi, Qlo, Npad, Khi, Klo, Vhi, Vlo, Oacc + slot0 * so_n, ML + slot0 * sm_n, N, H, pos0, k0, slab, nvalid, first, scale, splitz, so_n, sm_n);
+            else if (splitd)
                 mla_exp_attn70d_kernel<<<dim3(Npad / 64, H, splitz), 256, kSmem70D, s>>>(Qhi, Qlo, Npad, Khi, Klo, Vhi, Vlo, Oacc + slot0 * so_n, ML + slot0 * sm_n, N, H, pos0, k0, slab, nvalid, first, scale, splitz, so_n, sm_n);
             else if (splitx)
                 mla_exp_attn70_kernel<true><<<dim3(Npad / 64, H, splitz), 128, kSmem70F, s>>>(Qhi, Qlo, Npad, Khi, Klo, Vhi, Vlo, Oacc + slot0 * so_n, ML + slot0 * sm_n, N, H, pos0, k0, slab, nvalid, first, scale, splitz, so_n, sm_n);
