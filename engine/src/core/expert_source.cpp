@@ -2492,6 +2492,14 @@ void FileExpertSource::verify_blob(int64_t layer, int64_t expert, const uint8_t*
 // Pinned stage buffers (PR 1237): opt-in (STRATA_STAGE_PIN=1).  On by default they corrupted IQ3_S decode after a 4096-token
 // prompt in the 0.1.41 release gate (48 tokens of id 0; off = identical to 0.1.40.4): with page-locked buffers the cache-fill
 // copy is truly asynchronous, so a recycled stage buffer can be overwritten before its copy finishes.  Off until that is fixed.
+// BM2-8: the fix that followed (#1237: note_async_read records an event after the copy, and claim_stage waits on it before it
+// refills the buffer) covers only the copies that announce themselves.  Five consumers queued a cudaMemcpyAsync out of a
+// blob_stable() pointer - a stage buffer whenever the tier is staged - and never called note_async_read: the adaptive tier's
+// swap-ins (generate.cpp, serve and generate, one copy at a time and batched; the decode path that runs after a long prompt), the
+// elastic K/V refills, the tp2 startup fill and PeerExperts::adapt.  With page-locked buffers their copies could still be reading a
+// buffer that claim_stage had already handed to the next blob (with pageable ones the driver has copied it before the call returns,
+// so the default never saw it).  They announce their copies now; STRATA_STAGE_PIN stays opt-in until the box confirms identical
+// greedy output with it (docs/v100-bigmodels/batch2-core.md, BM2-8).
 #define STAGE_PIN_DEFAULT 0
 constexpr uint64_t kStagePinFloor = 3ull << 30;   // RAM left available after a pinned stage buffer
 void FileExpertSource::StageBufFree::operator()(uint8_t* p) const noexcept {
