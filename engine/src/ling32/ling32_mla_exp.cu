@@ -938,6 +938,9 @@ __global__ void __launch_bounds__(32 * WARPS, 1) mla_exp_attn70n_kernel(const fl
             }
         l_a = l_a * corr_a + ps_a;   // own-half row sums (warp with dsel=0 carries the seeded state; dsel=1 carries 0)
         l_b = l_b * corr_b + ps_b;
+#ifdef L32_MLA_DBG
+        if (blockIdx.y == 26 && gw == 0 && ta < 2) printf("DBG940 L%02d w%d ta%d l_a=%.9g l_b=%.9g\n", lane, w, ta, l_a, l_b);
+#endif
         l_a += __shfl_xor_sync(0xffffffffu, l_a, 1);
         l_a += __shfl_xor_sync(0xffffffffu, l_a, 2);
         l_b += __shfl_xor_sync(0xffffffffu, l_b, 1);
