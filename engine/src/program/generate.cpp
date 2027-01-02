@@ -13486,8 +13486,22 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata generate: io prefetch scheduling ON (STRATA_IO_PF_SCHED=1): a deadline per read, "
                                      "confidence admission (STRATA_IO_PF_MINCONF), a per-window byte budget (STRATA_IO_PF_BUDGET_MB / _FRAC)\n");
             if (!src.io_prefetch() && !io_pf_default)
-                std::fprintf(stderr, "strata generate: STRATA_IO_PREFETCH=1 is not available here (Linux mapped file tier "
-                                     "only, not with unbuffered reads); the file tier reads as before\n");
+                std::fprintf(stderr, "strata generate: STRATA_IO_PREFETCH=1 is not available here (the Linux mapped file tier, "
+                                     "or Windows: mapped or unbuffered); the file tier reads as before\n");
+#if defined(_WIN32)
+            // BM-S5a: which Windows shape runs (FileExpertSource::set_io_prefetch)
+            if (src.io_prefetch())
+                std::fprintf(stderr, "strata generate: Windows io prefetch (BM-S5a, opt-in): the look-ahead's predictions are %s; the decode gate "
+                                     "%s (STRATA_IO_PF_GATE=0: always); the page cache has room for %.0f%% of the experts\n",
+                             src.unbuffered() ? "read unbuffered into stage buffers (overlapped FILE_FLAG_NO_BUFFERING, read_direct)"
+                             : [] { const char* v = std::getenv("STRATA_IO_PF_PVM"); return v != nullptr && std::atoi(v) != 0; }()
+                                 ? "brought into the file cache with PrefetchVirtualMemory (STRATA_IO_PF_PVM=1)"
+                                 : "read into the file cache with buffered ReadFile (STRATA_IO_PF_PVM=1: PrefetchVirtualMemory)",
+                             src.gate_on() ? (src.unbuffered() ? "closes the read-ahead while it does not pay (no room test: stage buffers)"
+                                                               : "closes the read-ahead below 55% room or while it does not pay")
+                                           : "is off",
+                             src.cache_room_ratio() * 100.0);
+#endif
             if (src.io_prefetch()) {   // recommend, never force: the engine runs as asked
                 const char* st = ::strata::program::RuntimeConfig::value("STRATA_IO_PF_STAGE");
                 if (st != nullptr && std::atoi(st) != 0)

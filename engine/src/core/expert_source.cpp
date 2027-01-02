@@ -1256,6 +1256,43 @@ bool pread_full(int fd, uint8_t* dst, uint64_t n, uint64_t off) {
 }  // namespace
 #endif
 
+#if defined(_WIN32)
+namespace {
+/// BM-S5a: the whole range with a buffered ReadFile at `off` (a short read continues); false on an error or an end of file.
+/// The handle is synchronous: the OVERLAPPED only carries the offset, so several workers read one handle at once.
+bool win_read_full(void* h, uint8_t* dst, uint64_t n, uint64_t off) {
+    uint64_t done = 0;
+    while (done < n) {
+        OVERLAPPED ov{};
+        const uint64_t at = off + done;
+        ov.Offset = (DWORD) (at & 0xffffffffull);
+        ov.OffsetHigh = (DWORD) (at >> 32);
+        const DWORD want = (DWORD) std::min<uint64_t>(n - done, 1ull << 30);
+        DWORD got = 0;
+        if (!ReadFile((HANDLE) h, dst + done, want, &got, &ov) || got == 0) return false;
+        done += got;
+    }
+    return true;
+}
+/// BM-S5a, STRATA_IO_PF_PVM=1: PrefetchVirtualMemory on the mapped range (one request list; the memory manager reads it in large
+/// I/Os), then a byte of every page read so the worker returns once the pages are in (the call itself does not wait for them).
+bool win_prefetch_touch(const uint8_t* p, uint64_t n) {
+    using Pvm = BOOL(WINAPI*)(HANDLE, ULONG_PTR, PWIN32_MEMORY_RANGE_ENTRY, ULONG);
+    static const Pvm pvm = (Pvm) (void*) GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "PrefetchVirtualMemory");
+    if (p == nullptr || n == 0) return false;
+    if (pvm != nullptr) {
+        WIN32_MEMORY_RANGE_ENTRY r{(PVOID) p, (SIZE_T) n};
+        (void) pvm(GetCurrentProcess(), 1, &r, 0);
+    }
+    volatile uint8_t sink = 0;
+    for (uint64_t at = 0; at < n; at += 4096) sink = sink ^ p[at];
+    sink = sink ^ p[n - 1];
+    (void) sink;
+    return true;
+}
+}  // namespace
+#endif
+
 int FileExpertSource::spans(int64_t layer, int64_t expert, Span* out) const {
     if (layer < 0 || expert < 0 || layer >= n_layers_ || expert >= n_expert_) return 0;
     if (!role_ptr_.empty()) {
@@ -1394,8 +1431,9 @@ void FileExpertSource::warm_scored(int64_t layer, const int64_t* experts, const 
 void FileExpertSource::set_io_prefetch(bool on, int threads) {
     io_stop();
     gate_on_ = false;   // the decode gate comes and goes with io prefetch
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
     if (!on) return;
+#if defined(__linux__)
     if (base_ == nullptr || paths_.empty() || !direct_.empty()) return;   // unbuffered readers batch their own reads
     std::vector<int> fds;
     for (const std::string& path : paths_) {
@@ -1408,6 +1446,38 @@ void FileExpertSource::set_io_prefetch(bool on, int threads) {
         fds.push_back(fd);
     }
     io_fds_ = std::move(fds);
+#else
+    // BM-S5a: Windows.  Two shapes of the same design (the look-ahead's predictions read on I/O threads while the current layer
+    // computes; the decode gate judges whether that pays):
+    //   * unbuffered (direct_: --resident-budget-gib / --ssd-experts): a prediction is read into a stage buffer by read_direct, the
+    //     overlapped FILE_FLAG_NO_BUFFERING reader the demand path already uses, so the layer that asks for it finds it staged.  Linux
+    //     keeps its rule (no io prefetch with unbuffered readers): this is the shape a box whose RAM cannot hold the experts runs.
+    //   * mapped (the file cache holds what it can): a buffered ReadFile per blob into a scratch buffer (FILE_FLAG_RANDOM_ACCESS: no
+    //     read-ahead past the range), the Linux pread's job - the pages land in the file cache, where the mapping finds them - or, with
+    //     STRATA_IO_PF_PVM=1, PrefetchVirtualMemory on the mapping.
+    // Off by default on Windows (linux_io_defaults() is false there): STRATA_IO_PREFETCH=1 turns it on until the box has measured it.
+    if (base_ == nullptr || paths_.empty()) return;
+    io_direct_pf_ = !direct_.empty();
+    if (!io_direct_pf_) {
+        if (unmapped_) return;   // the views are closed and nothing reads unbuffered: nothing to read ahead into
+        std::vector<void*> hs;
+        for (const std::string& path : paths_) {
+            const int wide = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+            std::vector<wchar_t> w((size_t) (wide > 0 ? wide : 1), L'\0');
+            if (wide > 0) MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, w.data(), wide);
+            HANDLE h = CreateFileW(w.data(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                   FILE_FLAG_RANDOM_ACCESS, nullptr);
+            if (h == INVALID_HANDLE_VALUE) {
+                for (void* x : hs) CloseHandle((HANDLE) x);
+                return;
+            }
+            hs.push_back(h);
+        }
+        io_handles_ = std::move(hs);
+        const char* pvm = std::getenv("STRATA_IO_PF_PVM");
+        io_win_pvm_ = pvm != nullptr && std::atoi(pvm) != 0;
+    }
+#endif
     {
         std::lock_guard<std::mutex> lk(stage_mu_);
         for (uint64_t b : layer_blob_bytes_) stage_blob_ = std::max(stage_blob_, b);
@@ -1417,7 +1487,7 @@ void FileExpertSource::set_io_prefetch(bool on, int threads) {
     if (const char* v = std::getenv("STRATA_IO_PF_AHEAD")) io_ahead_ = std::atoi(v) != 0;
     {   // experts.bin: fill the page cache from the workers and let the kernels read the mapping (STRATA_IO_PF_STAGE=1: stage)
         const char* v = std::getenv("STRATA_IO_PF_STAGE");
-        io_fill_ = role_ptr_.empty() && !(v != nullptr && std::atoi(v) != 0);
+        io_fill_ = role_ptr_.empty() && !(v != nullptr && std::atoi(v) != 0) && !io_direct_pf_;   // (unbuffered, Windows: staged)
     }
     io_pf_ = true;
     io_stats_ = true;
@@ -1461,6 +1531,12 @@ void FileExpertSource::io_stop() {
     for (int f : io_fds_) ::close(f);
 #endif
     io_fds_.clear();
+#if defined(_WIN32)
+    for (void* h : io_handles_) CloseHandle((HANDLE) h);
+#endif
+    io_handles_.clear();
+    io_direct_pf_ = false;
+    io_win_pvm_ = false;
     io_pf_ = false;
     io_quit_ = false;
 }
@@ -1562,14 +1638,46 @@ void FileExpertSource::io_worker() {
                 note_rate(got);
             }
             else io_pf_skips_.fetch_add(1, std::memory_order_relaxed);
+#elif defined(_WIN32)
+            // BM-S5a: experts.bin (one file, io_handles_[0]).  No residency query: Windows has no mincore for the file cache
+            // (QueryWorkingSetEx sees only this process's working set), so a blob is read every time it is predicted - a read of
+            // cached pages is a copy out of the file cache, not a disk read; the decode gate closes the read-ahead when it stops paying.
+            static thread_local std::vector<uint8_t> scratch;
+            Span sp[3];
+            const int ns = spans(layer, expert, sp);
+            uint64_t got = 0;
+            for (int i = 0; i < ns; ++i) {
+                const auto t0 = std::chrono::steady_clock::now();
+                bool ok = false;
+                if (io_win_pvm_) {
+                    ok = win_prefetch_touch(sp[i].p, sp[i].n);
+                } else if (!io_handles_.empty()) {
+                    if (scratch.size() < sp[i].n) scratch.resize((size_t) sp[i].n);
+                    ok = win_read_full(io_handles_[0], scratch.data(), sp[i].n, sp[i].off);
+                }
+                if (!ok) continue;
+                io_pread_bytes_.fetch_add(sp[i].n, std::memory_order_relaxed);
+                io_pread_us_.fetch_add((uint64_t) std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count(),
+                                       std::memory_order_relaxed);
+                io_pread_n_.fetch_add(1, std::memory_order_relaxed);
+                got += sp[i].n;
+            }
+            if (got > 0) {
+                io_pf_blobs_.fetch_add(1, std::memory_order_relaxed);
+                if (pf_mark_ && ahead) pf_mark_[index].store(1, std::memory_order_relaxed);
+                note_rate(got);
+            }
+            else io_pf_skips_.fetch_add(1, std::memory_order_relaxed);
 #endif
             continue;
         }
+#if !defined(_WIN32)
         uint64_t total = 0;
         if (cached_bytes(layer, expert, total, false) >= total) {
             io_pf_skips_.fetch_add(1, std::memory_order_relaxed);
             continue;
         }
+#endif   // (Windows, BM-S5a: no residency query - every prediction is staged; unbuffered, it is a drive read in any case)
         size_t v = 0;
         bool fill = false;
         uint8_t* dst = nullptr;
@@ -2499,7 +2607,16 @@ namespace {
 // ancestors) the limit less what is not page cache (the group's memory.current - its "file" pages); otherwise
 // MemAvailable (free + reclaimable cache).  0 when unknown.
 uint64_t gate_cache_room() {
-#if defined(__linux__)
+#if defined(_WIN32)
+    // BM-S5b: Windows.  ullAvailPhys is the free, zeroed AND standby lists (Microsoft's definition: the memory that can be reused at
+    // once without a write to disk) - the file cache's clean pages sit in the standby list, so this is MemAvailable's counterpart and no
+    // NtQuerySystemInformation(SystemMemoryListInformation) read of the standby list is needed.  A Job Object memory limit is not applied
+    // (the Linux side applies cgroups): the engine does not run in one.
+    MEMORYSTATUSEX st{};
+    st.dwLength = sizeof st;
+    if (!GlobalMemoryStatusEx(&st)) return 0;
+    return (uint64_t) st.ullAvailPhys;
+#elif defined(__linux__)
     auto read_u64 = [](const std::string& path, uint64_t& v) {
         std::ifstream f(path);
         std::string s;
@@ -2554,8 +2671,10 @@ double FileExpertSource::cache_room_ratio() const {
 void FileExpertSource::gate_capacity() {
     if (!gate_on_ || (gate_win_++ % 16) != 0) return;
     const uint64_t total = expert_bytes(), room = gate_cache_room();
-    if (total == 0 || room == 0) return;   // unknown: the state stays
-    gate_ratio_ = (double) room / (double) total;
+    // BM-S5a: the unbuffered read-ahead (Windows) reads into stage buffers, not the file cache: the room test does not apply to it,
+    // only the usefulness test below does
+    if (!io_direct_pf_ && (total == 0 || room == 0)) return;   // unknown: the state stays
+    if (total > 0 && room > 0) gate_ratio_ = (double) room / (double) total;
     // and the read-ahead must pay: the share of its bytes a layer then used, over these 16 windows (64 MB at least read
     // ahead to judge).  Below STRATA_IO_PF_GATE_USEFUL (0.10) it closes (a RAM tier holds what it would read: an 18 GiB
     // RAM tier, 0% used, -9..-15% decode); closed for that reason, it opens again for a probe every 256 windows.
@@ -2567,7 +2686,7 @@ void FileExpertSource::gate_capacity() {
     const bool open = gate_open_.load(std::memory_order_relaxed);
     // A benefit-only closure must still get its periodic probe in the hysteresis band.
     // Only a real capacity closure needs the high watermark before reopening.
-    const bool room_ok = (open || gate_useless_) ? gate_ratio_ >= gate_lo_ : gate_ratio_ > gate_hi_;
+    const bool room_ok = io_direct_pf_ || ((open || gate_useless_) ? gate_ratio_ >= gate_lo_ : gate_ratio_ > gate_hi_);
     bool want = room_ok;
     // too little to read ahead (< 128 MB in 16 windows: the RAM and VRAM tiers hold what is predicted) costs the look-ahead's
     // second layer and the I/O threads for nothing (an 18 GiB RAM tier: 2.5 GB read ahead in a run, -9..-16% decode)
@@ -3908,7 +4027,8 @@ void FileExpertSource::warm(int64_t layer, const int64_t* experts, int64_t n) {
             continue;                                                    // in the RAM copy
         if (warm_stamp_) warm_stamp_[index].store(stamp, std::memory_order_relaxed);
         warm_count_.fetch_add(1, std::memory_order_relaxed);
-        if (io_pf_ && direct_.empty() && gate_open()) {   // read it ahead with pread on the I/O threads (instead of an madvise hint)
+        // read it ahead with pread on the I/O threads (instead of an madvise hint); BM-S5a: Windows unbuffered, read_direct into a stage buffer
+        if (io_pf_ && (direct_.empty() || io_direct_pf_) && gate_open()) {
             if (io_ahead_) io_enqueue(layer, e, true);
             continue;
         }
