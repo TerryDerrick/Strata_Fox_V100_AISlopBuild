@@ -43,6 +43,15 @@ struct InkDFlash2 {
     double conf_pow = std::getenv("STRATA_INK_DFLASH2_CONF_POW") ? std::atof(std::getenv("STRATA_INK_DFLASH2_CONF_POW")) : 1.0;   // < 1 trusts the selector more
     bool w4 = false;   // 4-bit block weights (tight-VRAM cards; STRATA_INK_DFLASH2_W4=0|1)
     bool f32 = false;  // NV-OLDER: a card below sm_80: the BF16 matrices are held as FP32 and multiplied with cuBLAS FP32 (see df2_f32_path), the head screen is a dp4a kernel
+    // BM-I1 (STRATA_INK_DFLASH2_F16=1, default 0; sm_70 / sm_75 only): the checkpoint's BF16 matrices of the FP32 form (fc, K / V, convolution
+    // kernels, selector) are held as FP16 instead of FP32 and multiplied on the FP16 tensor cores (cuBLAS GemmEx 16F x 16F -> 32F, FP32 compute), the
+    // way DSpark's fused FP16 cache does on these cards (ink_dspark.cuh, cache_is_fp16). Half the bytes of those matrices per draft step (they are
+    // read in full for the few rows of a decode draft) and the tensor cores instead of FP32 SGEMM for the ingest of a prompt chunk. BF16 -> FP16 is
+    // NOT exact: values beyond +-65504 saturate and values below 2^-24 flush (both counted and printed at load), the FP32 activation is clamped
+    // to +-65504 and rounded to FP16 per GEMM (k_ink_f32_to_fp16, as DSpark), so the drafts may differ from the FP32 form; the target still
+    // verifies every token, so the output text is unchanged and only the acceptance rate can move. The block weights stay Q8 / 4-bit dp4a GEMVs.
+    bool f16 = false;
+    __half* d_xh = nullptr;   // the FP16 copy of the activation (f16 only)
     bool screen_cublas = false;   // the head screen runs through the cuBLAS INT8 GEMM (sm_80+; STRATA_INK_DFLASH2_SCREEN=cublas|kernel decides)
     float *d_ix_f = nullptr, *d_icn_f = nullptr;   // f32 form of the ingest inputs
     Df2Variant var;
@@ -172,6 +181,10 @@ struct InkDFlash2 {
         if (const char* e = std::getenv("STRATA_INK_DFLASH2_F32")) {   // test hook: the FP32 form on an sm_80+ card too
             if (std::string(e) == "1") f32 = true;
         }
+        if (f32 && m.sm_cc >= 70) {   // BM-I1: the FP16 tensor-core form of the FP32 path (Volta / Turing have FP16 tensor cores, no BF16)
+            const char* e = std::getenv("STRATA_INK_DFLASH2_F16");
+            f16 = e && e[0] == '1';
+        }
         df2_f32_path() = f32;
         vt_nom = ((V_gemm + 7) / 8 + 3) & ~3;
         std::vector<unsigned char> host;
@@ -198,8 +211,25 @@ struct InkDFlash2 {
             if (!e.empty()) { err = "dflash2 file: " + e; return false; }
             return true;
         };
+        size_t f16_sat = 0, f16_flush = 0;
         auto up_bf16 = [&](const std::string& name, size_t n, uint16_t*& dst, size_t dst_off = 0, bool alloc = true, size_t alloc_n = 0) -> bool {
             if (!get(name, n * 2)) return false;
+            if (f32 && f16) {   // BM-I1: the checkpoint's BF16 values as FP16 (round to nearest even, saturated at +-65504), one uint16 slot per element
+                if (alloc) dst = wal<uint16_t>(alloc_n ? alloc_n : n);
+                std::vector<__half> hv(n);
+                const uint16_t* b = reinterpret_cast<const uint16_t*>(host.data());
+                for (size_t i = 0; i < n; ++i) {
+                    uint32_t u = (uint32_t)b[i] << 16;
+                    float v;
+                    std::memcpy(&v, &u, 4);
+                    if (std::fabs(v) > 65504.0f) ++f16_sat;
+                    const __half h = __float2half_rn(std::fmin(std::fmax(v, -65504.0f), 65504.0f));
+                    if (v != 0.0f && __half2float(h) == 0.0f) ++f16_flush;
+                    hv[i] = h;
+                }
+                INK_CK(cudaMemcpy(dst + dst_off, hv.data(), n * 2, cudaMemcpyHostToDevice));
+                return true;
+            }
             if (f32) {   // the checkpoint's BF16 values, exactly, as FP32 (two uint16 slots per element)
                 if (alloc) dst = wal<uint16_t>(2 * (alloc_n ? alloc_n : n));
                 std::vector<float> fv(n);
@@ -338,6 +368,7 @@ struct InkDFlash2 {
         }
         cudaFree(tmp);
         if (!ok) return false;
+        if (f16) std::fprintf(stderr, "[InkDFlash2] BM-I1: FP16 tensor-core matrices (STRATA_INK_DFLASH2_F16=1): %zu values saturated at +-65504, %zu flushed to zero\n", f16_sat, f16_flush);
         // selector codebooks: bf16 [201024][256]; the first V rows are used. Mapped host memory on the tight-VRAM cards (7 steps x 17 rows of 512 B per draft).
         {
             size_t vf = 0, vt = 0;
@@ -507,6 +538,7 @@ struct InkDFlash2 {
         d_icn_bf = f32 ? nullptr : sal<__nv_bfloat16>((size_t)kCh * kHidden);
         d_ix_f = f32 ? sal<float>((size_t)kCh * kTargets * kHidden) : nullptr;
         d_icn_f = f32 ? sal<float>((size_t)kCh * kHidden) : nullptr;
+        d_xh = f16 ? sal<__half>(std::max((size_t)kCh * kTargets * kHidden, (size_t)R * kHidden)) : nullptr;   // BM-I1: the largest M x K of gemm_w
         d_ic = sal<float>((size_t)kCh * kHidden);
         d_ikc = sal<float>((size_t)kCh * kKV);
         d_ivc = sal<float>((size_t)kCh * kKV);
@@ -607,11 +639,18 @@ struct InkDFlash2 {
         if (!f32) { gemm_bf16(W, Xb, Y, M, N, K); return; }
         const float a = 1.0f, b = 0.0f;
         cublasHandle_t cb = df2_cublas ? df2_cublas : r.cublas;
+        if (f16) {   // BM-I1: FP16 matrix x FP16 copy of the activation (clamped, round to nearest) on the tensor cores, FP32 accumulation
+            const size_t n = (size_t)M * K;
+            k_ink_f32_to_fp16<<<(unsigned)((n + 255) / 256), 256, 0, r.st>>>(Xf, d_xh, n);
+            INK_CUBLAS_CK(cublasGemmEx(cb, CUBLAS_OP_T, CUBLAS_OP_N, N, M, K, &a, W, CUDA_R_16F, K, d_xh, CUDA_R_16F, K, &b, Y, CUDA_R_32F, N,
+                                       CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+            return;
+        }
         INK_CUBLAS_CK(cublasGemmEx(cb, CUBLAS_OP_T, CUBLAS_OP_N, N, M, K, &a, W, CUDA_R_32F, K, Xf, CUDA_R_32F, K, &b, Y, CUDA_R_32F, N,
                                    CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT));
     }
     // a matrix offset in elements: bf16 slots, or fp32 elements of the same matrix when f32
-    const uint16_t* woff(const uint16_t* W, size_t elems) const { return f32 ? reinterpret_cast<const uint16_t*>(reinterpret_cast<const float*>(W) + elems) : W + elems; }
+    const uint16_t* woff(const uint16_t* W, size_t elems) const { return (f32 && !f16) ? reinterpret_cast<const uint16_t*>(reinterpret_cast<const float*>(W) + elems) : W + elems; }
     // Y[M][N] fp32 = X[M][K] fp32 * W[N][K]^T; kind 0 bf16 (cuBLAS), 1 Q8 row-scaled, 2 4-bit groups, 3 SF4 (the last three on activations quantized per 32 values; quant = false reuses the last)
     void mv(const void* W, const void* wsc, int kind, float outer, const float* X, float* Y, int M, int N, int K, bool quant = true) {
         using namespace df2;
