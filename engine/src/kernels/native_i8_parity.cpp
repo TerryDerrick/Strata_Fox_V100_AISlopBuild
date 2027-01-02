@@ -4,6 +4,7 @@
 //     build/native_i8_parity              the checks (a ctest)
 //     STRATA_EXPERT_I8=1 STRATA_EXPERT_I8_KQUANTS=1 build/native_i8_parity --q3k
 //     build/native_i8_parity --q3k-off    require rejection in both roles
+//     build/native_i8_parity --i8h        the Volta tensor-core form (tile 5) against tile 2, bit for bit, with per-call hashes (sm_70 only; 77 elsewhere)
 //
 // Both paths compute the same quantized dot (int8 weights x q8_1 activations, the formats' own scales): they differ only where the grouped
 // kernels truncate an integer division inside the dot (IQ2_XS / IQ2_S / IQ2_XXS / IQ3_XXS: `/ 8`, `/ 4`, `/ 2`) and in the order of the float
@@ -541,6 +542,57 @@ int check_q2k(bool enabled, bool prompt, cudaStream_t s, std::mt19937& rng) {
     return g_fail ? 1 : 0;
 }
 
+// --i8h (BM2-1): the Volta tensor-core form (tile code 5, src/kernels/cuda/i8h_volta.cuh), which the checks above never reach: they set STRATA_I8_TM to 2, 3, 4
+// and 8, and ask for 5 only for the K-quant pairs, which tile 5 does not cover (i8h_type), so every one of those calls falls back to tile 4.  Here each pair tile 5
+// covers runs with STRATA_I8_TM=5 against STRATA_I8_TM=2 on the same plan.  The header of i8h_volta.cuh claims the two are bit-identical (exact integer sums, the
+// dp4a kernels' epilogue in the same order), so any differing bit is a FAIL.  Each call's FNV hash is printed as well (`hash5`): a change that only moves shared
+// memory addresses (I8H_LDH) must leave every such line identical between the two builds, which is the build-to-build gate.  Only a compute capability 7.0 card
+// takes tile 5 (native_expert_i8 falls back to tile 4 elsewhere); with no pair taking it the run exits 77 (skipped).
+int check_i8h(cudaStream_t s, std::mt19937& rng) {
+    const std::vector<std::vector<int>> plans = {
+        {64, 64, 64, 64, 64},          // full 64-entry tiles
+        {47, 48, 49, 0, 63, 64, 65},   // partial tiles, a zero-entry group
+        {130, 5},                      // a group over three tiles, a nearly empty one
+        {200, 5, 63, 0, 33},
+    };
+    const std::vector<std::pair<int, int>> pairs = {
+        {16, 20}, {17, 20}, {18, 20}, {21, 20}, {22, 42}, {18, 42}, {23, 20}, {19, 42}, {29, 20}, {16, 6}, {21, 8},
+        {14, 8}, {14, 14}, {8, 8}, {16, 16}, {18, 18}, {21, 21}, {22, 22}, {21, 23},
+    };
+    int took = 0, fail = 0;
+    set_env("STRATA_I8_SMEM_LIMIT", "0");
+    set_env("STRATA_I8_N8", "0");
+    for (const auto& pr : pairs) {
+        for (const auto& shape : std::vector<std::pair<int64_t, int64_t>>{{2560, 640}, {2048, 512}}) {
+            const int64_t H = shape.first, FF = shape.second;
+            if (!k::native_expert_i8_supported(k::native_expert_layout(pr.first, pr.second, H, FF))) continue;
+            Setup S(pr.first, pr.second, H, FF, 40, 8, 12, rng, s);
+            bool covered = true;
+            for (size_t p = 0; p < plans.size() && covered; ++p) {
+                int total = 0;
+                for (int m : plans[p]) total += m;
+                if (total > S.cap) continue;
+                S.plan_sizes(plans[p], 0, rng, s);
+                set_env("STRATA_I8_TM", "2");
+                const auto r2 = S.result(true, 0x00, s);
+                set_env("STRATA_I8_TM", "5");
+                const auto r5 = S.result(true, 0x7F, s);
+                if (k::native_expert_i8_last_launch().tile != 5) { covered = false; break; }   // not this card, or not these formats
+                const auto r5b = S.result(true, 0x00, s);
+                const bool same = hash_bits(r2) == hash_bits(r5), stable = hash_bits(r5) == hash_bits(r5b);
+                std::printf("i8h %-8s/%-7s %5lld x %4lld plan %zu: hash5 %016llx  tile 5 vs tile 2 %s%s\n", name_of(pr.first), name_of(pr.second), (long long) H,
+                            (long long) FF, p, (unsigned long long) hash_bits(r5), same ? "same" : "DIFFERENT  FAIL", stable ? "" : "  (bits changed between runs)  FAIL");
+                fail += !same || !stable;
+                took += p == 0;
+            }
+        }
+    }
+    set_env("STRATA_I8_TM", "");
+    if (took == 0) { std::printf("native_i8_parity --i8h: tile 5 was not taken on this device (compute capability 7.0 only): skipped\n"); return 77; }
+    std::printf("native_i8_parity --i8h: %s (%d format/shape rows on tile 5)\n", fail ? "FAILED" : "all ok", took);
+    return fail ? 1 : 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -577,6 +629,7 @@ int main(int argc, char** argv) {
         if (!std::strcmp(argv[1], "--q2k")) return check_q2k(true, true, s, rng);
         if (!std::strcmp(argv[1], "--q2k-off")) return check_q2k(false, false, s, rng);
         if (!std::strcmp(argv[1], "--q2k-prompt-off")) return check_q2k(true, false, s, rng);
+        if (!std::strcmp(argv[1], "--i8h")) return check_i8h(s, rng);
         return 2;
     }
     for (const int gu : {16, 17, 18, 21, 22})
