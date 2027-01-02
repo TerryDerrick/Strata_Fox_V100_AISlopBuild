@@ -1330,11 +1330,23 @@ __global__ void swiglu_kernel(const float* __restrict__ g, int gs, const float* 
 }
 
 // ============================================================================================ routed experts
-template <int CODE, bool Q8>
+template <int CODE, bool Q8, bool PK = false>
 __device__ __forceinline__ void rowdot1(const uint8_t* rowp, int K, const void* act, int lane, float& acc) {
     float a[1] = {0.0f};
-    row_dot<CODE, 1, Q8>(rowp, K >> 8, act, K, 1, 0, lane, a);
+    row_dot<CODE, 1, Q8, PK>(rowp, K >> 8, act, K, 1, 0, lane, a);
     acc = a[0];
+}
+// BM2-7l: one row of any code; pk (only with PK, from pk_packed) selects the aligned reads of the packed form for S4 / S5 / S6.  PK = false is the switch of before, unchanged.
+template <bool Q8, bool PK>
+__device__ __forceinline__ void rowdot_code(int code, bool pk, const uint8_t* rowp, int K, const void* act, int lane, float& acc) {
+    switch (code) {
+    case 2: rowdot1<2, Q8>(rowp, K, act, lane, acc); break;
+    case 3: rowdot1<3, Q8>(rowp, K, act, lane, acc); break;
+    case 4: if (PK && pk) rowdot1<4, Q8, PK>(rowp, K, act, lane, acc); else rowdot1<4, Q8>(rowp, K, act, lane, acc); break;
+    case 5: if (PK && pk) rowdot1<5, Q8, PK>(rowp, K, act, lane, acc); else rowdot1<5, Q8>(rowp, K, act, lane, acc); break;
+    case 6: if (PK && pk) rowdot1<6, Q8, PK>(rowp, K, act, lane, acc); else rowdot1<6, Q8>(rowp, K, act, lane, acc); break;
+    default: rowdot1<8, Q8>(rowp, K, act, lane, acc); break;
+    }
 }
 
 // pair p = token * top_k + slot; DN = false: gu[p][r] = W_gu(row r) . act[token] (rows 2I, K = D);  DN = true: ye[p][r] = W_dn(row r) . act2[p] (rows D, K = I)
@@ -1348,9 +1360,11 @@ __device__ __forceinline__ int ld_volatile_int(const int* p) { return *reinterpr
 #ifndef L32_FUSED_R
 #define L32_FUSED_R 4
 #endif
+// PK (BM2-7l): the packed region [pk_lo, pk_hi) is registered; its S4 / S5 / S6 rows take the aligned reads (same results).  PK = false: the kernel of before.
+template <bool PK>
 __global__ void __launch_bounds__(192) moe_experts_fused_kernel(const uint8_t* __restrict__ sec4, const ExpertDesc* __restrict__ desc, int layer_base, const int* __restrict__ idx, int top_k, int D, int I,
                                                                 const float* __restrict__ act_in, float lim, int post_silu, float* gu, float* __restrict__ ye, int* ctr,
-                                                                const uint8_t* const* __restrict__ slab_ptrs) {
+                                                                const uint8_t* const* __restrict__ slab_ptrs, uintptr_t pk_lo, uintptr_t pk_hi) {
     __shared__ __align__(16) float act_s[768];
     __shared__ int s_unit;
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
@@ -1375,14 +1389,8 @@ __global__ void __launch_bounds__(192) moe_experts_fused_kernel(const uint8_t* _
                 const int sbb = dev::sk_sb_bytes(code);
                 const uint8_t* rowp = slab + 2 * I + static_cast<size_t>(row) * (D >> 8) * sbb;
                 float acc = 0.0f;
-                switch (code) {
-                case 2: rowdot1<2, false>(rowp, D, act_in, lane, acc); break;
-                case 3: rowdot1<3, false>(rowp, D, act_in, lane, acc); break;
-                case 4: rowdot1<4, false>(rowp, D, act_in, lane, acc); break;
-                case 5: rowdot1<5, false>(rowp, D, act_in, lane, acc); break;
-                case 6: rowdot1<6, false>(rowp, D, act_in, lane, acc); break;
-                default: rowdot1<8, false>(rowp, D, act_in, lane, acc); break;
-                }
+                if constexpr (PK) rowdot_code<false, true>(code, pk_packed(slab + 2 * I, code, pk_lo, pk_hi), rowp, D, act_in, lane, acc);
+                else rowdot_code<false, false>(code, false, rowp, D, act_in, lane, acc);
                 acc = warp_sum(acc);
                 if (lane == 0) gu[static_cast<size_t>(p) * rows1 + row] = acc;
             }
@@ -1426,14 +1434,8 @@ __global__ void __launch_bounds__(192) moe_experts_fused_kernel(const uint8_t* _
                 const int sbb = dev::sk_sb_bytes(code);
                 const uint8_t* rowp = slab + d.dn_off + static_cast<size_t>(row) * (I >> 8) * sbb;
                 float acc = 0.0f;
-                switch (code) {
-                case 2: rowdot1<2, false>(rowp, I, act_s, lane, acc); break;
-                case 3: rowdot1<3, false>(rowp, I, act_s, lane, acc); break;
-                case 4: rowdot1<4, false>(rowp, I, act_s, lane, acc); break;
-                case 5: rowdot1<5, false>(rowp, I, act_s, lane, acc); break;
-                case 6: rowdot1<6, false>(rowp, I, act_s, lane, acc); break;
-                default: rowdot1<8, false>(rowp, I, act_s, lane, acc); break;
-                }
+                if constexpr (PK) rowdot_code<false, true>(code, pk_packed(slab + d.dn_off, code, pk_lo, pk_hi), rowp, I, act_s, lane, acc);
+                else rowdot_code<false, false>(code, false, rowp, I, act_s, lane, acc);
                 acc = warp_sum(acc);
                 if (lane == 0) ye[static_cast<size_t>(p) * D + row] = acc;
             }
@@ -1451,10 +1453,11 @@ __global__ void __launch_bounds__(192) moe_experts_fused_kernel(const uint8_t* _
     }
 }
 
-template <bool DN, bool Q8>
+// PK (BM2-7l): as in moe_experts_fused_kernel
+template <bool DN, bool Q8, bool PK>
 __global__ void __launch_bounds__(128) moe_gemv_kernel(const uint8_t* __restrict__ sec4, const ExpertDesc* __restrict__ desc, int layer_base, const int* __restrict__ idx,
                                                        int top_k, int E, int rows, int K, const void* __restrict__ act, float* __restrict__ out,
-                                                       const uint8_t* const* __restrict__ slab_ptrs) {
+                                                       const uint8_t* const* __restrict__ slab_ptrs, uintptr_t pk_lo, uintptr_t pk_hi) {
     const int row = blockIdx.x * 4 + (threadIdx.x >> 5);
     if (row >= rows) return;
     const int p = blockIdx.y, lane = threadIdx.x & 31;
@@ -1468,14 +1471,8 @@ __global__ void __launch_bounds__(128) moe_gemv_kernel(const uint8_t* __restrict
     const size_t a_off = static_cast<size_t>(DN ? p : token);
     const void* a = Q8 ? static_cast<const void*>(static_cast<const Q8Blk*>(act) + a_off * (K >> 6)) : static_cast<const void*>(static_cast<const float*>(act) + a_off * K);
     float acc = 0.0f;
-    switch (code) {
-    case 2: rowdot1<2, Q8>(rowp, K, a, lane, acc); break;
-    case 3: rowdot1<3, Q8>(rowp, K, a, lane, acc); break;
-    case 4: rowdot1<4, Q8>(rowp, K, a, lane, acc); break;
-    case 5: rowdot1<5, Q8>(rowp, K, a, lane, acc); break;
-    case 6: rowdot1<6, Q8>(rowp, K, a, lane, acc); break;
-    default: rowdot1<8, Q8>(rowp, K, a, lane, acc); break;
-    }
+    if constexpr (PK) rowdot_code<Q8, true>(code, pk_packed(slab + (DN ? d.dn_off : rows), code, pk_lo, pk_hi), rowp, K, a, lane, acc);
+    else rowdot_code<Q8, false>(code, false, rowp, K, a, lane, acc);
     acc = warp_sum(acc);
     if (lane == 0) out[static_cast<size_t>(p) * rows + row] = acc;
 }
@@ -1864,14 +1861,24 @@ void moe_experts_fused(const uint8_t* sec4, const ExpertDesc* desc, int layer_ba
     const int units = top_k * ((2 * I + 6 * L32_FUSED_R - 1) / (6 * L32_FUSED_R)) + top_k * ((D + 6 * L32_FUSED_R - 1) / (6 * L32_FUSED_R));
     static const int mult = std::getenv("L32_FUSED_BLK") ? std::atoi(std::getenv("L32_FUSED_BLK")) : 4;
     const int blocks = std::min(units, mult * n);
-    moe_experts_fused_kernel<<<blocks, 192, 0, s>>>(sec4, desc, layer_base, idx, top_k, D, I, act_in, lim, post_silu ? 1 : 0, gu, ye, ctr, slab_ptrs);
+    uintptr_t lo = 0, hi = 0;
+    expert_pack_range(lo, hi);   // BM2-7l
+    if (hi > lo) moe_experts_fused_kernel<true><<<blocks, 192, 0, s>>>(sec4, desc, layer_base, idx, top_k, D, I, act_in, lim, post_silu ? 1 : 0, gu, ye, ctr, slab_ptrs, lo, hi);
+    else moe_experts_fused_kernel<false><<<blocks, 192, 0, s>>>(sec4, desc, layer_base, idx, top_k, D, I, act_in, lim, post_silu ? 1 : 0, gu, ye, ctr, slab_ptrs, 0, 0);
 }
 
 void moe_gu(const uint8_t* sec4, const ExpertDesc* desc, int layer_base, const int* idx, int N, int top_k, int E, int D, int I, const void* act, bool act_q8, float* gu, cudaStream_t s,
             const uint8_t* const* slab_ptrs) {
     const dim3 grid((2 * I + 3) / 4, N * top_k);
-    if (act_q8) moe_gemv_kernel<false, true><<<grid, 128, 0, s>>>(sec4, desc, layer_base, idx, top_k, E, 2 * I, D, act, gu, slab_ptrs);
-    else moe_gemv_kernel<false, false><<<grid, 128, 0, s>>>(sec4, desc, layer_base, idx, top_k, E, 2 * I, D, act, gu, slab_ptrs);
+    uintptr_t lo = 0, hi = 0;
+    expert_pack_range(lo, hi);   // BM2-7l
+    if (hi > lo) {
+        if (act_q8) moe_gemv_kernel<false, true, true><<<grid, 128, 0, s>>>(sec4, desc, layer_base, idx, top_k, E, 2 * I, D, act, gu, slab_ptrs, lo, hi);
+        else moe_gemv_kernel<false, false, true><<<grid, 128, 0, s>>>(sec4, desc, layer_base, idx, top_k, E, 2 * I, D, act, gu, slab_ptrs, lo, hi);
+        return;
+    }
+    if (act_q8) moe_gemv_kernel<false, true, false><<<grid, 128, 0, s>>>(sec4, desc, layer_base, idx, top_k, E, 2 * I, D, act, gu, slab_ptrs, 0, 0);
+    else moe_gemv_kernel<false, false, false><<<grid, 128, 0, s>>>(sec4, desc, layer_base, idx, top_k, E, 2 * I, D, act, gu, slab_ptrs, 0, 0);
 }
 
 void moe_act(const uint8_t* sec4, const ExpertDesc* desc, int layer_base, const int* idx, const float* gu, int N, int top_k, int I, float lim, bool post_silu, void* out, bool out_q8,
@@ -1883,8 +1890,15 @@ void moe_act(const uint8_t* sec4, const ExpertDesc* desc, int layer_base, const 
 void moe_dn(const uint8_t* sec4, const ExpertDesc* desc, int layer_base, const int* idx, int N, int top_k, int E, int D, int I, const void* act, bool act_q8, float* ye, cudaStream_t s,
             const uint8_t* const* slab_ptrs) {
     const dim3 grid((D + 3) / 4, N * top_k);
-    if (act_q8) moe_gemv_kernel<true, true><<<grid, 128, 0, s>>>(sec4, desc, layer_base, idx, top_k, E, D, I, act, ye, slab_ptrs);
-    else moe_gemv_kernel<true, false><<<grid, 128, 0, s>>>(sec4, desc, layer_base, idx, top_k, E, D, I, act, ye, slab_ptrs);
+    uintptr_t lo = 0, hi = 0;
+    expert_pack_range(lo, hi);   // BM2-7l
+    if (hi > lo) {
+        if (act_q8) moe_gemv_kernel<true, true, true><<<grid, 128, 0, s>>>(sec4, desc, layer_base, idx, top_k, E, D, I, act, ye, slab_ptrs, lo, hi);
+        else moe_gemv_kernel<true, false, true><<<grid, 128, 0, s>>>(sec4, desc, layer_base, idx, top_k, E, D, I, act, ye, slab_ptrs, lo, hi);
+        return;
+    }
+    if (act_q8) moe_gemv_kernel<true, true, false><<<grid, 128, 0, s>>>(sec4, desc, layer_base, idx, top_k, E, D, I, act, ye, slab_ptrs, 0, 0);
+    else moe_gemv_kernel<true, false, false><<<grid, 128, 0, s>>>(sec4, desc, layer_base, idx, top_k, E, D, I, act, ye, slab_ptrs, 0, 0);
 }
 
 void moe_combine(float* x, const float* ye, const float* w, int N, int top_k, int D, cudaStream_t s, const float* ysh) { moe_combine_kernel<<<N, 256, 0, s>>>(x, ye, w, top_k, D, ysh); }

@@ -146,6 +146,7 @@ private:
     uint8_t* arena_ = nullptr;
     size_t arena_used_ = 0, arena_size_ = 0;
     uint8_t* sec4_ = nullptr;
+    bool sec4_packed_ = false;   // BM2-7l: sec4_ is the registered packed region (STRATA_L32_ROWDOT_PACK=1)
     void* map_base_ = nullptr;
     const uint8_t* sec4_mapped_ = nullptr;
     size_t map_len_ = 0;

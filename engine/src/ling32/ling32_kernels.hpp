@@ -139,7 +139,19 @@ extern int g_tc_mode;   // precision of the tensor-core paths: bit 0 = three-ter
 // per 16-k MMA, like every other card); 2 = V3 with the old WMMA chain (bit-identical to 0).  -1 (the start value) = read STRATA_L32_V3 once.  Ignored on any other compute capability
 // and for tc_mode 1 / 3 (three-term split).  Tests set it directly.
 extern int g_volta_v3;
-int volta_v3_active();   // the value above as it applies to the current device (0 unless the device is cc 7.0)
+// The value above as it applies to the current device: 0 unless the device is cc 7.0 AND the BM2-6l fragment-map probe passed.  The first non-zero call on a device runs the probe
+// (ling32_wmma70_probe.cuh) on stream s and waits for it; a failure is logged once and the default sm_70 path is used.
+int volta_v3_active(cudaStream_t s = nullptr);
+int volta_v3_probe_state();   // current device: -1 not cc 7.0 (or HIP), 0 not run yet, 1 passed, 2 failed
+void volta_v3_probe_reset();  // test hook: forget the probe results (the next V3 launch probes again)
+extern int g_volta_v3_probe_fail;   // test hook: non-zero = treat the probe as failed (exercises the fallback)
+// BM2-5l: inside the V3 tile, S4_K weights are decoded with the LOP3 magic-number form (ling32_dev.cuh decode8_s4_lop3): the same fp16 bits as the default decode, proven for all 2^32
+// payload words by ling32_bm2_test.  On by default inside V3 (V3 itself is opt-in); STRATA_L32_S4_LOP3=0 turns it off (A/B).  -1 (the start value) = read the variable once; tests set it directly.
+extern int g_s4_lop3;
+bool s4_lop3_on();
+// BM2-5l check: every 32-bit S4 payload word (all 2^32, or the first `count` when count > 0) through decode8_s4_lop3 and through load_w8<4> + decode8_int<4>; returns the number of words
+// whose 8 halves differ (0 = identical), the first differing word in *first_bad.  Runs on any CUDA device (sm_70 instructions only).  -1 on a launch error or on HIP.
+long long s4_lop3_selfcheck(unsigned long long count, unsigned* first_bad);
 void gemm_sk_tc(const uint8_t* W, int code, int rows, int K, const float* x, int N, float* out, int out_stride, bool accumulate, cudaStream_t s);
 void gemv_sk(const uint8_t* W, int code, int rows, int K, const void* act, bool act_q8, int N, float* out, int out_stride, bool accumulate,
              cudaStream_t s);
@@ -236,6 +248,37 @@ void moe_act(const uint8_t* sec4, const ExpertDesc* desc, int layer_base, const 
              cudaStream_t s, const uint8_t* const* slab_ptrs = nullptr);
 void moe_dn(const uint8_t* sec4, const ExpertDesc* desc, int layer_base, const int* idx, int N, int top_k, int E, int D, int I, const void* act, bool act_q8, float* ye, cudaStream_t s,
             const uint8_t* const* slab_ptrs = nullptr);
+
+// ---- BM2-7l: the aligned ("packed") form of the GPU-resident S4 / S5 / S6 expert slabs (layout: ling32_dev.cuh, above sk_packable).  Opt-in: STRATA_L32_ROWDOT_PACK=1.
+// The permutation is in place and size-preserving (no VRAM cost); every GPU reader of expert slabs (moe_gu / moe_dn / moe_experts_fused and the grouped tensor-core tiles, BM-V3
+// included) tells a packed matrix by its address (inside the registered region, even, code 4..6) and reads it with the same arithmetic, so the results are bit-identical.  One region
+// at a time: the tier store's hot prefix on the card, or Mode A's single expert block.  Slabs outside it (RAM / SSD slots, pinned or mapped host memory, Mode A chunks) keep the file
+// layout.  CUDA only (HIP and SYCL never pack).
+bool rowdot_pack_requested();   // STRATA_L32_ROWDOT_PACK=1 (read once); false on HIP
+// Pack, in place, every S4 / S5 / S6 matrix (K % 256 == 0, even address) of the slabs descs[i] (slab = base + off) that lie wholly inside [base, base + bytes), then register
+// [base, base + bytes) as the packed region.  D / I: the routed experts' hidden / intermediate sizes (gate/up rows 2I x D at slab + 2I, down rows D x I at slab + dn_off).
+// Synchronises s.  Returns the number of matrices packed, or -1 (nothing packed) if another region is registered or a launch failed.
+long long pack_expert_region(uint8_t* base, uint64_t bytes, const ExpertDesc* descs, size_t n, int D, int I, cudaStream_t s);
+void clear_expert_pack_range(const void* base);   // forget the registration if base is the registered region (call before freeing it)
+void expert_pack_range(uintptr_t& lo, uintptr_t& hi);   // the registered region [lo, hi) (lo == hi: none); the launchers pass it to the kernels
+// Host model of the layout: slab bytes copied from device address dev_addr (in packed form) back to the file layout, in place (the tier store's STRATA_L32_TIER_CHECK compare).
+inline void sk_unpack_slab_host(uint8_t* slab, uintptr_t dev_addr, const ExpertDesc& d, int D, int I) {
+    auto unpack = [&](size_t off, int code, size_t nsbt) {
+        if (code < 4 || code > 6 || ((dev_addr + off) & 1u)) return;
+        const int B = code == 4 ? 134 : code == 5 ? 166 : 198, P = B - 6;
+        uint8_t tmp[198];
+        for (size_t i = 0; i < nsbt; ++i) {
+            uint8_t* sb = slab + off + i * B;
+            const bool a2 = ((dev_addr + off + i * B) & 2u) != 0;
+            for (int j = 0; j < B; ++j) tmp[j] = sb[j];
+            for (int j = 0; j < 2; ++j) sb[j] = tmp[(a2 ? 0 : P) + j];
+            for (int j = 0; j < 4; ++j) sb[2 + j] = tmp[P + 2 + j];
+            for (int j = 0; j < P; ++j) sb[6 + j] = tmp[(a2 ? 2 : 0) + j];
+        }
+    };
+    if ((D & 255) == 0) unpack(static_cast<size_t>(2) * I, d.gu_code, static_cast<size_t>(2) * I * (D / 256));
+    if ((I & 255) == 0) unpack(static_cast<size_t>(d.dn_off), d.dn_code, static_cast<size_t>(D) * (I / 256));
+}
 
 // ---- routed experts for token batches, grouped by expert (ling32_moe_tc.cu): the pairs are sorted by expert, each slab is read once per batch, tensor-core tiles of 16 pairs.
 // Float activations only.  A null slab address writes nothing.  Output rows are the pair index (p = token * top_k + slot), like moe_gu / moe_dn.

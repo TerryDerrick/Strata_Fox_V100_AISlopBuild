@@ -5,6 +5,7 @@
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -347,6 +348,105 @@ int main(int argc, char** argv) {
         }, 200);
         const double t_new = time_ms([&] { moe_experts_fused(dsec, dd, 0, didx + (sb++ % nsets) * top_k, top_k, D, I, x, 7.0f, true, gu2, ye2, ctr, nullptr, 0); }, 200);
         std::printf("  three kernels %8.2f us   fused %8.2f us   x%.2f   sets differing from the three kernels: %ld of %d  %s\n", t_old * 1000, t_new * 1000, t_old / t_new, bad, nsets, bad == 0 ? "bit-identical" : "DIFFERENT");
+    }
+
+    if (what == "rowdotpack") {   // BM2-7l
+        std::printf("[BM2-7l: routed experts of one token over the file layout vs the packed (aligned) slabs: moe_gu + moe_dn (float and Q8) and the fused kernel; mixed S4/S5/S6 slabs (1 in 8 with an S8 down), 64 expert sets in turn (weights from DRAM); bit-identical check]\n");
+        const int D = 2560, I = 768, E = 512, top_k = 8;
+        auto gu_b_of = [&](int code) { return size_t(2 * I) * (D / 256) * sbytes(code); };
+        auto dn_b_of = [&](int code) { return size_t(D) * (I / 256) * sbytes(code); };
+        const size_t slab_max = (2 * I + gu_b_of(8) + dn_b_of(8) + 255) / 256 * 256;
+        std::vector<uint8_t> h(slab_max * E);
+        std::mt19937 rng(13);
+        for (auto& b : h) b = static_cast<uint8_t>(rng());
+        std::vector<ExpertDesc> descs(E);
+        const int codes[3] = {4, 5, 6};
+        for (int e = 0; e < E; ++e) {
+            const int cg = codes[e % 3], cd = (e % 8 == 7) ? 8 : codes[(e / 3) % 3];
+            uint8_t* sl = h.data() + slab_max * e;
+            for (int i = 0; i < I; ++i) { const __half v = __float2half(1.0f + (rng() & 7) / 8.0f); std::memcpy(sl + 2 * i, &v, 2); }
+            auto fix = [&](uint8_t* base, size_t nsb, int code) {
+                for (size_t i = 0; i < nsb; ++i) {
+                    const __half d = __float2half(1e-3f);
+                    std::memcpy(base + i * sbytes(code), &d, 2);
+                    for (int g = 0; g < 4; ++g) base[i * sbytes(code) + 2 + g] = static_cast<uint8_t>(64 + (rng() & 127));
+                }
+            };
+            fix(sl + 2 * I, size_t(2 * I) * (D / 256), cg);
+            fix(sl + 2 * I + gu_b_of(cg), size_t(D) * (I / 256), cd);
+            descs[e] = ExpertDesc{slab_max * e, cg, cd, int(2 * I + gu_b_of(cg)), int(2 * I + gu_b_of(cg) + dn_b_of(cd))};
+        }
+        uint8_t *dplain, *dpk;
+        ExpertDesc* dd;
+        CK(cudaMalloc(&dplain, h.size()));
+        CK(cudaMalloc(&dpk, h.size()));
+        CK(cudaMemcpy(dplain, h.data(), h.size(), cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(dpk, h.data(), h.size(), cudaMemcpyHostToDevice));
+        CK(cudaMalloc(&dd, E * sizeof(ExpertDesc)));
+        CK(cudaMemcpy(dd, descs.data(), E * sizeof(ExpertDesc), cudaMemcpyHostToDevice));
+        const int nsets = 64;
+        std::vector<int> idx(size_t(nsets) * top_k);
+        for (int i = 0; i < nsets * top_k; ++i) idx[i] = (i * 7) % E;
+        int *didx, *ctr;
+        float *x, *act, *gu, *ye, *gu2, *ye2;
+        Q8Blk *xq, *aq;
+        CK(cudaMalloc(&didx, idx.size() * 4));
+        CK(cudaMemcpy(didx, idx.data(), idx.size() * 4, cudaMemcpyHostToDevice));
+        CK(cudaMalloc(&ctr, 32 * 4));
+        CK(cudaMemset(ctr, 0, 32 * 4));
+        CK(cudaMalloc(&x, D * 4)); CK(cudaMalloc(&act, size_t(top_k) * I * 4));
+        CK(cudaMalloc(&xq, size_t(D / 64) * sizeof(Q8Blk))); CK(cudaMalloc(&aq, size_t(top_k) * (I / 64) * sizeof(Q8Blk)));
+        CK(cudaMalloc(&gu, size_t(top_k) * 2 * I * 4)); CK(cudaMalloc(&ye, size_t(top_k) * D * 4));
+        CK(cudaMalloc(&gu2, size_t(top_k) * 2 * I * 4)); CK(cudaMalloc(&ye2, size_t(top_k) * D * 4));
+        std::vector<float> hx(D), ha(size_t(top_k) * I);
+        for (auto& v : hx) v = (int(rng() % 2001) - 1000) / 1000.0f;
+        for (auto& v : ha) v = (int(rng() % 2001) - 1000) / 10000.0f;
+        CK(cudaMemcpy(x, hx.data(), hx.size() * 4, cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(act, ha.data(), ha.size() * 4, cudaMemcpyHostToDevice));
+        quant_q8(x, xq, 1, D, false, 0);
+        quant_q8(act, aq, top_k, I, false, 0);
+        // the file layout first (nothing registered), then the packed copy (registered: the kernels take their PK variants)
+        auto run_pair = [&](const uint8_t* sec, bool q8, int set, float* g, float* y) {
+            const int* ip = didx + (set % nsets) * top_k;
+            moe_gu(sec, dd, 0, ip, 1, top_k, E, D, I, q8 ? static_cast<const void*>(xq) : static_cast<const void*>(x), q8, g, 0, nullptr);
+            moe_dn(sec, dd, 0, ip, 1, top_k, E, D, I, q8 ? static_cast<const void*>(aq) : static_cast<const void*>(act), q8, y, 0, nullptr);
+        };
+        int sa = 0;
+        double t_plain[3], t_pk[3];
+        t_plain[0] = time_ms([&] { run_pair(dplain, false, sa++, gu, ye); }, 200);
+        t_plain[1] = time_ms([&] { run_pair(dplain, true, sa++, gu, ye); }, 200);
+        t_plain[2] = time_ms([&] { moe_experts_fused(dplain, dd, 0, didx + (sa++ % nsets) * top_k, top_k, D, I, x, 7.0f, true, gu, ye, ctr, nullptr, 0); }, 200);
+        const auto tpk = std::chrono::steady_clock::now();
+        const long long npk = pack_expert_region(dpk, h.size(), descs.data(), descs.size(), D, I, 0);
+        const double pack_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tpk).count();
+        t_pk[0] = time_ms([&] { run_pair(dpk, false, sa++, gu2, ye2); }, 200);
+        t_pk[1] = time_ms([&] { run_pair(dpk, true, sa++, gu2, ye2); }, 200);
+        t_pk[2] = time_ms([&] { moe_experts_fused(dpk, dd, 0, didx + (sa++ % nsets) * top_k, top_k, D, I, x, 7.0f, true, gu2, ye2, ctr, nullptr, 0); }, 200);
+        long bad = 0;
+        for (int set = 0; set < nsets; ++set) {
+            for (int v = 0; v < 3; ++v) {
+                if (v < 2) { run_pair(dplain, v == 1, set, gu, ye); run_pair(dpk, v == 1, set, gu2, ye2); }
+                else {
+                    moe_experts_fused(dplain, dd, 0, didx + set * top_k, top_k, D, I, x, 7.0f, true, gu, ye, ctr, nullptr, 0);
+                    moe_experts_fused(dpk, dd, 0, didx + set * top_k, top_k, D, I, x, 7.0f, true, gu2, ye2, ctr, nullptr, 0);
+                }
+                CK(cudaDeviceSynchronize());
+                std::vector<float> a1(size_t(top_k) * 2 * I), a2(a1.size()), b1(size_t(top_k) * D), b2(b1.size());
+                CK(cudaMemcpy(a1.data(), gu, a1.size() * 4, cudaMemcpyDeviceToHost));
+                CK(cudaMemcpy(a2.data(), gu2, a2.size() * 4, cudaMemcpyDeviceToHost));
+                CK(cudaMemcpy(b1.data(), ye, b1.size() * 4, cudaMemcpyDeviceToHost));
+                CK(cudaMemcpy(b2.data(), ye2, b2.size() * 4, cudaMemcpyDeviceToHost));
+                bad += std::memcmp(a1.data(), a2.data(), a1.size() * 4) != 0;
+                bad += std::memcmp(b1.data(), b2.data(), b1.size() * 4) != 0;
+            }
+        }
+        clear_expert_pack_range(dpk);
+        const char* nm[3] = {"moe_gu + moe_dn, float", "moe_gu + moe_dn, Q8   ", "fused, float          "};
+        std::printf("  packed %lld matrices in %.1f ms (%.2f GB of slabs; VRAM cost 0: same size)\n", npk, pack_ms, h.size() / 1e9);
+        for (int v = 0; v < 3; ++v) std::printf("  %s  file layout %8.2f us   packed %8.2f us   x%.3f\n", nm[v], t_plain[v] * 1000, t_pk[v] * 1000, t_plain[v] / t_pk[v]);
+        std::printf("  results differing between the layouts: %ld of %d  %s\n", bad, nsets * 6, bad == 0 ? "bit-identical" : "DIFFERENT");
+        cudaFree(didx); cudaFree(ctr); cudaFree(x); cudaFree(act); cudaFree(xq); cudaFree(aq); cudaFree(gu); cudaFree(ye); cudaFree(gu2); cudaFree(ye2);
+        cudaFree(dplain); cudaFree(dpk); cudaFree(dd);
     }
 
     if (what == "moe" || what == "all") {

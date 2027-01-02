@@ -105,18 +105,82 @@ __device__ __forceinline__ void load_w8(const uint8_t* pl, int idx0, uint32_t w[
     w[1] = b;
 }
 
+// ------------------------------------------------------------------------------------------------ BM2-7l: the aligned ("packed") form of S4 / S5 / S6 superblocks
+// A superblock is kB = 134 / 166 / 198 bytes: [D fp16 : 2][u : 4 group scales][payload : P = kB - 6 (128 nibble bytes, + 32 / 64 high-bit bytes for S5 / S6)].  kB is 2 mod 4, so
+// consecutive superblocks alternate between 4-aligned and 2-aligned starts, the payload of every one sits at an odd multiple of 2, and row_dot reads a lane's 4 nibble bytes, the D and
+// its group scale with 7..9 byte loads at odd addresses.  With STRATA_L32_ROWDOT_PACK=1 the GPU-resident expert slabs are permuted IN PLACE at load time (same size, no VRAM cost) so
+// that the payload of every superblock lands on a 4-byte boundary.  For a superblock at device address A (A even; matrices at odd addresses are left as they are):
+//     original       [D:2][u:4][payload:P]
+//     packed, A % 4 == 0   [payload:P][D:2][u:4]
+//     packed, A % 4 == 2   [D:2][payload:P][u:4]
+// i.e. the payload goes to the 4-aligned position, D fills the two bytes left over, the 4 scales are always last.  Which form a superblock has depends only on bit 1 of its address,
+// which the tensor-core kernels' shared stages preserve (they keep blk & 3 / blk & 15), so the same three helpers serve the global and the staged copies.  The payload's internal
+// layout is unchanged, so load_w8 works on sb_pl() as on blk + 6.  pk is false for S2 / S3 / S8 whatever the caller says (those are never packed).
+template <int CODE>
+__host__ __device__ constexpr bool sk_packable() { return CODE >= 4 && CODE <= 6; }
+template <int CODE>
+__device__ __forceinline__ const uint8_t* sb_pl(const uint8_t* blk, bool pk) {
+    return (sk_packable<CODE>() && pk) ? blk + (reinterpret_cast<uintptr_t>(blk) & 2u) : blk + 6;
+}
+template <int CODE>
+__device__ __forceinline__ const uint8_t* sb_d(const uint8_t* blk, bool pk) {
+    return (sk_packable<CODE>() && pk && !(reinterpret_cast<uintptr_t>(blk) & 2u)) ? blk + (Sk<CODE>::kBytes - 6) : blk;
+}
+template <int CODE>
+__device__ __forceinline__ const uint8_t* sb_u(const uint8_t* blk, bool pk) {
+    return (sk_packable<CODE>() && pk) ? blk + (Sk<CODE>::kBytes - 4) : blk + 2;
+}
+// is the matrix whose first superblock is at w in the packed form?  [lo, hi): the packed region (lo == hi: none).  Only S4..S6 matrices at even addresses inside it are packed.
+__device__ __forceinline__ bool pk_packed(const uint8_t* w, int code, uintptr_t lo, uintptr_t hi) {
+    const uintptr_t a = reinterpret_cast<uintptr_t>(w);
+    return code >= 4 && code <= 6 && !(a & 1u) && a - lo < hi - lo;
+}
+// load_w8 on a packed payload (pl 4-byte aligned): the 4 nibble bytes as ONE 32-bit load, the S5 high-bit byte / the S6 high-bit pair as one 8- / 16-bit load, then the same
+// words load_w8 builds (the nibble spread (t & 0x000F000F) | ((t >> 4) & 0x0F000F00) of the byte pairs (b0, b0, b1, b1) is exactly load_w8's (b0 & 15) | (b0 >> 4) << 8 | ...).
+template <int CODE>
+__device__ __forceinline__ void load_w8_pk(const uint8_t* pl, int idx0, uint32_t w[2]) {
+    static_assert(sk_packable<CODE>(), "S4 / S5 / S6 only");
+    const uint32_t v = *reinterpret_cast<const uint32_t*>(pl + (idx0 >> 1));
+    const uint32_t t0 = __byte_perm(v, 0u, 0x1100u), t1 = __byte_perm(v, 0u, 0x3322u);
+    uint32_t a = (t0 & 0x000F000Fu) | ((t0 >> 4) & 0x0F000F00u);
+    uint32_t b = (t1 & 0x000F000Fu) | ((t1 >> 4) & 0x0F000F00u);
+    if (CODE == 5) {
+        const uint32_t hb = pl[128 + (idx0 >> 3)];
+        a |= ((hb & 1u) << 4) | (((hb >> 1) & 1u) << 12) | (((hb >> 2) & 1u) << 20) | (((hb >> 3) & 1u) << 28);
+        b |= (((hb >> 4) & 1u) << 4) | (((hb >> 5) & 1u) << 12) | (((hb >> 6) & 1u) << 20) | (((hb >> 7) & 1u) << 28);
+    } else if (CODE == 6) {
+        const uint32_t h = *reinterpret_cast<const unsigned short*>(pl + 128 + (idx0 >> 2));   // idx0 / 4 is even: an aligned pair
+        const uint32_t h0 = h & 0xFFu, h1 = h >> 8;
+        a |= ((h0 & 3u) << 4) | (((h0 >> 2) & 3u) << 12) | (((h0 >> 4) & 3u) << 20) | (((h0 >> 6) & 3u) << 28);
+        b |= ((h1 & 3u) << 4) | (((h1 >> 2) & 3u) << 12) | (((h1 >> 4) & 3u) << 20) | (((h1 >> 6) & 3u) << 28);
+    }
+    w[0] = a;
+    w[1] = b;
+}
+
 // A warp computes NT token dot products of one weight row.  Lane = (group g of 64 weights, 8 weights): a superblock per step.
-template <int CODE, int NT, bool Q8>
+// PK (BM2-7l, S4 / S5 / S6 only): the row is in the packed form; the lane reads the same D, scale and weights with aligned loads (one 16-bit D, one scale byte, one 32-bit payload word
+// (+ the S5 / S6 high bits)) and does the same arithmetic in the same order, so the result is bit-identical to the original layout's.
+template <int CODE, int NT, bool Q8, bool PK = false>
 __device__ __forceinline__ void row_dot(const uint8_t* rowp, int nsb, const void* act, int K, int N, int t0, int lane, float acc[NT]) {
     const int g = lane >> 3, in_g = (lane & 7) * 8, idx0 = g * 64 + in_g;
     const Q8Blk* aq = static_cast<const Q8Blk*>(act);
     const float* af = static_cast<const float*>(act);
     for (int sb = 0; sb < nsb; ++sb) {
         const uint8_t* blk = rowp + static_cast<size_t>(sb) * Sk<CODE>::kBytes;
-        const float D = __half2float(__ushort_as_half(static_cast<unsigned short>(blk[0] | (blk[1] << 8))));
-        const float eff = D * (static_cast<float>(blk[2 + g]) / 255.0f);
+        float D, eff;
         uint32_t w[2];
-        load_w8<CODE>(blk + 6, idx0, w);
+        if constexpr (PK) {
+            static_assert(sk_packable<CODE>(), "PK: S4 / S5 / S6 only");
+            const uintptr_t a2 = reinterpret_cast<uintptr_t>(blk) & 2u;
+            D = __half2float(__ushort_as_half(*reinterpret_cast<const unsigned short*>(blk + (a2 ? 0 : Sk<CODE>::kBytes - 6))));
+            eff = D * (static_cast<float>(blk[Sk<CODE>::kBytes - 4 + g]) / 255.0f);
+            load_w8_pk<CODE>(blk + a2, idx0, w);
+        } else {
+            D = __half2float(__ushort_as_half(static_cast<unsigned short>(blk[0] | (blk[1] << 8))));
+            eff = D * (static_cast<float>(blk[2 + g]) / 255.0f);
+            load_w8<CODE>(blk + 6, idx0, w);
+        }
 #pragma unroll
         for (int t = 0; t < NT; ++t) {
             if (t0 + t >= N) break;
@@ -440,6 +504,53 @@ __device__ __forceinline__ uint4 decode8_int(const uint32_t w[2]) {
 }
 #endif
 
+#if !defined(STRATA_USE_HIP)
+// ---- BM2-5l: S4_K nibbles -> fp16 with LOP3 (the BM-V3 sm_70 tile; STRATA_L32_S4_LOP3, on inside V3 by default, =0 off).
+// load_w8<4> + decode8_int<4> spend most of their ~30 operations per 8 weights spreading the 8 nibbles of 4 payload bytes over 8 bytes (shift / and / or per nibble) before the
+// 0x64 byte trick.  Here the 4 raw payload bytes x go straight to half2 pairs (the idea of TurboMind's cvt_f16x8_u4; our own code, and our k order):
+//   * the half 0x5400 is 64 with a mantissa step of 1/16, so 0x5400 | (q << 4) is exactly 64 + q for a nibble q;
+//   * weight 2i is the low nibble of byte i, weight 2i + 1 its high nibble.  PRMT builds y_i with byte i of (x << 4) in byte 0 (its bits 4..7 = the low nibble of byte i) and byte i of x in byte 2
+//     (its bits 20..23 = the high nibble), so ONE lop3 (y_i & 0x00F000F0) | 0x54005400 gives the half2 (64 + q_2i, 64 + q_2i+1): the pair is already in k order, no PRMT afterwards;
+//   * one half2 fma (64 + q) * 2 - 143 = 2 q - 15, the same exact odd integer decode8_int<4> makes as (1024 + q - 1024) * 2 - 15.
+// Every intermediate is a small integer (64..79, 128..158, -15..15), exact in fp16, and an fma rounds once: the output halves are the SAME BITS as decode8_int<4>(load_w8<4>) for every byte
+// value (ling32_bm2_test checks all 2^32 payload words on the device).  1 SHL + 4 PRMT + 4 LOP3 + 4 HFMA2 per 8 weights.
+__device__ __forceinline__ uint32_t lop3_and_or(uint32_t a, uint32_t b, uint32_t c) {   // (a & b) | c
+    uint32_t d;
+    asm("lop3.b32 %0, %1, %2, %3, 0xEA;\n" : "=r"(d) : "r"(a), "r"(b), "r"(c));
+    return d;
+}
+__device__ __forceinline__ uint4 decode8_s4_lop3(uint32_t x) {
+    const uint32_t xs = x << 4;
+    const uint32_t k2 = 0x40004000u, kn143 = 0xD878D878u;   // half2 (2, 2), (-143, -143)
+    uint32_t out[4];
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const uint32_t y = __byte_perm(xs, x, 0x0400u + 0x0101u * i);   // byte 0 = (x << 4) byte i, byte 2 = x byte i
+        const uint32_t h = lop3_and_or(y, 0x00F000F0u, 0x54005400u);    // (64 + q_2i, 64 + q_2i+1)
+        const __half2 v = __hfma2(*reinterpret_cast<const __half2*>(&h), *reinterpret_cast<const __half2*>(&k2), *reinterpret_cast<const __half2*>(&kn143));
+        out[i] = *reinterpret_cast<const uint32_t*>(&v);
+    }
+    return make_uint4(out[0], out[1], out[2], out[3]);
+}
+// 16 consecutive bytes at any byte address p as 4 words (little endian): 5 aligned 32-bit loads and 4 funnel shifts instead of 16 byte loads.  The loads cover
+// [p & ~3, (p & ~3) + 20): the callers' buffers (the BM-V3 weight stage rows) extend at least 3 bytes past p + 16, and the bytes beyond p + 16 are shifted out.
+__device__ __forceinline__ void load16_any(const uint8_t* p, uint32_t (&x)[4]) {
+    const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    const uint32_t* w = reinterpret_cast<const uint32_t*>(a & ~static_cast<uintptr_t>(3));
+    const unsigned sh = 8u * static_cast<unsigned>(a & 3u);
+    const uint32_t w0 = w[0], w1 = w[1], w2 = w[2], w3 = w[3], w4 = w[4];
+    x[0] = __funnelshift_r(w0, w1, sh);
+    x[1] = __funnelshift_r(w1, w2, sh);
+    x[2] = __funnelshift_r(w2, w3, sh);
+    x[3] = __funnelshift_r(w3, w4, sh);
+}
+#endif
+
+// the same from the scale bytes u = sb_u(blk, pk) (BM2-7l): u[g] is blk[2 + g] of the original layout
+template <int CODE>
+__device__ __forceinline__ float group_scale_u(const uint8_t* u, float Dh, int g) {
+    return Dh * (static_cast<float>(u[g]) / 255.0f) * (CODE == 8 ? 1.0f : 0.5f);
+}
 template <int CODE>
 __device__ __forceinline__ float group_scale(const uint8_t* blk, float Dh, int g) {
     return Dh * (static_cast<float>(blk[2 + g]) / 255.0f) * (CODE == 8 ? 1.0f : 0.5f);

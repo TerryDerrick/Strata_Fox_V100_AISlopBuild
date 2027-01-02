@@ -3,6 +3,7 @@
 // Built without fast-math: the float steps are IEEE, so the FWHT and the Q8_1 quantiser reproduce the CPU functions bit for bit.
 #include "ling32_dev.cuh"
 #include "ling32_volta.cuh"
+#include "ling32_wmma70_probe.cuh"
 
 #include <cuda_fp16.h>
 #if !defined(STRATA_USE_HIP)
@@ -364,13 +365,15 @@ __global__ void __launch_bounds__(128) gemm_sk_tc_kernel(const uint8_t* __restri
     }
 }
 
-// BM-V3: the same 64 x 64 tile on sm_70 through ling32_volta.cuh (register-prefetched single weight stage, hand-loaded fragments, accumulators read in place; FRESH models tc_mode bit 1)
+// BM-V3: the same 64 x 64 tile on sm_70 through ling32_volta.cuh (register-prefetched single weight stage, hand-loaded fragments, accumulators read in place; FRESH models tc_mode bit 1;
+// s4l: the BM2-5l LOP3 decode of S4_K)
 template <int CODE, int MODE, bool FRESH>
-__global__ void __launch_bounds__(128) gemm_sk_tc70_kernel(const uint8_t* __restrict__ W, int rows, int K, const float* __restrict__ x, int N, float* __restrict__ out, int out_stride, int accumulate) {
+__global__ void __launch_bounds__(128) gemm_sk_tc70_kernel(const uint8_t* __restrict__ W, int rows, int K, const float* __restrict__ x, int N, float* __restrict__ out, int out_stride, int accumulate,
+                                                           int s4l) {
 #if defined(L32_VOLTA_PATH)
     extern __shared__ __align__(128) uint8_t smem[];
     const int row0 = blockIdx.x * kTcM, tok0 = blockIdx.y * kTcN;
-    v3_tile<CODE, MODE, FRESH, 64>(W, rows, K, x, min(kTcN, N - tok0), row0, smem, [=](int slot) { return tok0 + slot; },
+    v3_tile<CODE, MODE, FRESH, 64>(W, rows, K, x, min(kTcN, N - tok0), row0, smem, s4l != 0, false, [=](int slot) { return tok0 + slot; },
                                    [=](int c, int r, float v) {
                                        float* o = out + static_cast<size_t>(tok0 + c) * out_stride + row0 + r;
                                        *o = accumulate ? *o + v : v;
@@ -597,16 +600,85 @@ int g_tc_min_n = 0;   // 0: the float / dp4a GEMV always; n > 0: float activatio
 
 int g_tc_mode = 0;   // bit 0: split the activation in three fp16 terms (exact float); bit 1: a fresh accumulator per MMA, summed in fp32 (no long chain in the tensor core)
 
+int g_s4_lop3 = -1;
+bool s4_lop3_on() {
+    if (g_s4_lop3 < 0) {
+        const char* e = std::getenv("STRATA_L32_S4_LOP3");
+        g_s4_lop3 = (e && e[0] == '0' && e[1] == 0) ? 0 : 1;   // BM2-5l: on inside V3 unless STRATA_L32_S4_LOP3=0
+    }
+    return g_s4_lop3 > 0;
+}
+
 int g_volta_v3 = -1;
-int volta_v3_active() {
+int g_volta_v3_probe_fail = 0;
+#if !defined(STRATA_USE_HIP)
+namespace {
+// BM2-6l: one warp runs the fragment-map probe of ling32_wmma70_probe.cuh; *ok_out = 1 when every map V3 relies on holds
+__global__ void volta_v3_probe_kernel(int* __restrict__ ok_out) {
+#if defined(L32_VOLTA_PATH)
+    __shared__ __align__(16) __half sm[4 * 256];
+    __shared__ __align__(16) float mf[256];
+    const bool ok = wmma70_probe_warp(static_cast<int>(threadIdx.x), sm, mf);
+    if (threadIdx.x == 0) *ok_out = ok ? 1 : 0;
+#else
+    if (threadIdx.x == 0) *ok_out = 0;
+#endif
+}
+std::atomic<int> g_v3_probe[16] = {};   // per device: 0 not run yet, 1 passed, 2 failed
+// May the V3 tile run on the current (cc 7.0) device?  The first call runs the probe on stream s and waits for it (one synchronisation, once per device).  A stream under graph
+// capture cannot synchronise: that call takes the default sm_70 path and the probe waits for a later, uncaptured call (the engine captures a shape only after running it once
+// uncaptured, so in practice the probe has run by then).  A failed probe is logged once and the default sm_70 path is used from then on.
+bool v3_probe_ok(cudaStream_t s) {
+    int dev = 0;
+    cudaGetDevice(&dev);
+    dev &= 15;
+    const int st = g_v3_probe[dev].load();
+    if (st != 0) return st == 1;
+    cudaStreamCaptureStatus cs = cudaStreamCaptureStatusNone;
+    if (cudaStreamIsCapturing(s, &cs) != cudaSuccess || cs != cudaStreamCaptureStatusNone) { cudaGetLastError(); return false; }
+    int ok = 0;
+    int* d = nullptr;
+    if (cudaMalloc(&d, sizeof(int)) == cudaSuccess) {
+        volta_v3_probe_kernel<<<1, 32, 0, s>>>(d);
+        if (cudaGetLastError() == cudaSuccess && cudaMemcpyAsync(&ok, d, sizeof(int), cudaMemcpyDeviceToHost, s) == cudaSuccess && cudaStreamSynchronize(s) == cudaSuccess) {}
+        else ok = 0;
+        cudaFree(d);
+    }
+    cudaGetLastError();
+    if (g_volta_v3_probe_fail) ok = 0;   // test hook: the fallback path
+    g_v3_probe[dev].store(ok == 1 ? 1 : 2);
+    if (ok == 1) std::fprintf(stderr, "ling32: BM-V3 sm_70 tile (STRATA_L32_V3=%d): WMMA fragment-map probe ok\n", g_volta_v3);
+    else std::fprintf(stderr, "ling32: BM-V3 sm_70 tile (STRATA_L32_V3=%d): WMMA fragment-map probe FAILED (nvcc lowers the fragments differently from the measured maps); the default sm_70 path is used\n", g_volta_v3);
+    return ok == 1;
+}
+}  // namespace
+#endif
+int volta_v3_active(cudaStream_t s) {
     if (g_volta_v3 < 0) {
         const char* e = std::getenv("STRATA_L32_V3");
         g_volta_v3 = (e && (e[0] == '1' || e[0] == '2') && e[1] == 0) ? e[0] - '0' : 0;
     }
 #if defined(STRATA_USE_HIP)
+    (void)s;
     return 0;
 #else
-    return (g_volta_v3 > 0 && volta_extra_smem() > 0) ? g_volta_v3 : 0;   // volta_extra_smem() is non-zero on a cc 7.0 device only
+    if (g_volta_v3 <= 0 || volta_extra_smem() == 0) return 0;   // volta_extra_smem() is non-zero on a cc 7.0 device only
+    return v3_probe_ok(s) ? g_volta_v3 : 0;                     // BM2-6l: the hand-written fragments need the measured maps
+#endif
+}
+int volta_v3_probe_state() {
+#if defined(STRATA_USE_HIP)
+    return -1;
+#else
+    if (volta_extra_smem() == 0) return -1;
+    int dev = 0;
+    cudaGetDevice(&dev);
+    return g_v3_probe[dev & 15].load();
+#endif
+}
+void volta_v3_probe_reset() {
+#if !defined(STRATA_USE_HIP)
+    for (auto& p : g_v3_probe) p.store(0);
 #endif
 }
 
@@ -617,22 +689,23 @@ static void launch_tc_mode(const uint8_t* W, int rows, int K, const float* x, in
     return;
 #else
     if constexpr ((MODE & 1) == 0) {   // BM-V3 (opt-in, sm_70): the two-term modes through ling32_volta.cuh
-        if (const int v3 = volta_v3_active()) {
+        if (const int v3 = volta_v3_active(s)) {
             constexpr size_t smem = V3Smem<CODE, MODE, 64>::kBytes;
             const dim3 grid((rows + kTcM - 1) / kTcM, (N + kTcN - 1) / kTcN);
             int dev = 0;
             cudaGetDevice(&dev);
             dev &= 15;
             static std::atomic<unsigned> attr{0};
+            const int s4l = (CODE == 4 && s4_lop3_on()) ? 1 : 0;   // BM2-5l
             if constexpr ((MODE & 2) != 0) {
                 if (v3 == 1) {   // tc_mode bit 1 modelled (a fresh accumulator per 16-k MMA)
                     if (!(attr.load() & (1u << dev))) { set_dyn_smem(gemm_sk_tc70_kernel<CODE, MODE, true>, smem, 0, "gemm_sk_tc70_kernel"); attr.fetch_or(1u << dev); }
-                    gemm_sk_tc70_kernel<CODE, MODE, true><<<grid, 128, smem, s>>>(W, rows, K, x, N, out, out_stride, accumulate ? 1 : 0);
+                    gemm_sk_tc70_kernel<CODE, MODE, true><<<grid, 128, smem, s>>>(W, rows, K, x, N, out, out_stride, accumulate ? 1 : 0, s4l);
                     return;
                 }
             }
             if (!(attr.load() & (1u << (dev + 16)))) { set_dyn_smem(gemm_sk_tc70_kernel<CODE, MODE, false>, smem, 0, "gemm_sk_tc70_kernel"); attr.fetch_or(1u << (dev + 16)); }
-            gemm_sk_tc70_kernel<CODE, MODE, false><<<grid, 128, smem, s>>>(W, rows, K, x, N, out, out_stride, accumulate ? 1 : 0);
+            gemm_sk_tc70_kernel<CODE, MODE, false><<<grid, 128, smem, s>>>(W, rows, K, x, N, out, out_stride, accumulate ? 1 : 0, s4l);
             return;
         }
     }
@@ -704,5 +777,131 @@ void gemv_f32(const float* W, int rows, int K, const float* x, int N, float* out
 void rmsnorm(const float* x, const float* gamma, float eps, float* y, int N, int D, cudaStream_t s) { rmsnorm_kernel<<<N, 256, 0, s>>>(x, gamma, eps, y, D); }
 
 void embed_s8k(const uint8_t* W, int D, const int* ids, int N, float* x, cudaStream_t s) { embed_s8k_kernel<<<N, 256, 0, s>>>(W, D, ids, x); }
+
+// ------------------------------------------------------------------------------------------------ BM2-7l: the packed form of the resident expert slabs (layout: ling32_dev.cuh)
+#if !defined(STRATA_USE_HIP)
+namespace {
+std::atomic<uintptr_t> g_pk_lo{0}, g_pk_hi{0};   // the registered packed region (one per process; device addresses are unique under UVA)
+std::mutex g_pk_mu;
+// 128 superblocks of one matrix per block: the span is staged in shared memory (coalesced byte loads), then written back permuted (coalesced byte stores).  In place: every byte of
+// the span is read before the barrier and written after it, and blocks touch disjoint spans.
+__global__ void sk_pack_kernel(uint8_t* __restrict__ W, long long nsbt, int kB) {
+    extern __shared__ uint8_t sbuf[];
+    const long long first = static_cast<long long>(blockIdx.x) * 128;
+    const int cnt = static_cast<int>(min(128LL, nsbt - first));
+    uint8_t* base = W + first * kB;
+    const int bytes = cnt * kB, P = kB - 6;
+    for (int i = threadIdx.x; i < bytes; i += blockDim.x) sbuf[i] = base[i];
+    __syncthreads();
+    for (int i = threadIdx.x; i < bytes; i += blockDim.x) {
+        const int sb = i / kB, j = i - sb * kB;
+        const bool a2 = (reinterpret_cast<uintptr_t>(base + sb * kB) & 2u) != 0;
+        const int dpos = a2 ? 0 : P, ppos = a2 ? 2 : 0;   // packed positions of D and of the payload; the 4 scales go to P + 2
+        int src;                                          // the original byte that packed byte j takes
+        if (j >= P + 2) src = 2 + (j - P - 2);
+        else if (j >= dpos && j < dpos + 2) src = j - dpos;
+        else src = 6 + (j - ppos);
+        base[i] = sbuf[sb * kB + src];
+    }
+}
+}  // namespace
+bool rowdot_pack_requested() {
+    static const bool on = [] { const char* e = std::getenv("STRATA_L32_ROWDOT_PACK"); return e && e[0] == '1' && e[1] == 0; }();
+    return on;
+}
+void expert_pack_range(uintptr_t& lo, uintptr_t& hi) {
+    lo = g_pk_lo.load();
+    hi = g_pk_hi.load();
+}
+void clear_expert_pack_range(const void* base) {
+    std::lock_guard<std::mutex> lk(g_pk_mu);
+    if (base && g_pk_lo.load() == reinterpret_cast<uintptr_t>(base)) {
+        g_pk_hi.store(0);
+        g_pk_lo.store(0);
+    }
+}
+long long pack_expert_region(uint8_t* base, uint64_t bytes, const ExpertDesc* descs, size_t n, int D, int I, cudaStream_t s) {
+    std::lock_guard<std::mutex> lk(g_pk_mu);
+    if (!base || bytes == 0 || g_pk_hi.load() != g_pk_lo.load() || (D & 255) || (I & 255) || D <= 0 || I <= 0) return -1;
+    long long packed = 0;
+    auto pack = [&](uint8_t* W, int code, int rows, int K) {
+        if (code < 4 || code > 6 || (reinterpret_cast<uintptr_t>(W) & 1u)) return;
+        const int kB = sk_sb_bytes(code);
+        const long long nsbt = static_cast<long long>(rows) * (K / 256);
+        sk_pack_kernel<<<static_cast<unsigned>((nsbt + 127) / 128), 256, 128 * kB, s>>>(W, nsbt, kB);
+        ++packed;
+    };
+    for (size_t i = 0; i < n; ++i) {
+        const ExpertDesc& d = descs[i];
+        if (d.off + static_cast<uint64_t>(d.body_bytes) > bytes) continue;   // not wholly inside the region: never read from it
+        uint8_t* slab = base + d.off;
+        pack(slab + static_cast<size_t>(2) * I, d.gu_code, 2 * I, D);
+        pack(slab + d.dn_off, d.dn_code, D, I);
+    }
+    if (cudaGetLastError() != cudaSuccess || cudaStreamSynchronize(s) != cudaSuccess) {
+        cudaGetLastError();
+        std::fprintf(stderr, "ling32: BM2-7l expert pack FAILED after %lld matrices: the region is in an undefined state\n", packed);
+        std::abort();   // half-permuted weights must never be read as either layout
+    }
+    g_pk_lo.store(reinterpret_cast<uintptr_t>(base));
+    g_pk_hi.store(reinterpret_cast<uintptr_t>(base) + bytes);
+    return packed;
+}
+#else
+bool rowdot_pack_requested() { return false; }
+void expert_pack_range(uintptr_t& lo, uintptr_t& hi) { lo = hi = 0; }
+void clear_expert_pack_range(const void*) {}
+long long pack_expert_region(uint8_t*, uint64_t, const ExpertDesc*, size_t, int, int, cudaStream_t) { return -1; }
+#endif
+
+// ------------------------------------------------------------------------------------------------ BM2-5l: the LOP3 S4 decode against the default one, every payload word
+#if !defined(STRATA_USE_HIP)
+namespace {
+// word i = the 4 payload bytes of 8 S4_K weights (little endian, as the stage holds them); the default decode reads them through load_w8<4> from a byte array, exactly as the tiles do
+__global__ void s4_lop3_check_kernel(unsigned long long count, unsigned long long* __restrict__ bad, unsigned* __restrict__ first_bad) {
+    unsigned long long nbad = 0;
+    unsigned first = 0xFFFFFFFFu;
+    const unsigned long long step = static_cast<unsigned long long>(gridDim.x) * blockDim.x;
+    for (unsigned long long i = static_cast<unsigned long long>(blockIdx.x) * blockDim.x + threadIdx.x; i < count; i += step) {
+        const uint32_t x = static_cast<uint32_t>(i);
+        const uint8_t b[4] = {static_cast<uint8_t>(x), static_cast<uint8_t>(x >> 8), static_cast<uint8_t>(x >> 16), static_cast<uint8_t>(x >> 24)};
+        uint32_t w[2];
+        dev::load_w8<4>(b, 0, w);
+        const uint4 r = dev::decode8_int<4>(w), l = dev::decode8_s4_lop3(x);
+        if (r.x != l.x || r.y != l.y || r.z != l.z || r.w != l.w) {
+            ++nbad;
+            first = min(first, x);
+        }
+    }
+    if (nbad) {
+        atomicAdd(bad, nbad);
+        atomicMin(first_bad, first);
+    }
+}
+}  // namespace
+long long s4_lop3_selfcheck(unsigned long long count, unsigned* first_bad) {
+    if (count == 0 || count > (1ull << 32)) count = 1ull << 32;
+    unsigned long long* d_bad = nullptr;
+    unsigned* d_first = nullptr;
+    if (cudaMalloc(&d_bad, sizeof(unsigned long long)) != cudaSuccess || cudaMalloc(&d_first, sizeof(unsigned)) != cudaSuccess) { cudaGetLastError(); if (d_bad) cudaFree(d_bad); return -1; }
+    const unsigned init_first = 0xFFFFFFFFu;
+    cudaMemset(d_bad, 0, sizeof(unsigned long long));
+    cudaMemcpy(d_first, &init_first, sizeof(unsigned), cudaMemcpyHostToDevice);
+    s4_lop3_check_kernel<<<4096, 256>>>(count, d_bad, d_first);
+    const cudaError_t e = cudaDeviceSynchronize();
+    unsigned long long nbad = 0;
+    unsigned first = init_first;
+    if (e == cudaSuccess) {
+        cudaMemcpy(&nbad, d_bad, sizeof(nbad), cudaMemcpyDeviceToHost);
+        cudaMemcpy(&first, d_first, sizeof(first), cudaMemcpyDeviceToHost);
+    }
+    cudaFree(d_bad);
+    cudaFree(d_first);
+    if (first_bad) *first_bad = first;
+    return e == cudaSuccess ? static_cast<long long>(nbad) : -1;
+}
+#else
+long long s4_lop3_selfcheck(unsigned long long, unsigned* first_bad) { if (first_bad) *first_bad = 0; return -1; }
+#endif
 
 }  // namespace strata::ling32::gpu

@@ -273,6 +273,7 @@ struct ExpertStore::Impl {
     int n_gi_all = 0;                 // n_gi + E with the MTP experts, else n_gi
     uint64_t rp_file = 0, mtp_host_bytes = 0;   // rp = rp_file (read from the file) + the sidecar's Section 4 copied behind it
     bool mtp_in = false;
+    bool vram_packed = false;   // BM2-7l: the hot prefix holds its S4 / S5 / S6 matrices in the packed form (STRATA_L32_ROWDOT_PACK=1)
 
     // memory
 #if defined(STRATA_USE_SYCL)
@@ -681,6 +682,24 @@ struct ExpertStore::Impl {
         }
         S.load_s = now_s() - t0;
         if (so.verify && !verify(err)) return false;
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_USE_SYCL)
+        // BM2-7l (opt-in): the hot prefix's S4 / S5 / S6 expert matrices are permuted in place into the aligned form row_dot reads with whole words (after the verify above, which
+        // compares the card's bytes with the file).  Only the hot prefix: the dynamic slots, the RAM tier, the SSD ring and the MTP sidecar keep the file layout (the kernels tell the
+        // two apart by the address), so a slot filled from RAM or the SSD needs no repack and the CPU co-execution reads what the file holds.  Same size: no VRAM cost.
+        if (vp && gpu::rowdot_pack_requested()) {
+            std::vector<ExpertDesc> in_v;
+            for (int g = 0; g < n_gi; ++g)
+                if (ed[static_cast<size_t>(g)].off + ed[static_cast<size_t>(g)].body_bytes <= vp) in_v.push_back(ed[static_cast<size_t>(g)]);
+            const double tp = now_s();
+            const long long np = gpu::pack_expert_region(vram, vp, in_v.data(), in_v.size(), c.D, c.I_moe, pf);
+            vram_packed = np >= 0;
+            if (!so.quiet) {
+                if (np >= 0) std::printf("tier store: BM2-7l: %lld S4/S5/S6 expert matrices of the hot prefix (%zu slabs, %.2f GiB) packed for aligned row_dot loads in %.2f s; RAM / SSD slots keep the file layout\n",
+                                         np, in_v.size(), vp / 1073741824.0, now_s() - tp);
+                else std::printf("tier store: BM2-7l: STRATA_L32_ROWDOT_PACK=1 ignored (another packed region is registered, or the shapes are not multiples of 256)\n");
+            }
+        }
+#endif
         if (const char* sp = std::getenv("STRATA_L32_TIER_SPIN")) if (sp[0] == '1') spin_sync = true;
         if (const char* re = std::getenv("STRATA_L32_ROUTE_EARLY")) early_route = re[0] == '1';
         if (const char* e = std::getenv("STRATA_L32_PF_LEAD")) pf_lead = std::max(0, std::atoi(e));
@@ -1072,6 +1091,9 @@ struct ExpertStore::Impl {
 #if defined(STRATA_USE_SYCL)
         for (uint8_t* b : vram_cs.base) cudaFree(b);
 #else
+#if !defined(STRATA_USE_HIP)
+        if (vram_packed) gpu::clear_expert_pack_range(vram);   // BM2-7l: before the region goes away
+#endif
         if (vram) cudaFree(vram);
 #endif
         for (uint8_t* cp : dyn_chunks) if (cp) cudaFree(cp);
@@ -1914,6 +1936,9 @@ struct ExpertStore::Impl {
             const Item& it = items[static_cast<size_t>(ii)];
             dev.resize(it.bytes);
             cudaMemcpy(dev.data(), it.ptr, it.bytes, cudaMemcpyDefault);
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_USE_SYCL)
+            if (vram_packed && it.kind == 0) gpu::sk_unpack_slab_host(dev.data(), reinterpret_cast<uintptr_t>(it.ptr), ed[static_cast<size_t>(it.gi)], f.cfg().D, f.cfg().I_moe);   // BM2-7l: back to the file layout
+#endif
             ++check_n;
             if (std::memcmp(dev.data(), mirror.data() + it.off, it.bytes) != 0) {
                 ++check_fail;
