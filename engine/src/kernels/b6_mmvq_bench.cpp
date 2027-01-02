@@ -1,6 +1,6 @@
 // src/kernels/b6_mmvq_bench.cpp - B6: what a verify row costs in the dense projections, per kernel, per card.
 //
-//     build/b6_mmvq_bench [reps] [device, -1 = all] [B rows mode: 1 = 2 rows, or 2 / 4 / 8]
+//     build/b6_mmvq_bench [reps] [device, -1 = all] [B rows mode: 1 = 2 rows, or 2 / 4 / 8, or nw2]
 //
 // The decode's dense projections at the model's own shapes and formats (qwen3.8-flash-next GSQ-RCO IQ3_XXS:
 // GDN qkv / gate / out, QSA q / out, shared expert, the head; the BF16 router), called with ncols = 1..5 and 8 as a
@@ -11,6 +11,9 @@
 //
 // Two layouts side by side: the default exact layout (A) and STRATA_B6_MMVQ_ROWS (B, native_mmvq_set_b6_rows).  For
 // every case and ncols: B's output against A's, bit for bit (memcmp), and both against ncols single-column calls.
+// B = nw2 (BM2-4) instead compares the Volta 2-warp ncols = 1 K-quant kernels (native_mmvq_set_sm70_nw_exact, STRATA_SM70_MMVQ_NW_EXACT)
+// with the stock 4-warp ones: A has them off, B on; at ncols = 1 the Q3_K..Q6_K rows run the new kernels, every other row and width is the
+// same kernel twice (a control).  On a card that is not compute capability 7.0 / 7.2, B is A.
 // Exit code 1 if any comparison differs.  GPU time only: immune to the host and to any generated text.
 #include "strata/kernels/bf16_gemv.hpp"
 #include "strata/kernels/iq_kernels.hpp"
@@ -24,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <random>
 #include <vector>
 
@@ -55,6 +59,15 @@ const Case CASES[] = {
     {"shexp down IQ4_NL", 20, 640, 2560, 32, 18, {0, -1}},
     {"router BF16", 30, 2560, 512, 1, 2, {-1, -1}},
     {"head Q5_K", 13, 2560, 248320, 256, 176, {0, 2}},
+};
+// nw2 only (after CASES): Q3_K, which CASES lacks, and the small-K launch of each K-quant (fewer blocks a row than one 4-warp step: 4 rows a
+// block), with a row count that leaves the last block partly empty
+const Case NW2_CASES[] = {
+    {"nw2 Q3_K", 11, 2560, 4096, 256, 110, {108, -1}},
+    {"nw2 sK Q3_K", 11, 1024, 2047, 256, 110, {108, -1}},
+    {"nw2 sK Q4_K", 12, 512, 2047, 256, 144, {0, 2}},
+    {"nw2 sK Q5_K", 13, 1536, 2047, 256, 176, {0, 2}},
+    {"nw2 sK Q6_K", 14, 768, 2047, 256, 210, {208, -1}},
 };
 const int WIDTHS[] = {1, 2, 3, 4, 5, 8};
 
@@ -122,22 +135,35 @@ int main(int argc, char** argv) {
     int n_dev = 0;
     if (!ck(cudaGetDeviceCount(&n_dev), "device count")) return 1;
     const int only = argc > 2 ? std::atoi(argv[2]) : -1;
-    const int bmode = argc > 3 ? std::atoi(argv[3]) : 1;
+    const bool nw2 = argc > 3 && std::strcmp(argv[3], "nw2") == 0;
+    const int bmode = nw2 ? 0 : argc > 3 ? std::atoi(argv[3]) : 1;
+    // A and B: the rows mode off / on, or (nw2) the 2-warp Volta kernels off / on
+    auto set_a = [&] { if (nw2) K::native_mmvq_set_sm70_nw_exact(0); K::native_mmvq_set_b6_rows(0); };
+    auto set_b = [&] { if (nw2) K::native_mmvq_set_sm70_nw_exact(1); else K::native_mmvq_set_b6_rows(bmode); };
     long long bad = 0;
     for (int dev = 0; dev < n_dev; ++dev) {
         if (only >= 0 && dev != only) continue;
         cudaSetDevice(dev);
         cudaDeviceProp pr{};
         cudaGetDeviceProperties(&pr, dev);
-        std::printf("\n=== device %d: %s (sm_%d%d, L2 %d KB), %d reps, median ms per call, B = rows mode %d ===\n", dev, pr.name,
-                    pr.major, pr.minor, pr.l2CacheSize / 1024, reps, bmode);
+        if (nw2) {
+            K::native_mmvq_set_sm70_nw_exact(1);
+            std::printf("\n=== device %d: %s (sm_%d%d, L2 %d KB), %d reps, median ms per call, B = nw2 (2-warp ncols = 1 K-quants)%s ===\n", dev,
+                        pr.name, pr.major, pr.minor, pr.l2CacheSize / 1024, reps, K::native_mmvq_sm70_nw_exact() ? "" : ", NOT TAKEN on this card: B = A");
+            K::native_mmvq_set_sm70_nw_exact(0);
+        } else {
+            std::printf("\n=== device %d: %s (sm_%d%d, L2 %d KB), %d reps, median ms per call, B = rows mode %d ===\n", dev, pr.name,
+                        pr.major, pr.minor, pr.l2CacheSize / 1024, reps, bmode);
+        }
         std::printf("%-18s %4s %9s %9s %8s %8s  %s\n", "case", "cols", "A ms", "B ms", "A +col", "B +col",
                     "bitwise B=A, A=1col, B=1col");
         cudaStream_t s;
         if (!ck(cudaStreamCreate(&s), "stream")) return 1;
         std::vector<cudaEvent_t> ev((size_t) 2 * reps);
         for (auto& e : ev) cudaEventCreate(&e);
-        for (const Case& c : CASES) {
+        std::vector<Case> cases(std::begin(CASES), std::end(CASES));
+        if (nw2) cases.insert(cases.end(), std::begin(NW2_CASES), std::end(NW2_CASES));
+        for (const Case& c : cases) {
             if (c.type != 30 && !K::native_mmvq_supported(c.type)) {
                 std::printf("%-18s unsupported type %d\n", c.name, c.type);
                 continue;
@@ -184,14 +210,14 @@ int main(int argc, char** argv) {
             double a1 = 0, b1 = 0;
             for (int T : WIDTHS) {
                 std::vector<uint32_t> ha((size_t) T * c.n_out), hb(ha.size()), h1(ha.size());
-                K::native_mmvq_set_b6_rows(0);
+                set_a();
                 const double ta = median_ms(c, b, T, reps, s, ev);
                 call(c, b, 0, T, ya, s);
                 for (int j = 0; j < T; ++j) call_col(c, b, j, y1, s);
-                K::native_mmvq_set_b6_rows(bmode);
+                set_b();
                 const double tb = median_ms(c, b, T, reps, s, ev);
                 call(c, b, 0, T, yb, s);
-                K::native_mmvq_set_b6_rows(0);
+                set_a();
                 if (!ck(cudaStreamSynchronize(s), "run")) return 1;
                 cudaMemcpy(ha.data(), ya, ha.size() * 4, cudaMemcpyDeviceToHost);
                 cudaMemcpy(hb.data(), yb, hb.size() * 4, cudaMemcpyDeviceToHost);

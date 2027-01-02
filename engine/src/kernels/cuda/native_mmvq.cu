@@ -859,6 +859,136 @@ __global__ void native_q6_k_mmvq_kernel(const Q6KBlock* __restrict__ w,
     }
 }
 
+#if !defined(__HIPCC__)
+// BM2-4 (STRATA_SM70_MMVQ_NW_EXACT=1, off; compute capability 7.0 / 7.2 only): the four ncols = 1 K-quant kernels above (Q3_K, Q4_K, Q5_K,
+// Q6_K) on 2 warps instead of 4, with the same output bits.
+//
+// Why.  llama.cpp's Volta tuning (PR #29753, and now mmvq-config-volta.cuh) runs the K-quants at ncols = 1 on 64 threads and measured
+// +1.8-3.2 % decode on a V100.  It gets there by giving each thread a different share of K and adding the warp partials in a different
+// grouping, so its sums differ from ours in the last bits, and that would break the multi_exact contract (a multi-column call's column j
+// must be bitwise the single-column call: the verify window's greedy parity rests on it, see native_mmvq_set_multi_exact and kIlRows).
+//
+// How it stays exact.  Thread t of the 64 plays both stock threads t and t + 64.  It keeps one accumulator per virtual thread (ta for t,
+// tb for t + 64), and feeds each exactly the K blocks, in exactly the order, the stock thread sums: virtual thread t + 64 starts 64 / T
+// blocks after t (T threads share a block) with the same kqs, because 64 is a multiple of T, and both step by the stock 4-warp stride.
+// Real warp 0 holds virtual warps 0 (ta) and 2 (tb), real warp 1 holds 1 and 3; warp 0 then adds the four partials in the stock order,
+// (((w0 + w1) + w2) + w3), and runs the same XOR tree.  Every float operation of the stock kernel happens with the same operands in the same
+// order (the dot is the same inlined function, so the same contractions), and a virtual thread with no block keeps +0 as the stock one does
+// (no "+ 0.0f" sign fix-up is needed, unlike ad102_b6_kernel's NW = 2, which drops two warps instead of folding them).  Rows per block and the
+// small-K test are the stock ones, so the grid is too.  Proof on the card: b6_mmvq_bench with B = nw2 compares A (stock) and B with memcmp,
+// and mmvq_multi_parity with the switch set checks the multi-column layout against these kernels.
+//
+// What changes is the shape: 64-thread blocks, twice as many blocks resident for the same threads, and two independent dot chains per
+// thread (more loads in flight); for small K (fewer blocks a row than one 4-warp step) the stock kernel's upper warps had nothing to do at all.
+template<typename B_, int T_>
+struct Nw2Base {
+    using B = B_;
+    static constexpr int T = T_;   // threads per weight block (the stock tid / T)
+};
+struct Nw2Q3K : Nw2Base<Q3KBlock, 16> {
+    __device__ static int kqs(int tid) { return tid % 16; }
+    __device__ static float dot(const B* w, const Q81Block* x, int kqs) { return q3_q8_dot(w, x, kqs); }
+};
+struct Nw2Q4K : Nw2Base<Q4KBlock, QI / VDR> {
+    __device__ static int kqs(int tid) { return VDR * (tid % (QI / VDR)); }
+    __device__ static float dot(const B* w, const Q81Block* x, int kqs) { return q4_q8_dot(w, x, kqs); }
+};
+struct Nw2Q5K : Nw2Base<Q5KBlock, QI / VDR> {
+    __device__ static int kqs(int tid) { return VDR * (tid % (QI / VDR)); }
+    __device__ static float dot(const B* w, const Q81Block* x, int kqs) { return q5_q8_dot(w, x, kqs); }
+};
+struct Nw2Q6K : Nw2Base<Q6KBlock, 32> {
+    __device__ static int kqs(int tid) { return tid % 32; }
+    __device__ static float dot(const B* w, const Q81Block* x, int kqs) { return q6_q8_dot(w, x, kqs); }
+};
+
+template<typename F, bool SmallK>
+__launch_bounds__(2 * WARP, 1)
+__global__ void sm70_kq_mmvq_nw2_kernel(const typename F::B* __restrict__ w,
+                                        const Q81Block* __restrict__ x,
+                                        float* __restrict__ y, int n_in, int n_out) {
+    constexpr int ROWS = SmallK ? WARPS : 1;            // the stock kernel's rows per block
+    constexpr int BPI = WARPS * WARP / F::T;            // the stock K stride (4 warps' worth of blocks)
+    constexpr int HALF = 2 * WARP / F::T;               // virtual thread t + 64 starts this many blocks after t
+    static_assert((2 * WARP) % F::T == 0 && HALF * 2 == BPI, "virtual threads t and t + 64 must share kqs");
+    const int tid = WARP * int(threadIdx.y) + int(threadIdx.x);   // 0..63
+    const int row0 = ROWS * int(blockIdx.x);
+    const int blocks_per_row = n_in / QK;
+    const int kqs = F::kqs(tid);                        // == F::kqs(tid + 64)
+    float ta[ROWS] = {};                                // virtual thread t
+    float tb[ROWS] = {};                                // virtual thread t + 64
+    for (int kbx = tid / F::T; kbx < blocks_per_row; kbx += BPI) {
+        const int kb2 = kbx + HALF;                     // < blocks_per_row exactly when stock thread t + 64 runs this step
+#pragma unroll
+        for (int i = 0; i < ROWS; ++i) {
+            if (row0 + i < n_out) {
+                const std::size_t rb = std::size_t(row0 + i) * blocks_per_row;
+                ta[i] += F::dot(w + rb + kbx, x + kbx * (QK / Q8K), kqs);
+                if (kb2 < blocks_per_row) tb[i] += F::dot(w + rb + kb2, x + kb2 * (QK / Q8K), kqs);
+            }
+        }
+    }
+    __shared__ float partial[2][ROWS][WARP];            // real warp 1's partials: virtual warps 1 (ta) and 3 (tb)
+    if (threadIdx.y > 0) {
+#pragma unroll
+        for (int i = 0; i < ROWS; ++i) {
+            partial[0][i][threadIdx.x] = ta[i];
+            partial[1][i][threadIdx.x] = tb[i];
+        }
+    }
+    __syncthreads();
+    if (threadIdx.y > 0) return;
+#pragma unroll
+    for (int i = 0; i < ROWS; ++i) {
+        float v = ta[i];                                // virtual warp 0
+        v += partial[0][i][threadIdx.x];                // + warp 1
+        v += tb[i];                                     // + warp 2
+        v += partial[1][i][threadIdx.x];                // + warp 3: the stock kernel's l = 0, 1, 2
+        v = warp_sum(v);
+        if (threadIdx.x == i && row0 + i < n_out) y[row0 + i] = v;
+    }
+}
+
+// STRATA_SM70_MMVQ_NW_EXACT, read at first use; native_mmvq_set_sm70_nw_exact overrides it (1 on, 0 off, -1 back to the environment)
+int g_sm70_nw = -1;
+int sm70_nw_mode() {
+    if (g_sm70_nw < 0) {
+        const char* v = std::getenv("STRATA_SM70_MMVQ_NW_EXACT");
+        g_sm70_nw = (v != nullptr && std::atoi(v) != 0) ? 1 : 0;
+    }
+    return g_sm70_nw;
+}
+bool sm70_nw_exact_on() {
+    if (sm70_nw_mode() == 0) return false;
+    static strata::core::PerDeviceFlag<> is_volta;
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess) { (void) cudaGetLastError(); return false; }
+    return is_volta.get(dev, [](int d) {
+        int mj = 0, mn = 0;
+        const bool ok = cudaDeviceGetAttribute(&mj, cudaDevAttrComputeCapabilityMajor, d) == cudaSuccess &&
+                        cudaDeviceGetAttribute(&mn, cudaDevAttrComputeCapabilityMinor, d) == cudaSuccess;
+        if (!ok) (void) cudaGetLastError();
+        return ok && mj == 7 && mn < 5;
+    });
+}
+// the ncols = 1 launch of the 2-warp form, in place of the stock one (the same small-K test: fewer blocks a row than one 4-warp K step)
+template<typename F>
+bool sm70_nw2_launch(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, void* stream) {
+    if (!sm70_nw_exact_on()) return false;
+    const auto* w = static_cast<const typename F::B*>(weights);
+    const auto* x = static_cast<const Q81Block*>(x_q8_1);
+    const auto s = static_cast<cudaStream_t>(stream);
+    const dim3 threads(WARP, 2);
+    if (n_in / QK < WARPS * WARP / F::T) {
+        const unsigned blocks = unsigned((std::size_t(n_out) + WARPS - 1) / WARPS);
+        sm70_kq_mmvq_nw2_kernel<F, true><<<blocks, threads, 0, s>>>(w, x, y, n_in, n_out);
+    } else {
+        sm70_kq_mmvq_nw2_kernel<F, false><<<unsigned(n_out), threads, 0, s>>>(w, x, y, n_in, n_out);
+    }
+    return true;
+}
+#endif  // !__HIPCC__
+
 // The four 32-element formats use native two-byte loads and VDR=2. The affine
 // Q4_0/Q5_0 correction consumes the original-input sum stored in Q8_1, exactly
 // as the pinned CUDA dot does; a signed-integer code substitution would differ.
@@ -5607,6 +5737,13 @@ void native_mmvq_set_multi_exact(bool exact) { g_multi_exact = exact; }
 bool native_mmvq_multi_exact() { return g_multi_exact; }
 void native_mmvq_set_b6_rows(int mode) { g_b6_rows = mode; }
 int native_mmvq_b6_rows() { return b6_rows_mode(); }
+#if !defined(__HIPCC__)
+void native_mmvq_set_sm70_nw_exact(int mode) { g_sm70_nw = mode; }
+bool native_mmvq_sm70_nw_exact() { return sm70_nw_exact_on(); }
+#else
+void native_mmvq_set_sm70_nw_exact(int) {}
+bool native_mmvq_sm70_nw_exact() { return false; }
+#endif
 
 std::size_t native_q8_1_bytes(int n_in, int ncols) {
     validate_shape(n_in, ncols, Q8K, STRATA_VERIFY_MAX_T);
@@ -5679,6 +5816,9 @@ void native_q5_k_mmvq(const void* weights, const void* x_q8_1, float* y,
         launch_check();
         return;
     }
+#if !defined(__HIPCC__)
+    if (sm70_nw2_launch<Nw2Q5K>(weights, x_q8_1, y, n_in, n_out, stream)) { launch_check(); return; }   // BM2-4: STRATA_SM70_MMVQ_NW_EXACT=1, same bits
+#endif
     const auto* w = static_cast<const Q5KBlock*>(weights);
     const auto* x = static_cast<const Q81Block*>(x_q8_1);
     const auto s = static_cast<cudaStream_t>(stream);
@@ -5845,6 +5985,9 @@ void native_q3_k_mmvq(const void* weights, const void* x_q8_1, float* y,
         launch_check();
         return;
     }
+#if !defined(__HIPCC__)
+    if (sm70_nw2_launch<Nw2Q3K>(weights, x_q8_1, y, n_in, n_out, stream)) { launch_check(); return; }   // BM2-4: STRATA_SM70_MMVQ_NW_EXACT=1, same bits
+#endif
     const auto* w = static_cast<const Q3KBlock*>(weights);
     const auto* x = static_cast<const Q81Block*>(x_q8_1);
     const auto s = static_cast<cudaStream_t>(stream);
@@ -5968,6 +6111,9 @@ void native_q4_k_mmvq(const void* weights, const void* x_q8_1, float* y,
         launch_check();
         return;
     }
+#if !defined(__HIPCC__)
+    if (sm70_nw2_launch<Nw2Q4K>(weights, x_q8_1, y, n_in, n_out, stream)) { launch_check(); return; }   // BM2-4: STRATA_SM70_MMVQ_NW_EXACT=1, same bits
+#endif
     const auto* w = static_cast<const Q4KBlock*>(weights);
     const auto* x = static_cast<const Q81Block*>(x_q8_1);
     const auto s = static_cast<cudaStream_t>(stream);
@@ -6022,6 +6168,9 @@ void native_q6_k_mmvq(const void* weights, const void* x_q8_1, float* y,
         launch_check();
         return;
     }
+#if !defined(__HIPCC__)
+    if (sm70_nw2_launch<Nw2Q6K>(weights, x_q8_1, y, n_in, n_out, stream)) { launch_check(); return; }   // BM2-4: STRATA_SM70_MMVQ_NW_EXACT=1, same bits
+#endif
     const auto* w = static_cast<const Q6KBlock*>(weights);
     const auto* x = static_cast<const Q81Block*>(x_q8_1);
     const auto s = static_cast<cudaStream_t>(stream);
