@@ -36,7 +36,12 @@ OFFICIAL_REVISION = "main"
 # ---- GSQ-RCO 3-quant 5-shard split GGUF catalog (direct GGUF, no pack step) ----
 GSQ_BUILDS = ("GSQ-RCO-IQ1_S", "GSQ-RCO-IQ1_M", "GSQ-RCO-IQ2_XXS")
 BUILDS = GSQ_BUILDS
-ALL_BUILDS = GSQ_BUILDS
+# The official checkpoint at its own precision (FP8 trunk + FP4 experts, not re-quantized): 48 safetensors shards
+# (475.25 GiB) downloaded from deepseek-ai, repacked once into one GGUF strata-dsv41 loads (tools/ds4/official_to_gguf.py,
+# lossless: 278.31 GiB), its Engram table read from shards 47-48 as they are.  Chosen by name (`--model Official-FP8`),
+# never by recommend(): it needs ~800 GB of disk and streams its experts from the SSD on any single-card PC.
+OFFICIAL_BUILD = "Official-FP8"
+ALL_BUILDS = GSQ_BUILDS + (OFFICIAL_BUILD,)
 DEFAULT_BUILD = "GSQ-RCO-IQ1_S"
 
 GSQ_SHARDS = {
@@ -64,6 +69,33 @@ GSQ_SHARDS = {
 }
 #: Shard 1 of each build (`--model <shard1>` triggers `strata-dsv41`'s built-in `discover_model_shards()`).
 GSQ_FILENAMES = {b: shards[0] for b, shards in GSQ_SHARDS.items()}
+
+# ---- The Official build: what is downloaded (into <models>/deepseek41/official), what the repack writes, what runs ----
+OFFICIAL_DIR = "official"                                      # beside the GSQ-RCO files, under <models>/deepseek41
+OFFICIAL_SHARDS = tuple(f"model-{i:05d}-of-00048.safetensors" for i in range(1, 49))
+#: exact shard sizes (header + data; from the public files' safetensors headers, 2027-01-02)
+OFFICIAL_SHARD_BYTES = dict(zip(OFFICIAL_SHARDS, (
+    148_030_088, 1_323_858_272, 7_415_462_408, 7_415_462_408, 7_431_657_144, 7_415_462_408, 7_415_462_408, 7_415_462_408,
+    7_415_462_408, 7_415_462_408, 7_431_657_144, 7_415_462_408, 7_415_464_752, 7_415_464_752, 7_415_464_752, 7_415_464_752,
+    7_431_659_496, 7_415_464_752, 7_415_464_752, 7_415_464_752, 7_415_464_752, 7_415_464_752, 7_426_416_464, 7_415_464_752,
+    7_415_464_752, 7_415_464_752, 7_421_040_776, 7_415_464_752, 7_415_464_752, 7_415_464_752, 7_421_040_776, 7_415_464_752,
+    7_415_464_752, 7_415_464_752, 7_395_337_384, 7_389_761_368, 7_389_761_368, 7_389_761_368, 7_395_337_384, 7_389_761_368,
+    7_389_761_368, 7_389_761_368, 1_323_837_624, 2_652_728_736, 2_573_998_176, 2_706_402_896, 101_535_150_936, 101_537_926_640,
+)))
+OFFICIAL_DOWNLOAD_BYTES = 510_296_712_944                      # the 48 shards (475.25 GiB)
+OFFICIAL_SIDE_FILES = ("config.json", "model.safetensors.index.json")   # the repack checks both (same model, every shard)
+#: the repack's --meta: a GSQ-RCO build's first shard (5.8 MB, no tensors: the tokenizer, chat template and Engram hash
+#: tables the official checkpoint has no GGUF form of)
+OFFICIAL_META_FILE = "DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_S-00001-of-00005.gguf"
+OFFICIAL_GGUF = "DeepSeek-V4.1-Flash-1214-Official-FP8.gguf"   # the repack's output, in <models>/deepseek41
+OFFICIAL_GGUF_DATA_BYTES = 298_831_551_488                     # its tensor data (+ a ~6 MB header): 278.31 GiB
+OFFICIAL_GGUF_GIB = 278.31
+OFFICIAL_EXPERTS_GIB = 268.95                                  # 15,360 FP4 experts as MXFP4 (18.8 MB each), byte for byte
+#: what stays on the GPU: the FP8 matrices as MXFP8 rows (6.57 GiB) + the LM head (BF16, 1.23) + norms / router /
+#: compressor / indexer / hyper-connection tensors (0.33); the embedding table (1.23 GiB BF16) is pinned host memory
+OFFICIAL_TRUNK_GIB = 8.13
+OFFICIAL_ENGRAM_SHARDS = ("model-00047-of-00048.safetensors", "model-00048-of-00048.safetensors")
+REPACK_TOOL = ("tools", "ds4", "official_to_gguf.py")          # under the repository root
 #: Single-file / short preview filenames also recognised on disk for local adoption / pre-release testing.
 SHORT_GSQ_FILENAMES = {
     "1.5.gguf": "GSQ-RCO-IQ1_S",
@@ -82,13 +114,25 @@ BUILD_SIZE_GIB = {
     "GSQ-RCO-IQ1_S": 96.71,
     "GSQ-RCO-IQ1_M": 112.73,
     "GSQ-RCO-IQ2_XXS": 129.27,
+    OFFICIAL_BUILD: OFFICIAL_GGUF_GIB,
 }
 BUILD_EXPERTS_GIB = {
     "GSQ-RCO-IQ1_S": 91.87,
     "GSQ-RCO-IQ1_M": 107.89,
     "GSQ-RCO-IQ2_XXS": 124.21,
+    OFFICIAL_BUILD: OFFICIAL_EXPERTS_GIB,
 }
 DENSE_TRUNK_GIB = 5.8
+BUILD_TRUNK_GIB = {OFFICIAL_BUILD: OFFICIAL_TRUNK_GIB}          # (the GSQ-RCO builds: DENSE_TRUNK_GIB)
+
+
+def trunk_gib(build: str | None) -> float:
+    """The dense trunk a build keeps in VRAM (GiB)."""
+    return BUILD_TRUNK_GIB.get(resolve_build(build) or "", DENSE_TRUNK_GIB)
+
+
+def is_official(build: str | None) -> bool:
+    return resolve_build(build) == OFFICIAL_BUILD
 
 # ---- Companions: Engram (3-format auto-select), DSpark-3 MoE drafter, Vision mmproj ----
 ENGRAM_IQ4_FILE = "DeepSeek-V4.1-Flash-1214-Engram-IQ4_NL.gguf"
@@ -172,7 +216,11 @@ FILE_BYTES = {
     MMPROJ_BF16_FILE: VISION_BF16_BYTES,
     "mmproj-BF16.gguf": VISION_BF16_BYTES,
 }
+FILE_BYTES.update(OFFICIAL_SHARD_BYTES)
 MODEL_FILES = dict(GSQ_FILENAMES)
+MODEL_FILES[OFFICIAL_BUILD] = OFFICIAL_GGUF
+#: what each build runs from (`--model`): the GSQ-RCO builds' five shards, the Official build's one repacked GGUF
+BUILD_SHARDS = {**GSQ_SHARDS, OFFICIAL_BUILD: (OFFICIAL_GGUF,)}
 
 BUILD_ALIASES = {
     "1.5": "GSQ-RCO-IQ1_S",
@@ -215,21 +263,30 @@ BUILD_ALIASES = {
     "GSQ-IQ2_XXS": "GSQ-RCO-IQ2_XXS",
     "GSQ-RCO-IQ2XXS": "GSQ-RCO-IQ2_XXS",
     "GSQ-RCO IQ2_XXS": "GSQ-RCO-IQ2_XXS",
+    "OFFICIAL": OFFICIAL_BUILD,
+    "OFFICIAL-FP8": OFFICIAL_BUILD,
+    "OFFICIAL_FP8": OFFICIAL_BUILD,
+    "FP8": OFFICIAL_BUILD,
+    "OFFICIAL FP8": OFFICIAL_BUILD,
 }
 
 BUILD_LABELS = {
     "GSQ-RCO-IQ1_S": "GSQ-RCO IQ1_S (1.50 bpw)",
     "GSQ-RCO-IQ1_M": "GSQ-RCO IQ1_M (1.75 bpw)",
     "GSQ-RCO-IQ2_XXS": "GSQ-RCO IQ2_XXS (2.00 bpw)",
+    OFFICIAL_BUILD: "Official FP8 trunk + FP4 experts (lossless)",
 }
 
 BUILD_ABOUT = {
     "GSQ-RCO-IQ1_S": "ISTA-DASLab GSQ-RCO IQ1_S (1.50 bpw, 96.71 GiB, 5-shard GGUF): default balanced build for 12-24 GB GPUs with 96-128 GB RAM + hot expert VRAM pool",
     "GSQ-RCO-IQ1_M": "ISTA-DASLab GSQ-RCO IQ1_M (1.75 bpw, 112.73 GiB, 5-shard GGUF): high-precision build for 16-32 GB GPUs with 128 GB RAM",
     "GSQ-RCO-IQ2_XXS": "ISTA-DASLab GSQ-RCO IQ2_XXS (2.00 bpw, 129.27 GiB, 5-shard GGUF): daily-driver quality for 24-32 GB GPUs with 128-192 GB RAM or UMA",
+    OFFICIAL_BUILD: "DeepSeek's official precision (FP8 trunk + FP4 experts, not re-quantized): 475.25 GiB download, repacked once to a 278.31 GiB GGUF; "
+                    "16 GB+ GPU, experts spill VRAM -> RAM -> SSD (~800 GB disk)",
 }
 
 BUILD_CREDIT = {b: "GSQ + RCO by IST Austria DASLab, MIT" for b in GSQ_BUILDS}
+BUILD_CREDIT[OFFICIAL_BUILD] = "DeepSeek-AI official weights, MIT (Strata lossless repack)"
 LICENSE_NOTE = "MIT (DeepSeek-V4.1-Flash-1214)"
 
 # ---- Official 1214 architecture & model-card contract ----
@@ -448,10 +505,11 @@ def _complete_shard_first(path: Path) -> Path | None:
 
 
 def shards_of(build: str) -> tuple[str, ...]:
+    """The files a build runs from (`--model` is the first): five GSQ-RCO shards, or the Official build's repacked GGUF."""
     b = resolve_build(build) or build
-    if b not in GSQ_SHARDS:
+    if b not in BUILD_SHARDS:
         raise KeyError(f"unknown DeepSeek-V4.1-Flash-1214 build: {build!r}")
-    return GSQ_SHARDS[b]
+    return BUILD_SHARDS[b]
 
 
 def build_complete_in(folder: Path | str, build: str, *, check_size: bool = False) -> bool:
@@ -519,7 +577,7 @@ def build_of_file(path: Path | str | None) -> str | None:
         return None
     name = Path(str(path)).name
     low = name.lower()
-    for b, shards in GSQ_SHARDS.items():
+    for b, shards in BUILD_SHARDS.items():
         if any(s.lower() == low for s in shards):
             return b
     if low in SHORT_GSQ_FILENAMES:
@@ -536,6 +594,8 @@ def size_of(name: str) -> int | None:
 
 def build_repo(build: str) -> tuple[str, str, str]:
     b = resolve_build(build) or build
+    if b == OFFICIAL_BUILD:                                    # (its GGUF is made here: the shards come from deepseek-ai)
+        return official_repo(), official_revision(), OFFICIAL_SHARDS[0]
     if b not in GSQ_FILENAMES:
         raise KeyError(f"unknown DeepSeek-V4.1-Flash-1214 build: {build!r}")
     return gsq_repo(), gsq_revision(), GSQ_FILENAMES[b]
@@ -551,7 +611,9 @@ def urls_for(filename: str, src: str | None = None) -> list[str]:
         # Q8_0 Engram GGUF is supported for local sidecars (`engram_sidecar`) and explicit mirrors
         # (`src` / `STRATA_DSV41_SOURCE`), but is not hosted on the public GSQ-RCO HF repository.
         return []
-    if filename in ENGRAM_BF16_SHARDS:
+    if filename == OFFICIAL_GGUF:
+        return []                                              # (made locally by the repack, never downloaded)
+    if filename in ENGRAM_BF16_SHARDS or filename in OFFICIAL_SHARD_BYTES or filename in OFFICIAL_SIDE_FILES:
         return [f"{hf_base(official_repo(), official_revision())}/{filename}"]
     return [f"{hf_base(gsq_repo(), gsq_revision())}/{filename}"]
 
@@ -571,7 +633,11 @@ def companion_url(filename: str) -> str:
 
 
 def files_of(build: str, *, vision: bool = True, dspark: bool = True, engram: str | None = "iq4_nl") -> list[str]:
+    """The files a build runs with.  The Official build's Engram is always its own shards 47-48 (official precision)."""
     out = list(shards_of(build))
+    if is_official(build):
+        out.extend(OFFICIAL_ENGRAM_SHARDS)
+        engram = None
     if engram == "iq4_nl":
         out.append(ENGRAM_IQ4_FILE)
     elif engram == "q8_0":
@@ -757,6 +823,55 @@ def engram_sidecar(
     return None, None
 
 
+def official_folder(models_family_dir: Path | str) -> Path:
+    """Where the Official build's downloaded shards live: <models>/deepseek41/official."""
+    return Path(models_family_dir) / OFFICIAL_DIR
+
+
+def official_download_files() -> list[str]:
+    """What the Official build downloads into official_folder(): the 48 shards, config + index, the GSQ-RCO metadata shard."""
+    return [*OFFICIAL_SHARDS, *OFFICIAL_SIDE_FILES, OFFICIAL_META_FILE]
+
+
+def official_engram_arg(model_path: Path | str) -> str | None:
+    """`--engram` for the Official build: its shards 47 and 48, comma-separated (the engine reads only those two; a folder
+    would make it open all 48 shards), when both are complete beside <model dir>/official."""
+    base = Path(model_path)
+    base = base.parent if base.suffix else base
+    for d in (base / OFFICIAL_DIR, base):
+        files = [d / n for n in OFFICIAL_ENGRAM_SHARDS]
+        if all(f.is_file() and not f.with_name(f.name + ".part").exists() for f in files):
+            return ",".join(str(f) for f in files)
+    return None
+
+
+def repack_tool(root: Path | str | None = None) -> Path | None:
+    """tools/ds4/official_to_gguf.py in the repository this Control runs from (None when this install has no tools/)."""
+    here = Path(root) if root else Path(__file__).resolve().parents[2]
+    for base in (here, here.parent):
+        cand = base.joinpath(*REPACK_TOOL)
+        if cand.is_file():
+            return cand
+    return None
+
+
+def repack_command(python: str, src_dir: Path | str, meta: Path | str, out: Path | str, *, tool: Path | str,
+                   verify: bool = True, threads: int = 0) -> list[str]:
+    """The repack step's argv (isolated Python: it reads downloaded files)."""
+    cmd = [str(python), "-I", str(tool), "--src", str(src_dir), "--meta", str(meta), "--out", str(out)]
+    if verify:
+        cmd.append("--verify")
+    if threads > 0:
+        cmd += ["--threads", str(int(threads))]
+    return cmd
+
+
+def official_disk_need_bytes(have: int = 0) -> int:
+    """Disk the Official build still needs: the shards not yet here plus the repacked GGUF (and a 1% margin)."""
+    gguf = OFFICIAL_GGUF_DATA_BYTES + (64 << 20)
+    return int((max(0, OFFICIAL_DOWNLOAD_BYTES - have) + gguf) * 1.01)
+
+
 def dspark_sidecar(model_path: Path | str | None, data_dir: Path | str | None = None) -> Path | None:
     """Locate a local DSpark-3 MoE drafter GGUF beside the model or in `<data_dir>/models/deepseek41`."""
     dirs: list[Path] = []
@@ -799,12 +914,22 @@ def mmproj_sidecar(model_path: Path | str | None, data_dir: Path | str | None = 
     return None
 
 
-def vision_device(vram_gb: float | None, *, unified: bool = False, choice: str | None = None) -> str:
-    """Default Vision encoder placement: CPU (0 VRAM) on < 22 GB discrete cards, GPU on >= 24 GB / UMA."""
+OFFICIAL_CPU_VISION_MAX_GIB = 32.5   # the Official build keeps vision on the CPU on cards up to 32 GB (its trunk is 8.1 GiB)
+
+
+def vision_device(vram_gb: float | None, *, unified: bool = False, choice: str | None = None, build: str | None = None) -> str:
+    """Default Vision encoder placement: CPU (0 VRAM) on < 22 GB discrete cards, GPU on >= 24 GB / UMA; the Official build:
+    CPU on discrete cards up to 32 GB (every GiB of VRAM there holds experts the SSD would otherwise stream)."""
     if choice in ("cpu", "gpu"):
         return choice
     if unified:
         return "gpu"
+    if is_official(build):
+        try:
+            if float(vram_gb or 0.0) <= OFFICIAL_CPU_VISION_MAX_GIB:
+                return "cpu"
+        except (TypeError, ValueError):
+            return "cpu"
     try:
         v = float(vram_gb) if vram_gb is not None else 0.0
     except (TypeError, ValueError):

@@ -313,13 +313,16 @@ def assess(catalog, family: str | None, model: str | None, *, vision: str = "off
         if family == "deepseek41":
             from strata_control import dsv41_family
             canon = dsv41_family.resolve_build(model) or model
-            want_files = list(dsv41_family.shards_of(canon))
-            want_files.append(dsv41_family.ENGRAM_IQ4_FILE)
+            if dsv41_family.is_official(canon):   # what it downloads: the official shards (its GGUF is made from them)
+                want_files = [f"{dsv41_family.OFFICIAL_DIR}/{x}" for x in dsv41_family.OFFICIAL_SHARDS]
+            else:
+                want_files = list(dsv41_family.shards_of(canon))
+                want_files.append(dsv41_family.ENGRAM_IQ4_FILE)
             if mtp != "off":
                 want_files.append(dsv41_family.DSPARK_FILE)
             got_b, miss_b = 0, 0
             for n in want_files:
-                expected = dsv41_family.size_of(n) or 0
+                expected = dsv41_family.size_of(Path(n).name) or 0
                 p = folder / n
                 part = folder / (n + ".part")
                 try:

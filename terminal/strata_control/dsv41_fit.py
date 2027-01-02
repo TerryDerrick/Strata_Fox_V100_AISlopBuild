@@ -18,6 +18,14 @@ from strata_control import dsv41_family as fam
 
 MIN_VRAM_GIB = 11.5
 MIN_RAM_GIB = 64
+# The Official build (fam.OFFICIAL_BUILD: FP8 trunk + FP4 experts): an 8.13 GiB trunk on the GPU, so 16 GB cards and up;
+# on cards up to 32 GB its drafter goes `auto` and vision to the CPU to leave VRAM to the experts.  Its context comes
+# down (halving, to 32K at the least) only when the trunk, drafter and KV would leave under OFFICIAL_MIN_EXPERT_VRAM_GIB
+# for experts.  A 32 GB V100 at the default 131,072: 8.13 trunk + 1.18 drafter trunk + 1.0 KV + 0.9 reserve = 11.2 GiB,
+# ~20.8 GiB for experts - the default context stands.
+OFFICIAL_MIN_VRAM_GIB = 15.5
+OFFICIAL_SMALL_CARD_GIB = 32.5
+OFFICIAL_MIN_EXPERT_VRAM_GIB = 2.0
 TIGHT_VRAM_MAX_GIB = 17.0
 TIGHT_CONTEXTS = (32768, 65536, 131072, 262144)
 TIGHT_MAX_CONTEXT = 262_144
@@ -103,7 +111,8 @@ def plan(
     if not chosen_build:
         chosen_build = fam.DEFAULT_BUILD
 
-    eligible = bool(is_uma and ram >= 64.0) or (card_vram >= MIN_VRAM_GIB)
+    official = fam.is_official(chosen_build)
+    eligible = bool(is_uma and ram >= 64.0) or (card_vram >= (OFFICIAL_MIN_VRAM_GIB if official else MIN_VRAM_GIB))
 
     # Strict C1-only (--parallel 1) and 32K/64K/128K/256K focus on 12 GB & 16 GB discrete cards (<= 17 GiB).
     # Larger cards (>= 20-24 GB), multi-GPU rigs, and UMA keep full parallel C4/C8 and up to 1M context.
@@ -111,7 +120,7 @@ def plan(
     eff_parallel = 1 if tight else max(1, min(int(parallel), fam.PARALLEL_MAX))
 
     # Vision encoder: CPU (0 VRAM) default on < 22 GB discrete cards, GPU on >= 24 GB / UMA, explicit override wins.
-    v_mode = fam.vision_device(card_vram, unified=is_uma, choice=vision_mode)
+    v_mode = fam.vision_device(card_vram, unified=is_uma, choice=vision_mode, build=chosen_build)
 
     # DSpark-3 MoE drafter: ON by default; adaptive backoff (`auto`) on tight (< 24 GB discrete) cards so it backs off if tight.
     if dspark is False:
@@ -120,18 +129,26 @@ def plan(
     else:
         use_dspark = True
         dspark_mode = "on" if (is_uma or total_vram >= 23.5) else "auto"
+        if official and not is_uma and card_vram <= OFFICIAL_SMALL_CARD_GIB:
+            dspark_mode = "auto"                             # (its full 7.92 GiB would take experts' VRAM on a <= 32 GB card)
 
     use_suffix = True
 
     model_gib = fam.BUILD_SIZE_GIB[chosen_build]
     experts_gib = fam.BUILD_EXPERTS_GIB[chosen_build]
-    trunk_gib = fam.DENSE_TRUNK_GIB
+    trunk_gib = fam.trunk_gib(chosen_build)
+    if official and engram_format == "iq4_nl":
+        engram_format = "mxfp8"                              # (the Official build reads its own Engram shards)
     vis_vram = fam.VISION_GIB if v_mode == "gpu" else 0.0
     vis_ram = fam.VISION_GIB if v_mode == "cpu" else 0.0
     dspark_vram = fam.DSPARK_GIB if (use_dspark and dspark_mode == "on") else (fam.DSPARK_TRUNK_GIB if use_dspark else 0.0)
     dspark_ram = 0.0 if (not use_dspark or dspark_mode == "on") else (fam.DSPARK_GIB - fam.DSPARK_TRUNK_GIB)
 
     kv_reserve = (0.25 if eff_context >= 262_144 else 0.15) if tight else (1.0 if eff_context <= 131_072 else 2.5)
+    if official and not is_uma:                              # (the context comes down only if the experts get no room)
+        while eff_context > 32768 and (total_vram - 0.9 - trunk_gib - vis_vram - dspark_vram - kv_reserve) < OFFICIAL_MIN_EXPERT_VRAM_GIB:
+            eff_context //= 2
+            kv_reserve = 1.0 if eff_context <= 131_072 else 2.5
     if is_uma:
         usable_pool = max(0.0, ram - 8.0 - trunk_gib - vis_vram - dspark_vram - kv_reserve)
         vram_hot = round(min(experts_gib, usable_pool), 1)
@@ -153,6 +170,9 @@ def plan(
             note = "12-20 GB GPU tier: hot expert VRAM pool + RAM overflow + adaptive DSpark-3 + CPU vision (0 VRAM)"
         else:
             note = "24 GB+ GPU tier: expanded hot expert VRAM pool + RAM overflow + DSpark-3 + GPU vision"
+        if eligible and official:
+            note = (f"official FP8/FP4 precision: {trunk_gib:.1f} GiB trunk + hot experts in VRAM, RAM overflow, the rest of the experts "
+                    f"streamed from the SSD; DSpark-3 {dspark_mode}, {v_mode.upper()} vision, Engram from the official shards")
 
     return Dsv41Plan(
         build=chosen_build,
@@ -193,7 +213,10 @@ def launch_plan(
     """Build the clean CLI argv for `strata-dsv41 --serve` (direct GGUF, zero user env vars)."""
     resolved_engram: Path | None = Path(engram_path) if engram_path else None
     engram_fmt = fam.detect_engram_format(resolved_engram) if resolved_engram else None
-    if resolved_engram is None:
+    if resolved_engram is None and fam.is_official(build):
+        arg = fam.official_engram_arg(model_path)
+        resolved_engram, engram_fmt = arg, ("mxfp8" if arg else None)   # (a comma list of two shard files: kept a string)
+    if resolved_engram is None and not fam.is_official(build):
         resolved_engram, engram_fmt = fam.engram_sidecar(model_path, data_dir)
 
     p = plan(
@@ -277,7 +300,7 @@ def fit_row(
     )
     rec = recommend(vram_gb, ram_gb, is_uma=is_uma, gpus=gpus)
     vis_ram = fam.VISION_GIB if (vision and p.vision_mode == "cpu") else 0.0
-    vram_use = round(fam.DENSE_TRUNK_GIB + p.vram_hot_gib + (fam.VISION_GIB if (vision and p.vision_mode == "gpu") else 0.0), 1)
+    vram_use = round(fam.trunk_gib(b) + p.vram_hot_gib + (fam.VISION_GIB if (vision and p.vision_mode == "gpu") else 0.0), 1)
     ram_use = round(p.ram_overflow_gib + vis_ram, 1)
     ssd_use = round(p.ssd_overflow_gib, 1)
     shipped = fam.engine_offered(backend, feed)
@@ -308,7 +331,7 @@ def fit_row(
         "effort_levels": list(fam.REASONING_LEVELS),
         "default_effort": fam.DEFAULT_REASONING,
         "feasible": p.eligible,
-        "min_vram_gb": 12,
+        "min_vram_gb": 16 if fam.is_official(b) else 12,
         "backend": backend,
         "shipped": shipped,
         "backend_words": fam.not_offered_words(backend, feed),

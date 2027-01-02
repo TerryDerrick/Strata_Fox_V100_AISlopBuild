@@ -18251,7 +18251,7 @@ DSV41_FAMILIES = {
                  "GSQ-RCO IQ1_S / IQ1_M / IQ2_XXS (1.50–2.00 bpw, 5-shard GGUF) from 12 GB+ GPUs with automatic RAM overflow + hot expert VRAM pool",
         "license": dsv41_family.LICENSE_NOTE,
         "models": {b: {"about": dsv41_family.BUILD_ABOUT[b], "ram_gb": dsv41_fit.MIN_RAM_GIB, "format": "gguf",
-                       "credit": dsv41_family.BUILD_CREDIT.get(b)} for b in dsv41_family.BUILDS},
+                       "credit": dsv41_family.BUILD_CREDIT.get(b)} for b in dsv41_family.ALL_BUILDS},
     }
 }
 
@@ -18344,6 +18344,51 @@ def dsv41_fetch_optional(a, filename: str, folder: Path, own: bool, what: str) -
         return None
 
 
+def dsv41_official_prepare(a, folder: Path, own: bool) -> Path:
+    """The Official build (FP8 trunk + FP4 experts, DeepSeek's own precision): the 48 official shards, config.json, the index
+    and a GSQ-RCO metadata shard into <folder>/official, then one repack (tools/ds4/official_to_gguf.py --verify: lossless,
+    checked bit for bit on samples) to <folder>/DeepSeek-V4.1-Flash-1214-Official-FP8.gguf.  The shards stay: 47-48 are the
+    Engram table the engine reads, the rest can be deleted by hand once the repack has verified."""
+    out = folder / dsv41_family.OFFICIAL_GGUF
+    if out.is_file() and not out.with_name(out.name + ".part").exists():
+        ok(f"{out.name} already repacked")
+        return out
+    src = dsv41_family.official_folder(folder)
+    tool = dsv41_family.repack_tool(ROOT)
+    if tool is None:
+        fail("the repack tool (tools/ds4/official_to_gguf.py) is not in this install",
+             "run setup from a Strata source checkout, or repack by hand (docs/DEEPSEEK41.md, Official build)")
+    have = 0
+    for name, size in dsv41_family.OFFICIAL_SHARD_BYTES.items():
+        f = src / name
+        try:
+            if f.is_file() and f.stat().st_size == size and not f.with_name(name + ".part").exists():
+                have += size
+        except OSError:
+            pass
+    need = dsv41_family.official_disk_need_bytes(have)
+    free_d = free_gb(folder) if (folder.exists() or folder.parent.exists()) else None
+    if free_d is not None and free_d * 1e9 < need:
+        fail(f"not enough free disk space in {folder}: the Official build needs ~{need / 1e9:.0f} GB more "
+             f"(shards {dsv41_family.OFFICIAL_DOWNLOAD_BYTES / 1e9:.0f} GB + repacked GGUF {dsv41_family.OFFICIAL_GGUF_DATA_BYTES / 1e9:.0f} GB), "
+             f"{free_d:.0f} GB free",
+             ("use --data-dir on a bigger drive (strata launch --data-dir)" if CONTROL else "use --models-dir on a bigger drive"),
+             kind="no_space", path=str(folder), free_bytes=int(free_d * 1e9), needed_bytes=int(need))
+    src.mkdir(parents=True, exist_ok=True)
+    say(f"  the official checkpoint: {len(dsv41_family.OFFICIAL_SHARDS)} shards, {dsv41_family.OFFICIAL_DOWNLOAD_BYTES / 2**30:.2f} GiB, into {src}")
+    for name in dsv41_family.official_download_files():
+        dsv41_fetch(a, name, src, own)
+    meta = src / dsv41_family.OFFICIAL_META_FILE
+    cmd = dsv41_family.repack_command(sys.executable, src, meta, out, tool=tool, verify=True)
+    say(f"  repacking to {out.name} ({dsv41_family.OFFICIAL_GGUF_GIB:.2f} GiB, lossless; reads ~290 GB of the shards, then checks samples bit for bit)")
+    import subprocess as _sp
+    r = _sp.run(cmd, check=False)
+    if r.returncode != 0 or not out.is_file():
+        fail(f"the repack stopped (exit {r.returncode})", "run it again: it starts over from the shards (they are kept)")
+    ok(f"repacked: {out}")
+    return out
+
+
 def install_dsv41(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
     """Steps 2-7 for DeepSeek-V4.1-Flash-1214 (DSV41_FAMILIES, shape `dsv41`, `strata-dsv41`)."""
     fam = DSV41_FAMILIES[family]
@@ -18366,7 +18411,7 @@ def install_dsv41(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
         fail(f"no DeepSeek-V4.1-Flash-1214 GGUF file was found in {a.gguf_dir}", "name the target .gguf file or folder")
     resolved_model = (dsv41_family.build_of_file(local) if local is not None else None) or dsv41_family.resolve_build(a.model)
     if a.model and resolved_model is None:
-        fail(f"{fam['title']} has no {a.model} model file", "choose: " + ", ".join(dsv41_family.BUILDS))
+        fail(f"{fam['title']} has no {a.model} model file", "choose: " + ", ".join(dsv41_family.ALL_BUILDS))
     rec_model = dsv41_fit.recommend(vram_gb, ram_gib, is_uma=is_uma, gpus=n_gpus)
     if resolved_model:
         model = resolved_model
@@ -18375,7 +18420,7 @@ def install_dsv41(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
     else:
         say()
         say("  Quants (ISTA-DASLab GSQ-RCO direct GGUF, 12 GB+ GPU with RAM overflow + hot expert VRAM pool):")
-        menu = list(dsv41_family.BUILDS)
+        menu = list(dsv41_family.ALL_BUILDS)            # (the Official build last: chosen, never recommended)
         magenta, reset = menu_colour("35")
         for i, b in enumerate(menu, 1):
             row = dsv41_fit.fit_row(b, vram_gb, ram_gib, is_uma=is_uma, gpus=n_gpus, backend=backend)
@@ -18406,6 +18451,8 @@ def install_dsv41(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
     step(5, f"downloading {fam['title']} {model}")
     if local is not None:
         path = local
+    elif dsv41_family.is_official(model):
+        path = dsv41_official_prepare(a, folder, own)
     else:
         shards = dsv41_family.shards_of(model)
         # #12131: subtract BOTH already-completed shards AND existing `.part` file sizes on resume
@@ -18427,8 +18474,14 @@ def install_dsv41(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
 
     step(6, "preparing Engram, DSpark-3, and Vision companions")
     data, _ = data_folder_for(a)
-    engram_path, engram_fmt = dsv41_family.engram_sidecar(path, data)
-    if engram_path is None:
+    if dsv41_family.is_official(model):                                # its own Engram: shards 47-48, official precision
+        engram_path = dsv41_family.official_engram_arg(path)
+        engram_fmt = "mxfp8" if engram_path is not None else None
+        if engram_path is None:
+            warn(f"the official Engram shards ({', '.join(dsv41_family.OFFICIAL_ENGRAM_SHARDS)}) are not in {dsv41_family.official_folder(path.parent)}")
+    else:
+        engram_path, engram_fmt = dsv41_family.engram_sidecar(path, data)
+    if engram_path is None and not dsv41_family.is_official(model):
         engram_path = dsv41_fetch_optional(a, dsv41_family.ENGRAM_IQ4_FILE, folder, own, "Engram IQ4_NL table")
         engram_fmt = "iq4_nl" if engram_path is not None else None
     ok("engram: " + (f"{engram_path} ({engram_fmt})" if engram_path is not None else "embedded/none"))
