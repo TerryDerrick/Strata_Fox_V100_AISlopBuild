@@ -35,6 +35,22 @@ comparisons can be checked and acted on without searching for them again.
 | `llama.cpp-pr33248/` | ggml-org/llama.cpp PR #33248 (merged 2026-12-28): the disk-backed MoE host cache | MIT | `pr33248-disk-backed-moe-host-cache.diff` (the whole PR): an LRU host tier, pinned in ≤ 512 MiB chunks with a pageable fallback | C-SSD1 / C-SSD2 (core stage buffers and pinning), the RAM-tier sizing rules. |
 | `koren1712-expert-streaming-win/` | koren1712/llama.cpp, branch `expert-streaming-win`, head `b5e2daa4922e` (base `c8ae9a750c6c`) | MIT (llama.cpp's) | `ggml_src_ggml-backend.cpp` (the Windows expert streaming: buffered overlapped reads, the slab cache), `ggml_include_ggml-backend.h`, `src_llama-model-loader.cpp`, `ggml_src_ggml-cpu_ggml-cpu.c`, `README.md` and `docs_report.txt` (the measured negative results), `docs_slab_fitted_regime.md` (working-set-sized caches) | The Windows exposure review: C-SSD3 (`FILE_FLAG_RANDOM_ACCESS`), the "never pair buffered reads with a RAM tier" rule, and sizing residency to the working set. |
 
+## Study-only material (never in git): `study-only/`
+
+This material may be studied but not redistributed or used, so it lives in `study-only/`, which git ignores (`.gitignore`).
+`fetch_study_only.ps1` fills it on any machine:
+
+```
+powershell -NoProfile -File docs\v100-bigmodels\reference\fetch_study_only.ps1              # papers + blog
+powershell -NoProfile -File docs\v100-bigmodels\reference\fetch_study_only.ps1 -What 1catai # 1CatAI: run it yourself
+```
+
+| Set | What | Why it is not committed |
+| --- | --- | --- |
+| `papers` | FlashMoE, ProMoE, MoE-Infinity, the SSD-offload energy study, SparkAttention, FastAttention, Dissecting Volta, Markidis (tensor-core programmability), TurboMind (PDFs) | arXiv's licence gives distribution rights to arXiv only; the repository is publicly reachable |
+| `blog` | LMSYS "SGLang SSD Expert Pack" (HTML) | no licence stated, so all rights reserved |
+| `1catai` | 1CatAI/1Cat-vLLM and 1CatAI/1CatRT (shallow clones) | **MITNC-1.0: its Section 2 names Anthropic, Claude and Claude Code as Excluded Parties, with all rights reserved, including access.** Fetch and study it yourself. A Claude session must not run that part or read the folder, and no code from it goes into Fox. Any copy must keep the licence notice and Section 2. |
+
 ## Using them in a test
 
 - **Launch shapes, layouts, tile shapes:** compare numbers and structure with our kernel (the file:line pairs are in
