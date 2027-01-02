@@ -128,6 +128,58 @@ Save each run under `docs/bench-results/2027-01-XX-v100-bigmodels-run<A|B|C>/<ar
 guide. Keep every engine run's stderr, because it says which path each switch took. Commit the folders, push, and tell me
 "results are up". I'll read them, decide which defaults can flip, and fix what failed.
 
+## Running it unattended
+
+`tools/fork/v100_bm/run_bm.ps1` runs the guides' commands from a data table: every build, every no-model correctness test,
+every no-model bench and every model test that has a concrete command. Steps that need the serve setup, the needle bench, a
+build of a parent commit or a human judgement are listed as MANUAL, with the guide section. Windows PowerShell 5.1.
+
+**Set up once.** Copy `tools/fork/v100_bm/models.example.psd1` to `tools/fork/v100_bm/models.psd1` and fill in the model
+paths (one key per placeholder in the guides: `$L32`, `$U`, `$HY4SQ`, ...) and `ReloadCommand`, the command that starts the
+driving model. A step whose key is empty is SKIPPED with "set <key> in the models file".
+
+**The driver's flow** (the LLM agent on this V100 holds about 30 of 32 GB VRAM and 150 of 192 GB RAM, can unload itself, and
+cannot reload itself):
+1. Run `powershell -NoProfile -File tools\fork\v100_bm\start_bm.ps1 -Run A,B,C` (add any `run_bm.ps1` parameter). It starts
+   `run_bm.ps1 -Unattended` detached (through WMI, so it is not a child of the driver), writes
+   `docs\bench-results\<date>-v100-bigmodels-runner\runner.json` (launcher and runner PID, start time, log paths) and returns.
+2. Unload.
+3. After the reload, read `runner-done.json` (end reason, counts per result, the summary paths) and then each run's
+   `SUMMARY.md`.
+
+**Phases and passes.** Each step has a phase: `build` (CMake / `tools/packaging` builds, CPU and RAM only), `correct` (parity
+tests, self-tests, CPU tests), `bench` (the no-model benches) and `model`. The runner works in two passes:
+- **Pass 1, shared:** the builds (with `-Jobs 8` in unattended and shared mode; RAM is tight next to the driver) and the
+  correctness steps that fit next to the driver. Before each correctness step, free VRAM and free RAM are checked against the
+  step's `MinFreeMiB` / `MinFreeRamGiB`; a step that does not fit is deferred. Results of correctness tests are valid on a
+  shared card, but their timings are not: the summary marks such steps `shared`.
+- **Idle wait:** the card counts as idle when other processes hold at most `-IdleMiB` (1024) of VRAM
+  (`nvidia-smi --query-compute-apps`) and free RAM is at least `-IdleRamGiB` (120). It polls every 30 s for up to
+  `-IdleWaitMin` minutes (60 in unattended mode, 0 otherwise).
+- **Pass 2:** the deferred correctness steps, then the benches (clocks locked with `nvidia-smi -lgc 1455`; a failure to lock,
+  e.g. without admin, is logged and the run continues unlocked), then the model steps. Model steps also check RAM: the official
+  DeepSeek path needs 160 GiB free.
+
+**If the card never frees** within `-IdleWaitMin`, every step that needs the idle card is SKIPPED with the reason (which
+processes held how much, and the free RAM). Steps that do not need the card still run: deferred correctness steps that now fit,
+downloads, the repack, and the comparison steps. The summaries, `runner-done.json` and the reload still happen. The same holds
+after `-MaxHours` (12), a crash, or a failed step: the end of the run is a `finally` block.
+
+**Outputs.** Per run: `docs\bench-results\<date>-v100-bigmodels-run<A|B|C>\<area>\` with the file names the guides give (a few
+extra, named in the step table: compare files, `.prompt-ids.txt` inputs, stdout of runs whose stderr is the guide's log), plus
+`SUMMARY.md` and `summary.json` (every step: result PASS / FAIL / INFO / SKIPPED / MANUAL, time, output file, reason or guide
+section), rewritten after every step. The runner folder `...-runner\` holds `runner.json`, `runner.log`,
+`runner-console.log`, `runner-done.json`, `build\<id>.log` and `inputs\` (the generated id and token files).
+
+**Resuming.** A finished step writes `<area>\.done\<id>.json`; the next run with the same `-Stamp` (default: today) skips it
+unless `-Force` (or `-RetryFailed` for FAIL markers) is given, or one of its builds changed. Builds always run; Ninja makes a
+no-change build quick.
+
+**Other modes and switches.** `-SharedOnly` runs the builds and the correctness steps that fit next to the loaded driver, then
+stops. `-DryRun` lists every step with its env, commands, output and why it would run or skip. `-Only` / `-Skip` take step-id
+wildcards (`-Only 'A.core.*'`). `-AllowDownload` is needed for the 475 GiB official DeepSeek download. `-LockClocks off`
+leaves the clocks alone. The runner deletes nothing outside the out folders; it only replaces its own output files.
+
 ## Not done in this batch (see each guide's "not done" section)
 
 - **Mistral 5 at full precision.** The Ultra pack has an 8-bit trunk, not BF16. Running Mistral's original BF16 trunk needs a
