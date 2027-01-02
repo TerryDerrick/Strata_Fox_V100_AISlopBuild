@@ -1135,8 +1135,9 @@ __global__ void __launch_bounds__(128, 2) mla_exp_attn70_kernel(const __half* __
     __half* Vs = Kl + kBK * kKS;
     __half* Vl = Vs + kBK * kVS;
     float* corr_sh = reinterpret_cast<float*>(Vl + kBK * kVS);   // [WARPS][16]: every token's corr, for the O^T layout
-    __half* Psh = Ks;                                             // P tiles (hi / lo) take Ks / Kl once every warp's QK is done
-    __half* Psl = Psh + WARPS * 16 * kBK;
+    __half* Psh = Ks;                                             // P tiles (hi / lo) take Ks / Kl once every warp's QK is done.  U18 probe: stride 36 (odd in WORDS) instead of 32 -- P rows land on all 32 banks
+    constexpr int kPB = 40;   // multiple of 8 halves (the fragment loads vectorize to 16 B) but odd in WORDS: rows rotate banks
+    __half* Psl = Psh + WARPS * 16 * kPB;
     const int tid = threadIdx.x, lane = tid & 31, w = tid >> 5;
     const int h = blockIdx.y, row0 = static_cast<int>(gridDim.x - 1 - blockIdx.x) * 16 * WARPS;   // longest blocks first (C5)
     if (row0 >= N) return;
@@ -1272,15 +1273,15 @@ __global__ void __launch_bounds__(128, 2) mla_exp_attn70_kernel(const __half* __
         mx_b = fmaxf(mx_b, __shfl_xor_sync(0xffffffffu, mx_b, 8));
         const float mn_a = fmaxf(m_a, mx_a), mn_b = fmaxf(m_b, mx_b);
         float corr_a, corr_b;
-        if (mn_a == neg_inf) corr_a = 1.0f; else corr_a = (m_a == neg_inf) ? 0.0f : expf(m_a - mn_a);
-        if (mn_b == neg_inf) corr_b = 1.0f; else corr_b = (m_b == neg_inf) ? 0.0f : expf(m_b - mn_b);
+        if (mn_a == neg_inf) corr_a = 1.0f; else corr_a = (m_a == neg_inf) ? 0.0f : __expf(m_a - mn_a);
+        if (mn_b == neg_inf) corr_b = 1.0f; else corr_b = (m_b == neg_inf) ? 0.0f : __expf(m_b - mn_b);
         float ps_a = 0.f, ps_b = 0.f;
 #pragma unroll
         for (int q = 0; q < 2; ++q)
 #pragma unroll
             for (int t = 0; t < 8; ++t) {
                 const float mn = (t & 2) ? mn_b : mn_a;
-                const float p = (mn == neg_inf || s[q][t] == neg_inf) ? 0.0f : expf(s[q][t] - mn);
+                const float p = (mn == neg_inf || s[q][t] == neg_inf) ? 0.0f : __expf(s[q][t] - mn);
                 s[q][t] = p;
                 if (t & 2) ps_b += p; else ps_a += p;
             }
@@ -1309,7 +1310,7 @@ __global__ void __launch_bounds__(128, 2) mla_exp_attn70_kernel(const __half* __
             for (int t = 0; t < 8; t += 2) {
                 uint32_t h2, l2;
                 split2(s[q][t], s[q][t + 1], h2, l2);
-                const int o = (w * 16 + acc_r(lane, t)) * kBK + 16 * q + acc_c(lane, t);
+                const int o = (w * 16 + acc_r(lane, t)) * kPB + 16 * q + acc_c(lane, t);
                 *reinterpret_cast<uint32_t*>(Psh + o) = h2;
                 *reinterpret_cast<uint32_t*>(Psl + o) = l2;
             }
@@ -1318,8 +1319,8 @@ __global__ void __launch_bounds__(128, 2) mla_exp_attn70_kernel(const __half* __
         nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> bp[2], bq[2];
 #pragma unroll
         for (int kk = 0; kk < 2; ++kk) {
-            nvcuda::wmma::load_matrix_sync(bp[kk], Psh + w * 512 + 16 * kk, kBK);   // (rows = 16 keys, cols = 16 tokens)
-            nvcuda::wmma::load_matrix_sync(bq[kk], Psl + w * 512 + 16 * kk, kBK);
+            nvcuda::wmma::load_matrix_sync(bp[kk], Psh + w * 16 * kPB + 16 * kk, kPB);   // (rows = 16 keys, cols = 16 tokens)
+            nvcuda::wmma::load_matrix_sync(bq[kk], Psl + w * 16 * kPB + 16 * kk, kPB);
         }
 
         // ---- O^T += V^T P^T, kPVT dim tiles per pass (E9a); the per-element sum is the staged kernel's acc += A + X / 2048 (C3)
