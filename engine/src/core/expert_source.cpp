@@ -1477,13 +1477,23 @@ void FileExpertSource::set_io_prefetch(bool on, int threads) {
     io_direct_pf_ = !direct_.empty();
     if (!io_direct_pf_) {
         if (unmapped_) return;   // the views are closed and nothing reads unbuffered: nothing to read ahead into
+        // BM2-9: STRATA_IO_PF_RANDOM=0 opens the read-ahead handles without FILE_FLAG_RANDOM_ACCESS (any other value, or unset: with
+        // it, as before).  The flag stops the cache manager reading ahead past each ReadFile, which is what a blob-sized read wants;
+        // but the same flag on the mapping's handle once cost 14x (open_windows: "FILE_FLAG_RANDOM_ACCESS WAS HERE" - it also lets the
+        // cache manager drop the file's pages again quickly), and these handles read the same file the mapping does, to fill the file
+        // cache for it.  Only when and how the bytes reach the file cache can differ, never which bytes the mapping then reads: the
+        // output is the same either way.  The box's A/B decides the default.
+        const char* pf_rand = std::getenv("STRATA_IO_PF_RANDOM");
+        const DWORD pf_flags = (pf_rand != nullptr && pf_rand[0] == '0') ? FILE_ATTRIBUTE_NORMAL : FILE_FLAG_RANDOM_ACCESS;
+        if (pf_flags != FILE_FLAG_RANDOM_ACCESS)
+            std::fprintf(stderr, "FileExpertSource: STRATA_IO_PF_RANDOM=0: the io prefetch handles read without FILE_FLAG_RANDOM_ACCESS\n");
         std::vector<void*> hs;
         for (const std::string& path : paths_) {
             const int wide = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
             std::vector<wchar_t> w((size_t) (wide > 0 ? wide : 1), L'\0');
             if (wide > 0) MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, w.data(), wide);
             HANDLE h = CreateFileW(w.data(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-                                   FILE_FLAG_RANDOM_ACCESS, nullptr);
+                                   pf_flags, nullptr);
             if (h == INVALID_HANDLE_VALUE) {
                 for (void* x : hs) CloseHandle((HANDLE) x);
                 return;
