@@ -1003,8 +1003,35 @@ void down(const Set& S) {
 }
 }  // namespace moe884
 
+// ---- BM2-6d: the sm_70 WMMA fragment probe (ds4_wmma70_probe.cuh) that the dispatch runs before it picks a kernel with hand-written
+// fragments.  Prints the maps found; on a 7.0 device the maps `need` must hold.  With DS4_WMMA70_PROBE_FAIL=1 (the probe forced to
+// fail) it checks the fallback instead: force(1) must report the kernel unavailable.  Returns false when the caller's parity cannot run.
+bool probe70(const char* who, int bits, int need, bool (*force)(int)) {
+    const bool forced_fail = std::getenv("DS4_WMMA70_PROBE_FAIL") != nullptr && std::atoi(std::getenv("DS4_WMMA70_PROBE_FAIL")) != 0;
+    if (bits < 0) {
+        std::printf("  [SKIP] BM2-6d WMMA fragment probe (%s): not a compute capability 7.0 device with sm_70 code\n", who);
+        return true;   // (the caller's own skip follows)
+    }
+    const bool ok = (bits & need) == need;
+    std::printf("  [%s] BM2-6d WMMA fragment probe (%s): maps 0x%x - matrix_a row_major %s, matrix_b col_major %s, accumulator %s; "
+                "needs 0x%x%s\n",
+                forced_fail ? (ok ? "FAIL" : "PASS") : (ok ? "PASS" : "FAIL"), who, bits, (bits & 1) ? "ok" : "WRONG",
+                (bits & 2) ? "ok" : "WRONG", (bits & 4) ? "ok" : "WRONG", need, forced_fail ? " (DS4_WMMA70_PROBE_FAIL=1)" : "");
+    if (forced_fail) {
+        const bool picked = force(1);
+        force(-1);
+        CHECK(!ok && !picked, "BM2-6d %s: DS4_WMMA70_PROBE_FAIL=1 but the kernel was still picked", who);
+        std::printf("  [%s] BM2-6d %s fallback: the kernel is %s with the probe failed\n", !picked ? "PASS" : "FAIL", who,
+                    picked ? "STILL PICKED" : "not picked (the old kernel runs)");
+        return false;
+    }
+    CHECK(ok, "BM2-6d %s: the sm_70 WMMA fragment probe found maps 0x%x, the kernel needs 0x%x", who, bits, need);
+    return true;
+}
+
 void test_moe884(bool bench) {
     namespace gg = strata::ds4::gguf;
+    if (!probe70("mx_set_tc70", gg::moe884_probe(), 1 | 2, gg::moe884_force)) return;
     if (!gg::moe884_force(1)) {
         gg::moe884_force(-1);
         std::printf("  [SKIP] BM-V4b mx_set_tc70 parity: not a compute capability 7.0 device with sm_70 code\n");
@@ -1080,6 +1107,7 @@ void test_moe884(bool bench) {
 // 5e-3 of the largest output (the FP16 path's ~1e-3), every output finite.  --bench times both.
 void test_attn70(bool bench) {
     namespace sd = strata::ds4;
+    if (!probe70("sparse_attn_wmma70", sd::attn_wmma70_probe(), 4, sd::attn_wmma70_force)) return;
     if (!sd::attn_wmma70_force(1)) {
         sd::attn_wmma70_force(-1);
         std::printf("  [SKIP] BM-V4a sparse_attn_wmma70 parity: not a compute capability 7.0 device with sm_70 code\n");

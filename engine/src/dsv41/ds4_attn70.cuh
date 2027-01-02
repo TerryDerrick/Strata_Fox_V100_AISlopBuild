@@ -14,8 +14,9 @@
 //     heads' factors (row h = head h's factor) is loaded as an accumulator fragment of the same type, so element i of both holds the
 //     same (row, column) - the multiply is element-wise (ling32_mla_exp.cu's rule: no fragment .x layout assumed);
 //   - (BM2-3) the one place that does assume a layout: the score slices go to shared memory by hand with the measured accumulator map
-//     (a7_acc_r / a7_acc_c), as swizzled float2 stores, because store_matrix_sync's ld-16 store was bank conflicted; a wrong map
-//     would scramble the scores, which ds4_q10_cuda_test --attn70 catches;
+//     (a7_acc_r / a7_acc_c), as swizzled float2 stores, because store_matrix_sync's ld-16 store was bank conflicted.  A wrong map would
+//     scramble the scores, so (BM2-6d) attn_wmma70_enabled runs ds4_wmma70_probe.cuh's probe once a device before it picks this kernel
+//     and keeps the scalar packed kernel (with one log line) when the accumulator map fails; ds4_q10_cuda_test --attn70 prints it;
 //   - each staging thread works out its own row's address (no pointer table and no barrier for it), and the next tile's raw bytes are
 //     loaded into registers while the tensor cores work on this one (register prefetch, bm_lessons 10: STACK 0 checked by ptxas -v).
 // The sums are the tensor cores' order, not sparse_attn_packed_kernel's scalar lanes': the outputs differ in the last places (as
@@ -25,6 +26,8 @@
 #pragma once
 
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
+#include "ds4_wmma70_probe.cuh"
+
 constexpr int kA7Heads = 16;   // heads a block (the matrices' rows)
 constexpr int kA7Keys = 16;    // keys a tile
 constexpr int kA7D = 512;      // the head dim

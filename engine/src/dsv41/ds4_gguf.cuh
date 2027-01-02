@@ -133,6 +133,9 @@ void set_down(const x3::SetArgs& a, const uint16_t* h16, int ldh, float* y, int 
 /// (tests, BM-V4b) the sm_70 MXFP4 set kernels: -1 the DS4_MOE884 rule, 0 off (mx_set_tc_kernel), 1 on where the device and build have
 /// them; returns whether that mode can run here (mode 1 on anything but a 7.0 device with sm_70 code: false)
 bool moe884_force(int mode);
+/// (tests, BM2-6d) the sm_70 WMMA fragment probe on the current device: its bits (1 matrix_a row_major, 2 matrix_b col_major, 4 the
+/// F32 accumulator; mx_set_tc70_kernel needs 1 | 2), or -1 when this is not a 7.0 device with sm_70 code for the kernel
+int moe884_probe();
 
 /// (tests) rows of k values (k % 256 == 0, rows k apart) rounded as the CPU lane rounds a low-bit expert's activations
 /// (ggml's Q8_K): q[r][k] int8 and d[r][k / 32] (each 256's scale in its eight 32-blocks) - what the low-bit experts'

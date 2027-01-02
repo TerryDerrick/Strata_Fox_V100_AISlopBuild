@@ -2632,7 +2632,7 @@ void set_gate_up(const x3::SetArgs& sa, const float* x, int ldx, const int* row_
     k.ldo = ldh;
     const dim3 grid((unsigned) ((sa.max_rows + BM - 1) / BM), (unsigned) (sa.n_ff / BN), (unsigned) sa.n_exp);
 #if !defined(STRATA_USE_HIP)
-    if (tc_ok() && mx_tc70_ok(sa.n_embd)) strata_ds4_launch(mx_set_tc70_kernel<true>, grid, kThreads, 0, s, k);
+    if (tc_ok() && mx_tc70_ok(sa.n_embd, s)) strata_ds4_launch(mx_set_tc70_kernel<true>, grid, kThreads, 0, s, k);
     else if (tc_ok()) strata_ds4_launch(mx_set_tc_kernel<true>, grid, kThreads, 0, s, k);
 #else
     if (tc_ok()) strata_ds4_launch(mx_set_wmma_kernel<true>, grid, kThreads, 0, s, k);
@@ -2691,7 +2691,7 @@ void set_down(const x3::SetArgs& sa, const uint16_t* h16, int ldh, float* y, int
     k.ldo = ldy;
     const dim3 grid((unsigned) ((sa.max_rows + BM - 1) / BM), (unsigned) (sa.n_embd / BN), (unsigned) sa.n_exp);
 #if !defined(STRATA_USE_HIP)
-    if (tc_ok() && mx_tc70_ok(sa.n_ff)) strata_ds4_launch(mx_set_tc70_kernel<false>, grid, kThreads, 0, s, k);
+    if (tc_ok() && mx_tc70_ok(sa.n_ff, s)) strata_ds4_launch(mx_set_tc70_kernel<false>, grid, kThreads, 0, s, k);
     else if (tc_ok()) strata_ds4_launch(mx_set_tc_kernel<false>, grid, kThreads, 0, s, k);
 #else
     if (tc_ok()) strata_ds4_launch(mx_set_wmma_kernel<false>, grid, kThreads, 0, s, k);
@@ -2704,10 +2704,17 @@ void set_down(const x3::SetArgs& sa, const uint16_t* h16, int ldh, float* y, int
 bool moe884_force(int mode) {   // (tests, BM-V4b)
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
     mx_tc70_force() = mode;
-    return mode != 1 || mx_tc70_ok(64);
+    return mode != 1 || mx_tc70_ok(64, nullptr);
 #else
     (void) mode;
     return false;
+#endif
+}
+int moe884_probe() {   // (tests, BM2-6d)
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_METAL)
+    return mx_tc70_probe_bits(nullptr);
+#else
+    return -1;
 #endif
 }
 
