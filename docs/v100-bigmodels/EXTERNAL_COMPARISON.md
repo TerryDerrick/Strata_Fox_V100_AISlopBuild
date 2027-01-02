@@ -11,6 +11,7 @@ Caveats:
 - Gains marked (inferred) are estimates.
 - Bank-conflict counts come from a wavefront model, not ncu.
 - No external code was copied. Licences are listed in each section.
+- **The upstream files each study read are kept in [reference/](reference/README.md)**, with their licences and commits.
 
 ## Start here: cheap, bit-identical, high value
 

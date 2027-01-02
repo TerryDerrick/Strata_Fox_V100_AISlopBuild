@@ -1,0 +1,2 @@
+# External reference sources: keep the upstream bytes as fetched (no line-ending conversion), and do not count them as project code.
+* -text linguist-vendored

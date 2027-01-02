@@ -1,0 +1,62 @@
+
+ Disk-backed Expert Streaming for Windows/CUDA
+ Disk-backed Expert Streaming for Windows/CUDA
+ Status date: 2026-07-04
+ This report documents a local measurement campaign for GLM-4.5-Air Q4_K_M expert streaming in llama.cpp on a Windows/CUDA desktop. With LLAMA_EXPERT_STREAMING unset, the branch runs the stock path. The optimized streaming path is measured on Windows/CUDA; Linux and other non-Windows builds are untested. The branch adds file-offset registration for GGUF expert tensors, a persistent Windows read pool, pointer-returning streaming APIs, in-op read/compute overlap, slab-cache experiments, and VRAM expert spill experiments.
+ Hardware and Model
+ ItemValue
+ CPUIntel Core i7-8700K
+ GPUNVIDIA GeForce RTX 4080 16 GB
+ RAM32 GB DDR4-2666
+ NVMeWinSAT sequential read 2975.98 MB/s, random read 456.74 MB/s
+ ModelGLM-4.5-Air Q4_K_M merged GGUF, 73.5 GB file, 67.6 GB expert tensor payload
+ Base commitc8ae9a750 vendor : update cpp-httplib to 0.49.0 (#25218)
+ Measured Results
+ VariantSettingSpeed
+ baseline mmapstock path, expert tensors on CPU0.43 t/s
+ persistent async read pool8 workers, no slab0.65 t/s
+ pool depth sweep12 workers, no slab0.66 t/s
+ slab expert cache16 GiB zero-copy slab0.60 t/s
+ RAM-tier hybrid20 GiB demand-commit slab0.53 t/s
+ RAM-tier hybrid24 GiB slab0.12 t/s
+ in-op IO/compute overlap12 workers, no slab0.68 t/s
+ overlap + VRAM expert spillexpert blocks 0-3 pinned in VRAM0.75 t/s
+ Best measured result: 0.75 / 0.43 = 1.74x.
+ IO Ladder
+ MeasurementResult
+ observed mmap inference read rate377 MB/s
+ native 64 KiB random unbuffered read287 MB/s
+ native 16 MiB unbuffered read2.38 GB/s
+ best pure streaming in generation132.045 GB / 47.158 s = 2.80 GB/s
+ WinSAT sequential read2.98 GB/s
+ The streaming path reached the NVMe bandwidth range during generation. The remaining wall is bytes per token: the best pure streaming run read 132.045 GB / 32 = 4.13 GB/token. With four early expert blocks pinned in VRAM, disk traffic fell to 122.356 GB / 32 = 3.82 GB/token.
+ Negative Results
+ VariantDisk bytesSpeedResult
+ no slab, 12 workers132.045 GB0.66 t/sbaseline streaming
+ 16 GiB slab76.025 GB0.60 t/sless IO, slower
+ 20 GiB RAM tier59.254 GB0.53 t/sless IO, slower
+ 24 GiB RAM tierno final counters0.12 t/smemory pressure cliff
+ The earlier heap-LRU cache design also lost to copy and eviction overhead. The zero-copy slab avoids per-hit memcpy, but on this machine a large resident expert slab still competes with the OS, CUDA context, staging buffers, and file cache. The native reader also showed PCIe 3.0 storage throughput flattening near 2.38 GB/s for 16 MiB reads regardless of thread count.
+ Build and Run
+ git clone https://github.com/koren1712/llama.cpp.git
+cd llama.cpp
+git checkout expert-streaming-win
+cmake -S . -B build-stream-cuda -G Ninja ^
+ -DCMAKE_BUILD_TYPE=Release ^
+ -DGGML_CUDA=ON ^
+ -DLLAMA_CURL=OFF
+cmake --build build-stream-cuda --config Release --target llama-completion -j 8
+ $env:LLAMA_EXPERT_STREAMING='1'
+$env:LLAMA_EXPERT_STREAM_CACHE_MB='0'
+$env:LLAMA_EXPERT_STREAM_SLAB_MB='0'
+$env:LLAMA_EXPERT_STREAM_PREFETCH_SLOTS='16'
+$env:LLAMA_EXPERT_STREAM_POOL_THREADS='12'
+.\build-stream-cuda\bin\llama-completion.exe `
+ -m C:\llama\big-moe-q4.gguf `
+ -ngl 12 `
+ -ot "ffn_.*_exps=CPU" `
+ -c 4096 -n 32 -p "hi" `
+ --no-warmup --temp 0 -no-cnv --simple-io
+ Decision
+ The SSD streaming path is real on this machine, but this pass did not reach the original 1.5 t/s target. The best honest number for this model and hardware is 0.75 t/s. The practical next experiments are lower bytes per token, more physical RAM for cache-resident experts, or an execution plan that touches fewer expert tensors per token.
+ Scope: This report is local measurement data for a fork branch. It does not claim upstream suitability or general performance across hardware.
